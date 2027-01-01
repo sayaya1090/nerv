@@ -277,7 +277,9 @@ output_tokens = 4096
 
 ## 9. 자가배포(`script` 마일스톤) 및 셀프 호스티드 CI 러너 운영
 
-- **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 머지된 `main` 브랜치를 로컬에 반영한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev`·`nerv-web.prev` 백업 후 파일별 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다.
+- **로컬 자가배포 (`scripts/nerv-self-deploy.sh`)**: `nerv-post-prod` 스테이지의 `script` 모드(`detached = true`) 관문은 릴리즈 브랜치(없으면 기본 브랜치)를 fetch하고 배포 후보와 HEAD를 대조한 뒤 GWT 콘솔 변경 시 `assembleConsole`을 실행하고 `nerv`·`nerv-web` 바이너리를 임시 경로에 빌드해 `nerv.prev`·`nerv-web.prev` 백업 후 파일별 원자적 교체·OS 서비스 매니저(`launchd`/`systemd`) 독립 재시작·`/healthz` 헬스체크를 수행합니다. 결과는 `NERV_RECEIPT_PATH` 영수증 파일로 기록되어 재시작 후 자동 정산됩니다. 릴리즈 브랜치 배포에서는 배포 후 검증을 마친 뒤 main으로 백머지합니다.
+- 자체 배포 결과의 `passed`와 체크리스트 확인은 구분합니다. 영수증의 릴리즈·마일스톤·후보 전체 SHA·HEAD가 일치하면 표준 항목별로 브랜치 fetch와 HEAD 일치(`chk-1`), 실제 assembleConsole과 바이너리 빌드(`chk-2`), 백업 매니페스트 SHA256과 교체·재시작·헬스 확인(`chk-3`)을 기록합니다. 이전 계획의 main 선병합 문구는 릴리즈 브랜치 후보 일치 기준으로 해석합니다.
+- `chk-4`는 헬스체크 외에 주요 콘솔 화면 응답을 직접 확인해야 합니다. 콘솔 빌드 생략·사용자 빌드·기존 영수증 등으로 증빙이 부족한 항목도 같은 후보의 근거를 확인한 뒤 수동으로 체크합니다. 롤백이나 모의 실행으로 배포 성공을 기록하지 않습니다. 선행 항목을 모두 충족하면 자동 재개가 허용된 기존 회고에서 재판정하며 회고 자체의 통과는 별도입니다.
 - **셀프 호스티드 GitHub Actions 러너**: 비공개 저장소의 Actions 무료 분 한도와 무관하게 안정적으로 검증·배포하기 위해 `.github/workflows/*.yml`(`ci.yml`, `console-demo-pages.yml`, `release-notes.yml`, `release-tag.yml`)은 로컬 셀프 호스티드 러너에서 실행되며, 병렬 실행 충돌 방지를 위해 데모 스모크 서버는 임시(ephemeral) localhost 포트를 동적 할당합니다.
 
 ### 데모 게시 전 용량 확인과 게시 후 기록 실패 (#1393)

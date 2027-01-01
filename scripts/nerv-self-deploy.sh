@@ -76,7 +76,7 @@ EOF
 json_field() {
   local file="$1"
   local key="$2"
-  python3 - "$file" "$key" <<'PY'
+  python3 -c '
 import json, sys
 try:
     with open(sys.argv[1], "r", encoding="utf-8") as f:
@@ -85,7 +85,7 @@ try:
     print("" if val is None else str(val))
 except Exception:
     print("")
-PY
+' "$file" "$key"
 }
 
 write_receipt() {
@@ -104,7 +104,10 @@ write_receipt() {
   local target_candidate_sha="${13:-$sha}"
 
   local tmp="${receipt_file}.tmp.$$"
-  NERV_PAIR_DIGEST="$BACKUP_SHA256" python3 - "$tmp" "$trigger_id" "$release_id" "$milestone_id" "$version" "$sha" "$target_candidate_sha" "$status" "$rolled_back" "$err_msg" "$started_at" "$finished_at" "$log_file" <<'PY'
+  # Bash 3.2 may need a writable system temp directory for a heredoc.
+  # Pass static code directly and keep receipt data in separate arguments.
+  DEPLOY_BRANCH="${target_branch:-}" DEPLOY_FETCHED="${has_origin:-0}" DEPLOY_UI="${console_built:-0}" DEPLOY_DRY="${dry_run:-0}" \
+  DEPLOY_HEALTHY="${pair_healthy:-0}" NERV_PAIR_DIGEST="$BACKUP_SHA256" python3 -c '
 import json, os, sys
 tmp, tid, rid, mid, ver, sha, cand_sha, status, rb, err, st, fn, log_path = sys.argv[1:14]
 log_tail = ""
@@ -130,13 +133,22 @@ payload = {
     "finished_at": fn,
     "log_tail": log_tail,
 }
+payload["dry_run"] = os.environ["DEPLOY_DRY"] == "1"
+if os.environ["DEPLOY_HEALTHY"] == "1":
+    payload["self_deploy"] = {
+        "branch": os.environ["DEPLOY_BRANCH"],
+        "fetched": os.environ["DEPLOY_FETCHED"] == "1",
+        "assembled_console": os.environ["DEPLOY_UI"] == "1",
+        "pair_restarted": True,
+        "healthz": True,
+    }
 if os.environ["NERV_PAIR_DIGEST"]:
     payload["backup_manifest_sha256"] = os.environ["NERV_PAIR_DIGEST"]
 os.makedirs(os.path.dirname(os.path.abspath(tmp)), exist_ok=True)
 with open(tmp, "w", encoding="utf-8") as f:
     json.dump(payload, f, ensure_ascii=False, indent=2)
     f.write("\n")
-PY
+' "$tmp" "$trigger_id" "$release_id" "$milestone_id" "$version" "$sha" "$target_candidate_sha" "$status" "$rolled_back" "$err_msg" "$started_at" "$finished_at" "$log_file"
   mv -f "$tmp" "$receipt_file"
 }
 
@@ -241,6 +253,7 @@ run_deploy() {
   fi
   trap 'rm -rf "${CLEANUP_LOCK_DIR:-}" "${CLEANUP_RUNNING_FILE:-}"' EXIT
 
+  local console_built=0 pair_healthy=0
   local trigger_id release_id milestone_id version candidate_sha rollback_ref release_branch repo_dir binary_path health_url
   if [[ "$env_mode" == "1" ]]; then
     trigger_id="${NERV_RELEASE_ID:-direct}-${NERV_MILESTONE_ID:-post-prod-self-deploy}"
@@ -410,6 +423,7 @@ run_deploy() {
       if ! (cd "${repo_dir}/clients/web/ui" && ./gradlew --no-daemon assembleConsole) >> "$run_log" 2>&1; then
         fail_deploy "GWT assembleConsole failed" "false" "$actual_sha"
       fi
+      console_built=1
     fi
     local build_ver="${version:-}"
     if [[ -z "$build_ver" ]]; then
@@ -493,6 +507,7 @@ run_deploy() {
 
   guard_pair healthy "$binary_path" "$release_id" "$actual_sha" "$BACKUP_SHA256" ||
     fail_deploy "healthcheck passed but deployment pair or receipt could not be verified" false "$actual_sha"
+  pair_healthy=1
   log "Self-deploy succeeded! version=${version} sha=${actual_sha} backup_manifest_sha256=$BACKUP_SHA256"
   write_receipt "$receipt_file" "$trigger_id" "$release_id" "$milestone_id" "$version" "$actual_sha" "passed" "false" "" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$run_log"
 }

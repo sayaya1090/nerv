@@ -496,6 +496,9 @@ func (s *Service) ResolveReleaseDefaultsFromProject(ctx context.Context, project
 				m := &rel.TestSchedule[pos]
 				m.Status = delivery.MilestonePending
 				m.Script = spec.Script
+				if selfDeployment(delivery.Release{Policy: st.Policy}, *m) {
+					normalizeDeployLabels(m)
+				}
 				m.ScriptArgs = slices.Clone(spec.ScriptArgs)
 				m.Detached = spec.Detached
 				m.Environment = spec.Environment

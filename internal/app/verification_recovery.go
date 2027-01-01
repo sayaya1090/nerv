@@ -323,7 +323,7 @@ func (s *Service) RecoverAgentVerifications(ctx context.Context) error {
 				continue
 			}
 			if !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
-				return m.StageID == deploy.StageID && m.Mode == delivery.MilestoneModeAgentAuto && (m.Status == delivery.MilestonePending && m.VerificationCaseID == "" || m.Status == delivery.MilestoneRunning && m.VerificationCaseID != "")
+				return m.StageID == deploy.StageID && m.Mode == delivery.MilestoneModeAgentAuto && (m.Status == delivery.MilestonePending && m.VerificationCaseID == "" || (m.Status == delivery.MilestoneRunning || waitingOnMilestones(m)) && m.VerificationCaseID != "")
 			}) {
 				continue
 			}
