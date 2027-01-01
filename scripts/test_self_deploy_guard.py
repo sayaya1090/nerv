@@ -77,10 +77,30 @@ esac
         self.assertNotIn("PRIVATE", result.stdout)
         return result.stdout
 
+    def test_dry_run_receipt_without_system_tmpdir(self):
+        # A regular file cannot be used as a temporary directory.
+        env = dict(self.env, TMPDIR=str(self.cli), NERV_RELEASE_BRANCH="release/v2",
+                   NERV_VERSION="v2's candidate")
+        subprocess.run(["bash", SCRIPT, "run", "--dry-run"], cwd=self.root,
+                       env=env, check=True, timeout=20)
+        record = json.loads(self.receipt.read_text())
+        self.assertEqual(record["version"], env["NERV_VERSION"])
+        self.assertEqual(record["candidate_sha"], SHA)
+        self.assertTrue(record["dry_run"])
+        self.assertNotIn("self_deploy", record)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.current(), self.original)
+
     def deploy(self):
         self.invoke("run")
         record = json.loads(self.receipt.read_text())
         self.assertEqual(record["status"], "passed")
+        self.assertFalse(record["dry_run"])
+        self.assertEqual(record["sha"], record["candidate_sha"])
+        self.assertEqual(record["self_deploy"], {
+            "branch": "main", "fetched": False, "assembled_console": False,
+            "pair_restarted": True, "healthz": True,
+        })
         self.env["NERV_BACKUP_MANIFEST_SHA256"] = record["backup_manifest_sha256"]
         self.assertEqual(tuple(p.read_bytes() for p in self.previous), self.original)
         self.assertEqual(self.marker.read_text(), "restart\n")
@@ -356,6 +376,7 @@ esac""")
         self.invoke("run", False, FAIL="1")
         self.assertEqual(self.current(), self.original)
         self.assertTrue(json.loads(self.receipt.read_text())["rolled_back"])
+        self.assertNotIn("self_deploy", json.loads(self.receipt.read_text()))
 
     def test_missing_web_never_restores_cli_alone(self):
         self.invoke("run", False, FAIL="1", DAMAGE="1")

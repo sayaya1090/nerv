@@ -845,7 +845,7 @@ func TestSelfDeployScript_SupportsReleaseBranchDryRun(t *testing.T) {
 	if err := json.Unmarshal(raw, &rcpt); err != nil {
 		t.Fatalf("unmarshal receipt: %v\n%s", err, string(raw))
 	}
-	if rcpt.Status != "passed" || rcpt.CandidateSHA != relSHA {
+	if rcpt.Status != "passed" || rcpt.CandidateSHA != relSHA || !rcpt.DryRun || rcpt.Deploy != nil {
 		t.Fatalf("expected passed receipt for %s, got %+v", relSHA, rcpt)
 	}
 }
