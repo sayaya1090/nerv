@@ -220,6 +220,9 @@ test("all CI jobs restore a reused checkout and isolate the source-free host", t
   const job = name => ci.split("\n  " + name + ":\n")[1].split(/\n  \S/)[0];
   const host = job("org-coupling-host");
   const analysis = job("org-analysis-host");
+  assert.ok(analysis.includes("script=examples/ext-org-coupling/verify.sh"));
+  const verify = fs.readFileSync(path.resolve(__dirname, "../../../../examples/ext-org-coupling/verify.sh"), "utf8");
+  assert.ok(verify.split("\n  integration)")[1].includes('sh "$src/../ext-org-analysis/qa.sh" "$COUPLING_RELEASES"'));
   const jobs = ["changes", "pr-go-test", "pr-ui-test", "go-test-core", "go-test-app",
     "console-smoke", "org-coupling-plugin", "org-coupling-host", "org-analysis-host"];
   assert.equal(ci.match(/uses: actions\/checkout@v4/g).length, jobs.length);
@@ -334,6 +337,9 @@ test("PR filter and gate preserve changed packages and reject missing required j
     ["examples/ext-org-coupling/ui.js", "", false, true],
     ["examples/ext-org-analysis/main.go.tmpl", "", false, true],
     ["examples/ext-org-analysis/ui.js", "", false, true],
+    ["examples/ext-org-analysis/qa.sh", "", false, true],
+    ["examples/ext-org-coupling/verify.sh", "", false, true],
+    ["internal/adapter/web/org_coupling_integration_test.go", "./internal/adapter/web", false, true],
     ["internal/app/org_impact.go", "./internal/app", false, true],
     ["internal/adapter/web/org_analysis.go", "./internal/adapter/web", false, true],
     ["sdk/organalysis/contract.go", "./sdk/organalysis", false, true],
@@ -398,9 +404,13 @@ test("organization QA requires every release file and lifecycle state", t => {
     }
   }
   const states = "absent coupling_only active updated rollback failure analysis_only disabled removed restarted";
+  const analysisHash = require("node:crypto").createHash("sha256").update("1.0.0").digest("hex");
   for (const binary of files.slice(0, 2)) fs.writeFileSync(path.join(root, binary), `#!/bin/sh
+[ "$1" = -test.run ] && [ "$2" = '^(TestCouplingLifecycle|TestAnalysisOnlyFirstInstall)$' ] &&
+  [ "$3" = -test.timeout ] && [ "$4" = 3m ] && [ "$5" = -test.v ] || exit 2
 if [ "$0" != "./$TARGET" ]; then OMIT=""; CODE=0; fi
 if [ "$OMIT" = empty ]; then echo "PASS"; exit 0; fi
+echo "=== RUN   TestCouplingLifecycle"
 if [ "$OMIT" = skip ]; then echo "    --- SKIP: TestCouplingLifecycle/required (0.00s)"; fi
 for state in ${states}; do
   if [ "$OMIT" = duplicate ] && [ "$state" = active ]; then echo "PASS core state=active checks=8"; fi
@@ -420,7 +430,18 @@ for state in ${states}; do
     echo "PASS core state=$state checks=8"
   fi
 done
-echo "--- PASS: TestCouplingLifecycle (0.01s)"
+if [ "$OMIT" != lifecycle ]; then echo "--- PASS: TestCouplingLifecycle (0.01s)"; fi
+if [ "$OMIT" = first ]; then exit 0; fi
+if [ "$OMIT" != run ]; then echo "=== RUN   TestAnalysisOnlyFirstInstall"; fi
+if [ "$OMIT" = timeout ]; then echo "panic: test timed out after 3m"; exit 2; fi
+if [ "$OMIT" = first-skip ]; then echo "--- SKIP: TestAnalysisOnlyFirstInstall (0.01s)"; fi
+hash=${analysisHash}
+if [ "$OMIT" = hash ]; then hash=wrong; fi
+echo "    test.go:1: registered analysis-only 1.0.0 $hash"
+if [ "$OMIT" != access ]; then echo "PASS analysis_only_first_install impact=200(verdict=inconclusive) diagnose=403 analysis_read=200 workspace_two=403"; fi
+if [ "$OMIT" != frame ]; then echo "PASS analysis_only_first_install frame_match=true revoked_disable_remove=403 core_checks=8"; fi
+if [ "$OMIT" = duplicate-first ]; then echo "--- PASS: TestAnalysisOnlyFirstInstall (0.01s)"; fi
+if [ "$OMIT" != result ]; then echo "--- PASS: TestAnalysisOnlyFirstInstall (0.01s)"; fi
 exit "$CODE"
 `, {mode: 0o755});
   const run = (OMIT = "", CODE = "0", TARGET = "core.test", revision = candidate) => spawnSync("sh", [
@@ -436,10 +457,21 @@ exit "$CODE"
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /QA exit=0\n$/);
   for (const binary of files.slice(0, 2)) {
+    const summary = binary + " candidate=" + candidate + " receipt=" +
+      require("node:crypto").createHash("sha256").update(sums.stdout).digest("hex") +
+      " analysis_1.0.0=" + analysisHash + " exit=";
+    assert.ok(ok.stdout.includes(summary + "0\n"));
+    for (const invalid of ["lifecycle", "first", "run", "result", "first-skip", "duplicate-first",
+                           "hash", "access", "frame", "timeout"]) {
+      const rejected = run(invalid, "0", binary);
+      assert.equal(rejected.status, 1, binary + " " + invalid);
+      assert.ok(rejected.stdout.includes(summary + (invalid === "timeout" ? "2" : "0") + "\n"));
+    }
     // A PASS line can precede a nonzero process exit. Check the shell result
     // and the receipt independently for each host.
     const late = run("", "17", binary);
     assert.equal(late.status, 1);
+    assert.ok(late.stdout.includes(summary + "17\n"));
     assert.match(late.stdout, /QA exit=1\n$/);
     assert.equal(run("skip", "0", binary).status, 1);
     const empty = run("empty", "0", binary);

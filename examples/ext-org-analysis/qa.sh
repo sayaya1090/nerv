@@ -23,15 +23,37 @@ test "$(cut -d ' ' -f 1 SOURCE)" = "$candidate" || {
   exit 1
 }
 cat SOURCE
+cat SHA256SUMS
+analysis_hash=$(awk '$2 == "analysis/1.0.0/dist/artifact.bin" {print $1}' SHA256SUMS)
 failed=0
 states="absent coupling_only active updated rollback failure analysis_only disabled removed restarted"
 for binary in core.test race.test; do
   echo "Running $binary"
   log=$(mktemp "$PWD/$binary.XXXXXX")
-  "./$binary" -test.run '^TestCouplingLifecycle$' -test.timeout 3m -test.v >"$log" 2>&1 || failed=1
+  rc=0
+  "./$binary" -test.run '^(TestCouplingLifecycle|TestAnalysisOnlyFirstInstall)$' -test.timeout 3m -test.v >"$log" 2>&1 || rc=$?
   cat "$log"
+  echo "$binary candidate=$candidate receipt=$expected analysis_1.0.0=$analysis_hash exit=$rc"
+  if [ "$rc" -ne 0 ]; then failed=1; fi
   if grep -Eq "^[[:space:]]*--- (SKIP|FAIL):" "$log"; then failed=1; fi
-  grep -q '^--- PASS: TestCouplingLifecycle ' "$log" || failed=1
+  # A successful process alone can mean zero tests matched. Require both
+  # named tests and the signed package and assertions on the fresh host.
+  for name in TestCouplingLifecycle TestAnalysisOnlyFirstInstall; do
+    if [ "$(grep -Ec "^=== RUN +$name$" "$log")" != 1 ] ||
+       [ "$(grep -Ec "^--- PASS: $name " "$log")" != 1 ]; then
+      echo "$binary expected one RUN and PASS for $name"
+      failed=1
+    fi
+  done
+  for evidence in \
+    "registered analysis-only 1.0.0 $analysis_hash" \
+    "PASS analysis_only_first_install impact=200(verdict=inconclusive) diagnose=403 analysis_read=200 workspace_two=403" \
+    "PASS analysis_only_first_install frame_match=true revoked_disable_remove=403 core_checks=8"; do
+    if ! sed 's/^.*\.go:[0-9][0-9]*: //' "$log" | grep -Fxq "$evidence"; then
+      echo "$binary missing: $evidence"
+      failed=1
+    fi
+  done
   missing=0
   for state in $states; do
     if ! grep -q "PASS core state=$state checks=8$" "$log"; then
