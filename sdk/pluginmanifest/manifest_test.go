@@ -202,3 +202,78 @@ func TestCouplingRequiresExplicitHostPin(t *testing.T) {
 		}
 	}
 }
+
+func TestUIModeCombinations(t *testing.T) {
+	base, err := Parse(example(t, "json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Legacy manifest omitting ui_mode remains valid and resolves to isolated_iframe.
+	if got := UIModeOf(base); got != UIModeIsolatedIframe {
+		t.Fatalf("legacy UIModeOf = %q, want %q", got, UIModeIsolatedIframe)
+	}
+
+	validCases := []struct {
+		name     string
+		mode     string
+		exts     []string
+		perms    []string
+		wantMode string
+	}{
+		{"none-explicit", UIModeNone, []string{"api.read"}, []string{"workspace.read"}, UIModeNone},
+		{"none-legacy", "", []string{"api.read"}, []string{"workspace.read"}, UIModeNone},
+		{"host-data", UIModeHostData, []string{"api.read", "ui.host_data"}, []string{"workspace.read"}, UIModeHostData},
+		{"host-data-with-command", UIModeHostData, []string{"api.read", "api.command", "ui.host_data"}, []string{"workspace.read", "plugin.data.write"}, UIModeHostData},
+		{"design-system", UIModeDesignSystem, []string{"api.read", "ui.iframe", "ui.design_system"}, []string{"workspace.read"}, UIModeDesignSystem},
+		{"isolated-iframe", UIModeIsolatedIframe, []string{"api.read", "ui.iframe"}, []string{"workspace.read"}, UIModeIsolatedIframe},
+	}
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := base
+			m.UIMode = tc.mode
+			m.Extensions = tc.exts
+			m.Permissions = tc.perms
+			raw, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := Parse(raw)
+			if err != nil {
+				t.Fatalf("Parse failed: %v", err)
+			}
+			if got := UIModeOf(parsed); got != tc.wantMode {
+				t.Fatalf("UIModeOf = %q, want %q", got, tc.wantMode)
+			}
+		})
+	}
+
+	invalidCases := []struct {
+		name string
+		mode string
+		exts []string
+		want string
+	}{
+		{"host-data-and-iframe", UIModeHostData, []string{"api.read", "ui.host_data", "ui.iframe"}, "ui.host_data cannot be combined"},
+		{"design-system-without-iframe", UIModeDesignSystem, []string{"api.read", "ui.design_system"}, "ui.design_system requires ui.iframe"},
+		{"none-with-iframe", UIModeNone, []string{"api.read", "ui.iframe"}, "ui_mode=none cannot declare UI extensions"},
+		{"host-data-missing-ext", UIModeHostData, []string{"api.read"}, "ui_mode=host_data requires ui.host_data"},
+		{"isolated-with-ds", UIModeIsolatedIframe, []string{"api.read", "ui.iframe", "ui.design_system"}, "ui_mode=isolated_iframe requires ui.iframe without ui.design_system"},
+		{"unknown-mode", "native_dom", []string{"api.read"}, "unknown ui_mode"},
+		{"guide-without-ui", UIModeNone, []string{"api.read", "ui.guide"}, "ui.guide requires ui.iframe or ui.host_data"},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := base
+			m.UIMode = tc.mode
+			m.Extensions = tc.exts
+			raw, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = Parse(raw)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

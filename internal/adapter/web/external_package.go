@@ -84,16 +84,25 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 	ext.registration = rand.Text()
 	id := m.ID
 	prefix := packagePrefix + id + "/"
-	info := PackageInfo{Kind: "external", FallbackTitle: id, APIPath: prefix + "read", DataVersion: m.DataVersion,
+	uiMode := pluginmanifest.UIModeOf(m)
+	info := PackageInfo{Kind: "external", UIMode: uiMode, FallbackTitle: id, APIPath: prefix + "read", DataVersion: m.DataVersion,
 		Scopes: port.PackageScopes{Installation: m.Installation, Execution: "workspace", Settings: "workspace", Data: "workspace"}}
 	d := c.Descriptor{ID: id, StepID: id, Version: version, ContractVersion: 1, Group: "external", LaterPath: "/settings", Modes: []string{c.Workspace}, Permissions: m.Permissions, Provides: []c.Ref{{Capability: id + ".view", Version: version}}, ConfigSchema: c.Schema{Type: "object"}, ExtensionPoints: []string{"settings"},
 		I18n: c.I18n{Title: id + ".title", Summary: id + ".summary", On: id + ".on", Off: id + ".off", Short: id + ".short", What: id + ".what", Define: id + ".define", Workflow: id + ".workflow"}}
-	if len(ext.frame) > 0 {
-		info.Isolation = "iframe"
+	switch uiMode {
+	case pluginmanifest.UIModeHostData:
+		info.Isolation = "host_data"
 		info.Route = "/plugins/" + id
-		info.FramePath = prefix + "frame.html"
 		d.UIExtensionIDs = []string{id + "-ui"}
 		d.ExtensionPoints = []string{"route", "menu"}
+	case pluginmanifest.UIModeDesignSystem, pluginmanifest.UIModeIsolatedIframe:
+		if len(ext.frame) > 0 {
+			info.Isolation = "iframe"
+			info.Route = "/plugins/" + id
+			info.FramePath = prefix + "frame.html"
+			d.UIExtensionIDs = []string{id + "-ui"}
+			d.ExtensionPoints = []string{"route", "menu"}
+		}
 	}
 	if ext.guide != nil {
 		info.GuideEnabled = true

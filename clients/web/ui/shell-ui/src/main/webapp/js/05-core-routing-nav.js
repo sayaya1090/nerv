@@ -1297,6 +1297,13 @@
       ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
       : null;
     if (customPlugin && !customPlugin.builtin && (customPlugin.route?.render || customPlugin.package?.bundle_path)) {
+      const customRouteKey = JSON.stringify([zone, lang, workspaceID, customPlugin.id, curHeadingDetail]);
+      const existingView = $("nerv-view");
+      if (silent && mountedRoute === customRouteKey && existingView && existingView.childElementCount > 0) {
+        hideProgress();
+        navInFlight = false;
+        return;
+      }
       hideProgress();
       runPageCleanups();
       mountedOutput = undefined;
@@ -1318,7 +1325,8 @@
           navigate: p => go(p)
         });
       }
-      mountedRoute = JSON.stringify([zone, lang, customPlugin.id, curHeadingDetail]);
+      mountedRoute = customRouteKey;
+      mountedWorkspace = workspaceID;
       lastMenuId = menu.id;
       lastDetail = curHeadingDetail;
       navInFlight = false;
