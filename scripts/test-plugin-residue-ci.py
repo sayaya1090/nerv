@@ -1,5 +1,6 @@
 """Exercise ci.yml's real bash filter and gates without starting WASI or a browser."""
 import contextlib
+import runpy
 import importlib.util
 import io
 import json
@@ -76,12 +77,10 @@ class Selection(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
                 out = Path(d)/"filter"
                 if paths is not None:
-                    result = bash("changes", {"FILES": paths, "GITHUB_OUTPUT": str(out)}, "id: filter",
-                                  'git() { printf "%s\\n" "$FILES"; }')
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    values = dict(line.split("=", 1) for line in out.read_text().splitlines())
+                    select = runpy.run_path(str(ROOT/"scripts/ci-scope.py"))["select"]
+                    values = select(paths.splitlines(), lambda _: True)
                     self.assertEqual(values["residue"], mode)
-                    self.assertEqual(values["ui"], str(reuse).lower())
+                    self.assertEqual(values["ui"], reuse)
                 calls = []
                 if mode != "none":
                     result = bash("plugin-residue", {"MODE": mode, "REUSE_DEMO": str(reuse).lower()},
@@ -123,6 +122,10 @@ class Selection(unittest.TestCase):
         base = dict(GITHUB_EVENT_NAME="workflow_dispatch", CHANGES_RESULT="success", GO_REQUIRED="false", GO_RESULT="skipped",
                     UI_REQUIRED="true", UI_RESULT="success", COUPLING_REQUIRED="false",
                     COUPLING_RESULT="skipped", PLUGIN="success", HOST="success", ANALYSIS="success")
+        for key in ("PLUGIN", "HOST", "ANALYSIS", "DARWIN", "SERVICES"):
+            base[key] = "success"
+            base[key+"_REQUIRED"] = "true"
+            base[key+"_RESULT"] = "success"
         for gate, mode in [("pr-gate", "full"), ("pr-gate", "shell"), ("org-coupling", "full")]:
             for result, receipt in [("success", mode), ("success", ""), ("success", "other"),
                                     ("failure", mode), ("skipped", ""), ("cancelled", ""), ("", "")]:
