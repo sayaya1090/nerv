@@ -91,6 +91,35 @@ func TestPushWorkBranchPushesToBareOriginAndRejectsNonNervBranch(t *testing.T) {
 		t.Fatalf("remote branch SHA=%q, want %q", gotSHA, committed.HeadSHA)
 	}
 
+	const branch = "nerv/lease"
+	if head, e := prov.RemoteWorkHead(ctx, "", branch, ""); e != nil || head != "" {
+		t.Fatal(head, e)
+	}
+	if e := prov.PushWorkBranchExpected(ctx, committed, branch, "", ""); e != nil {
+		t.Fatal(e)
+	}
+	if head, e := prov.RemoteWorkHead(ctx, "", branch, ""); e != nil || head != committed.HeadSHA {
+		t.Fatal(head, e)
+	}
+	// A writer changes the ref even though the proposed update is still FF.
+	runGit(bare, "update-ref", "refs/heads/"+branch, committed.BaseSHA)
+	if e := prov.PushWorkBranchExpected(ctx, committed, branch, "", committed.HeadSHA); e == nil {
+		t.Fatal("stale lease accepted")
+	}
+	if e := prov.PushWorkBranchExpected(ctx, committed, branch, "", ""); e == nil {
+		t.Fatal("create overwrote existing branch")
+	}
+	if head := runGit(bare, "rev-parse", "refs/heads/"+branch); head != committed.BaseSHA {
+		t.Fatal(head)
+	}
+	if e := prov.PushWorkBranchExpected(ctx, committed, branch, "", committed.BaseSHA); e != nil {
+		t.Fatal(e)
+	}
+	rewind := committed
+	rewind.HeadSHA = committed.BaseSHA
+	if e := prov.PushWorkBranchExpected(ctx, rewind, branch, "", committed.HeadSHA); e == nil {
+		t.Fatal("non-FF accepted")
+	}
 	// EnsureRemoteReleaseBranch rejects non-release branches and creates release/v0.10.80 from main idempotently.
 	if _, err := prov.EnsureRemoteReleaseBranch(ctx, "", "main", "main", ""); err == nil {
 		t.Fatalf("expected non-release branch creation to be rejected")

@@ -26,6 +26,12 @@ type JudgeAgent struct {
 	complete    func(ctx context.Context, systemPrompt, userPrompt string) (string, error)
 }
 
+// CompletionPolicy describes the configured judge without runtime credentials.
+// The coordinator persists only the digest of the combined assessment inputs.
+func (j *JudgeAgent) CompletionPolicy() any {
+	return []any{j.prof, j.endpoint, j.complete != nil, maxJudgeFormatRetries}
+}
+
 // NewJudge constructs a JudgeAgent bound to a configured EndpointProfile.
 func NewJudge(jp config.JudgeProfile, ep zone.EndpointProfile, test bool) (*JudgeAgent, error) {
 	if !jp.Zone.Valid() || strings.TrimSpace(jp.Model) == "" {

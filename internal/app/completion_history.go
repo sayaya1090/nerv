@@ -298,6 +298,9 @@ func repeatedAssessment(events []ledger.Event, t completionTurn, reason string) 
 }
 
 type completionAudit struct {
+	Fingerprint    string               `json:"input_fingerprint,omitempty"`
+	ReusedFrom     string               `json:"original_assessment_id,omitempty"`
+	Basis          string               `json:"assessment_basis,omitempty"`
 	ID             string               `json:"assessment_id,omitempty"`
 	Checkpoint     string               `json:"checkpoint,omitempty"`
 	Incidents      []completionIncident `json:"incidents,omitempty"`
@@ -314,8 +317,11 @@ type completionAudit struct {
 }
 
 func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, request, report string, steps []CaseStep, changed bool, wf completionWorkflowContext) (port.Judgment, error) {
-	j := s.judgeFor(c.Zone)
 	t := wf.turn
+	if reason := completionTodoReason(t.step, steps); reason != "" {
+		return port.Judgment{Verdict: "incomplete", Reason: reason}, nil
+	}
+	j := s.judgeFor(c.Zone)
 	if j == nil || t.step == "" {
 		return evaluateCompletion(ctx, j, c.Goal, request, report, steps, changed, wf)
 	}
@@ -371,7 +377,7 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 			return false
 		}
 		if fresh.State == caseflow.Verified || fresh.State == caseflow.Closed || fresh.Aborted || fresh.Interrupted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, latest) != "" ||
-			fresh.WorkspaceID != c.WorkspaceID || fresh.TargetReleaseID != c.TargetReleaseID || fresh.ProtectedPathsAllowed() != c.ProtectedPathsAllowed() ||
+			fresh.Goal != c.Goal || fresh.Details != c.Details || !reflect.DeepEqual(approvalScope(fresh), approvalScope(c)) || fresh.WorkspaceID != c.WorkspaceID || fresh.TargetReleaseID != c.TargetReleaseID || fresh.ProtectedPathsAllowed() != c.ProtectedPathsAllowed() ||
 			!reflect.DeepEqual(fresh.VerificationTarget, c.VerificationTarget) || !reflect.DeepEqual(currentPlan, plan) ||
 			!reflect.DeepEqual(s.completionHistory(ctx, fresh, t, latest), h) {
 			failure.record("binding", "inputs_changed", nil)
@@ -404,9 +410,16 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 		events = latest
 		return true
 	}
-	if h != nil && len(h.Evidence) > 0 && h.Evidence[len(h.Evidence)-1].Recheck == "candidate" {
-		failure.record("binding", "stale_candidate", nil)
-		return port.Judgment{}, failure
+	if reason := completionTodoReason(t.step, currentCriteria(plan, wf.PostMerge)); reason != "" {
+		return port.Judgment{Verdict: "incomplete", Reason: reason}, nil
+	}
+	if h != nil && len(h.Evidence) > 0 {
+		if last := h.Evidence[len(h.Evidence)-1]; last.Recheck != "" {
+			if wf.repairEvidence != nil {
+				*wf.repairEvidence = true
+			}
+			return port.Judgment{Verdict: "incomplete", Reason: fmt.Sprintf("제출 증빙 %s의 %s 불일치. 현재 후보·작업트리·완료 기준에서 검증하고 새 키로 제출하세요.", last.ID, last.Recheck)}, nil
+		}
 	}
 	if len(audit.Incidents) > 0 && !valid() {
 		return port.Judgment{}, failure
@@ -428,8 +441,18 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 			}
 		}
 	}
+	fingerprint := func(provider port.JudgmentProvider) string {
+		return s.assessmentFingerprint(ctx, provider, c, request, report, steps, plan, changed, wf)
+	}
+	audit.Fingerprint = fingerprint(j)
+	previous, basis := priorComplete(events, c, t, audit.Fingerprint)
+	audit.Basis = basis
 	var v port.Judgment
-	for attempt := 0; attempt < 2; attempt++ {
+	if previous != nil {
+		audit.ReusedFrom = previous.ID
+		v = port.Judgment{Verdict: "complete", Reason: previous.Reason}
+	}
+	for attempt := 0; previous == nil && attempt < 2; attempt++ {
 		v, err = evaluateCompletion(ctx, j, c.Goal, request, report, steps, changed, wf)
 		if err == nil {
 			break
@@ -459,14 +482,20 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 			}
 		}
 	}
-	if h != nil && len(h.Evidence) > 0 && v.Verdict == "complete" && !valid() {
-		return port.Judgment{}, failure
+	if h != nil && len(h.Evidence) > 0 && v.Verdict == "complete" {
+		if !valid() {
+			return port.Judgment{}, failure
+		}
+		if audit.Fingerprint != "" && audit.Fingerprint != fingerprint(s.judgeFor(c.Zone)) {
+			failure.record("binding", "policy_changed", nil)
+			return port.Judgment{}, failure
+		}
 	}
 	if h == nil && v.Verdict != "incomplete" && len(audit.Incidents) == 0 {
 		return v, nil
 	}
 	audit.Verdict, audit.Reason, audit.Classification = v.Verdict, v.Reason, classification
-	key, _ := json.Marshal([]any{c.ID, t.seat, t.session, t.step, seq, cell.HeadSHA, h, steps, report})
+	key, _ := json.Marshal([]any{c.ID, t.seat, t.session, t.step, seq, cell.HeadSHA, h, steps, report, audit.Fingerprint, audit.ReusedFrom})
 	audit.ID = sha256Hex(key)
 	for attempt := 0; attempt < 2; attempt++ {
 		data, _ := json.Marshal(retryUpdate{Completion: audit})
@@ -480,7 +509,7 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 		}
 		seq = events[len(events)-1].Seq
 		if existing := findCompletionAudit(events, audit.ID); existing != nil {
-			if existing.Verdict != v.Verdict || existing.Reason != v.Reason || existing.Classification != classification {
+			if existing.Fingerprint != audit.Fingerprint || existing.ReusedFrom != audit.ReusedFrom || existing.Verdict != v.Verdict || existing.Reason != v.Reason || existing.Classification != classification {
 				failure.record("audit", "verdict_conflict", nil)
 				return port.Judgment{}, failure
 			}

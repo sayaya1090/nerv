@@ -27,7 +27,7 @@ func (s *Service) escalateAutonomousSolveFailure(
 	reason string,
 ) (AutonomousSolveResult, error) {
 	var seq int64
-	if strings.HasPrefix(reason, "피어 PR 게시 범위 변경") || strings.HasPrefix(reason, peerMissing) || reason == peerMismatch || reason == peerChanged || reason == peerFailed {
+	if strings.HasPrefix(reason, publicationBlocked) || strings.HasPrefix(reason, "피어 PR 게시 범위 변경") || strings.HasPrefix(reason, peerMissing) || reason == peerMismatch || reason == peerChanged || reason == peerFailed {
 		current, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 		if err != nil {
 			return AutonomousSolveResult{}, err
@@ -43,17 +43,19 @@ func (s *Service) escalateAutonomousSolveFailure(
 // Peer verdicts belong to one ledger snapshot. Use a blocking next-turn
 // decision so unattended dispatch cannot resolve it as a generic retry.
 func (s *Service) escalateSolveFailure(ctx context.Context, c *caseflow.Case, seat archetype.Seat, sessID string, spentMin int, reason string, peerSeq int64) (AutonomousSolveResult, error) {
-	curSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
-	for i := range curSteps {
-		if curSteps[i].Status == "in_progress" {
-			curSteps[i].Status = "failed"
-			curSteps[i].Detail = compactOneLineTitle(reason, 120)
+	if !strings.HasPrefix(reason, publicationBlocked) {
+		curSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
+		for i := range curSteps {
+			if curSteps[i].Status == "in_progress" {
+				curSteps[i].Status = "failed"
+				curSteps[i].Detail = compactOneLineTitle(reason, 120)
+			}
 		}
-	}
-	if len(curSteps) > 0 {
-		_, _ = s.SaveCaseSteps(c.ID, c.Zone, curSteps)
-	}
+		if len(curSteps) > 0 {
+			_, _ = s.SaveCaseSteps(c.ID, c.Zone, curSteps)
+		}
 
+	}
 	decID := fmt.Sprintf("dec_solve_%s_%x", strings.ToLower(sanitizeSeatFilename(c.ID)), time.Now().UTC().UnixNano())
 	dec := caseflow.DecisionItem{
 		DecisionID:       decID,
@@ -79,6 +81,11 @@ func (s *Service) escalateSolveFailure(ctx context.Context, c *caseflow.Case, se
 		dec.Recommendation = ""
 		dec.Options[0].Label = "원인 해소 후 피어 검증 재개"
 		dec.Options[0].ExpectedOutcome = "현재 후보와 부모 PR을 다시 확인합니다. 동일한 검증 결과는 반복 실행하지 않습니다."
+		if strings.HasPrefix(reason, publicationBlocked) {
+			dec.Headline = c.ID + " PR 게시 보류"
+			dec.Options[0].Label = "연결·권한 확인 후 게시 재개"
+			dec.Options[0].ExpectedOutcome = "게시 조건과 필수 검증을 다시 확인합니다."
+		}
 		dec.NativeQuestion = &caseflow.NativeQuestionRef{NextTurn: true, Incomplete: true, StepID: "case_solve", SessionID: sessID}
 	}
 	decBytes, _ := json.Marshal(dec)
