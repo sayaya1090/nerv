@@ -30,7 +30,7 @@ test('CASE-NERV-320: Settings.java enables full add/edit/remove forms for Vaults
     assert.ok(java.includes(`"${id}"`), `Settings.java must include control id "${id}"`);
   }
   assert.match(java, /commitPendingVault\.run\(\)/, 'Settings.java save handler must commit pending vault inputs');
-  assert.match(java, /commitPendingEp\.run\(\)/, 'Settings.java save handler must commit pending endpoint inputs');
+  assert.match(java, /if \(!commitPendingEp\.get\(\)\) return;/, 'Save must stop when the pending endpoint is invalid');
 });
 
 test('CASE-NERV-320: settings-ui i18n keys for Vault/Endpoint editing are symmetric and no longer claim read-only', () => {
@@ -103,6 +103,10 @@ test('CASE-NERV-1449: SettingsNodeConfigPanel adds open_codex_managed auth_mode 
   for (const key of [
     'settings.epOpenCodexManaged',
     'settings.openCodexTitle',
+    'settings.epManagedDomain',
+    'settings.epManagedScope',
+    'settings.epManagedCredentials',
+    'settings.epManagedRequired',
     'settings.openCodexDesc',
     'settings.openCodexWorkspace',
     'settings.openCodexSeat',

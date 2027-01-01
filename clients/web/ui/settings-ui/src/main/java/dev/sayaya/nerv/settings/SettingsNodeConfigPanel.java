@@ -692,9 +692,16 @@ final class SettingsNodeConfigPanel {
         };
         redrawEps[0].run();
 
-        Runnable commitPendingEp = () -> {
+        HTMLElement epError = add(panel, "p", "");
+        epError.id = "endpoint-validation-error";
+        epError.setAttribute("role", "alert");
+        epError.setAttribute("data-tone", "error");
+        epError.setAttribute("hidden", "");
+        java.util.function.Supplier<Boolean> commitPendingEp = () -> {
+            epError.setAttribute("hidden", "");
             String nm = fieldValue(eName).trim();
-            if (nm.isEmpty()) return;
+            boolean managed = "open_codex_managed".equals(fieldValue(eAuthMode).trim());
+            if (nm.isEmpty() && !managed) return true;
             JSONObject existingEp = null;
             for (JSONObject item : endpoints) {
                 if (nm.equals(str(item, "name"))) {
@@ -738,7 +745,33 @@ final class SettingsNodeConfigPanel {
                 ne.put("harnesses", ha);
             }
             ne.put("approved_for_secure", JSONBoolean.getInstance("true".equals(fieldValue(eApproved))));
+            if (managed) {
+                boolean allowed = false;
+                for (String domain : rawDomains.split(",")) {
+                    if ("chatgpt.com".equalsIgnoreCase(domain.trim())) allowed = true;
+                }
+                JSONArray harnesses = ne.get("harnesses") == null ? null : ne.get("harnesses").isArray();
+                String error = "";
+                if (nm.isEmpty() || (fm.isEmpty() && values(ne, "models").isEmpty())) {
+                    error = Labels.t("settings.epManagedRequired", "관리형 프로필 이름과 기본 모델을 입력하세요.");
+                } else if (!"open".equals(ez) || bool(ne, "approved_for_secure") || rawH.isEmpty()
+                        || harnesses == null || harnesses.size() != 1 || !"codex".equals(harnesses.get(0).isString().stringValue())) {
+                    error = Labels.t("settings.epManagedScope", "관리형 구독은 open 구역에서만 사용합니다. 보안 구역 승인을 끄고 허용 하네스에 codex만 입력하세요.");
+                } else if (!u.isEmpty() || !ae.isEmpty()) {
+                    error = Labels.t("settings.epManagedCredentials", "관리형 구독을 사용하려면 기본 URL(base_url)과 인증 환경변수(auth_env)를 비우세요.");
+                } else if (!allowed) {
+                    error = Labels.t("settings.epManagedDomain", "허용 도메인에 chatgpt.com을 별도 항목으로 추가하세요.");
+                }
+                if (!error.isEmpty()) {
+                    epError.textContent = error;
+                    epError.removeAttribute("hidden");
+                    epError.setAttribute("tabindex", "-1");
+                    epError.focus();
+                    return false;
+                }
+            }
             replaceOrAddByName(endpoints, nm, ne);
+            if (managed) setFieldValue(eAuthMode, "");
             setFieldValue(eName, "");
             setFieldValue(eUrl, "");
             setFieldValue(eAuthEnv, "");
@@ -746,11 +779,12 @@ final class SettingsNodeConfigPanel {
             setFieldValue(eDomains, "");
             setFieldValue(eHarnesses, "");
             redrawEps[0].run();
+            return true;
         };
 
         actionWithIcon(addEpGrid, Labels.t("settings.s057", "모델 연결 프로필 추가"), () -> {
             if (fieldValue(eName).trim().isEmpty()) { eName.focus(); return; }
-            commitPendingEp.run();
+            commitPendingEp.get();
         }, false, Icons.PLUS, false).id = "add-ep-btn";
 
         if ("secure".equals(Settings.currentGateway.currentZone())) {
@@ -856,10 +890,10 @@ final class SettingsNodeConfigPanel {
         HTMLElement saveActions = add(panel, "div", "");
         saveActions.className = "form-actions";
         HTMLElement saveBtn = actionWithIcon(saveActions, Labels.t("settings.s049", "설정 저장 및 즉시 반영"), () -> {
+            if (!commitPendingEp.get()) return;
             commitPendingRepo.run();
             commitPendingVault.run();
             commitPendingInt.run();
-            commitPendingEp.run();
             commitPendingDel.run();
             JSONObject out = new JSONObject();
             if (!baseDigest.isEmpty()) out.put("base_digest", new JSONString(baseDigest));

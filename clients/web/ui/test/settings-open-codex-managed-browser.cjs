@@ -46,11 +46,16 @@ function startStaticServer(rootDir) {
 const SEED_JS = `
 ;(function seed1449OpenCodex() {
   window.__openCodexReqs = [];
+  window.__settingsPosts = [];
   window.__openCodexNextError = '';
   const origFetch = window.fetch;
   window.fetch = async (input, init) => {
     const u = new URL(typeof input === 'string' ? input : input.url, location.href);
     const method = ((init && init.method) || (typeof input !== 'string' && input.method) || 'GET').toUpperCase();
+    if (method === 'POST' && u.pathname.endsWith('/api/settings')) {
+      window.__settingsPosts.push(JSON.parse(String(init.body)));
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     if (method === 'POST' && u.pathname.endsWith('/api/settings/open-codex')) {
       let body = {};
       try { body = init && init.body ? JSON.parse(String(init.body)) : {}; } catch (_) {}
@@ -81,6 +86,74 @@ const SEED_JS = `
   };
 })();
 `;
+
+async function checkProfileSave(page, sc) {
+  const fill = fields => page.evaluate(values => {
+    for (const [field, value] of Object.entries(values)) {
+      const el = document.querySelector('#add-ep-' + field);
+      el.value = value;
+      el.dispatchEvent(new Event(el.matches('md-outlined-select') ? 'change' : 'input', { bubbles: true }));
+    }
+  }, fields);
+  const add = page.locator('#add-ep-btn');
+  const save = page.locator('#save-settings-btn');
+  const alert = page.locator('#endpoint-validation-error');
+  const blocked = async (hint, button = save) => {
+    await button.click();
+    assert.equal(await alert.isVisible(), true, sc.name + ' missing validation message');
+    assert.ok((await alert.innerText()).includes(hint), sc.name + ' expected ' + hint);
+    assert.equal(await page.locator('#add-ep-name').evaluate(el => el.value), 'managed-demo');
+    assert.equal(await page.evaluate(() => window.__settingsPosts.length), 0);
+  };
+
+  // Stage both existing modes. Only the final Save may send the settings request.
+  await fill({ name: 'responses-demo', 'auth-mode': '', zone: 'secure',
+    url: 'https://api.openai.com/v1', 'auth-env': 'DEMO_API_KEY', domains: 'api.openai.com',
+    model: 'gpt-5', harnesses: 'codex', 'approved-secure': 'true' });
+  await add.click();
+  await fill({ name: 'broker-demo', 'auth-mode': 'open_codex_chatgpt', zone: 'open',
+    domains: 'chatgpt.com', harnesses: 'codex', 'approved-secure': 'false' });
+  await add.click();
+  const original = 'research.example, chatgpt.com.example';
+  await fill({ name: 'managed-demo', model: 'gpt-5-codex', domains: original, 'auth-mode': 'open_codex_managed' });
+  await blocked('chatgpt.com', add);
+  await blocked('chatgpt.com');
+  assert.equal(await page.locator('#add-ep-domains').evaluate(el => el.value), original);
+  await fill({ domains: 'research.example, CHATGPT.com ' });
+  for (const [field, invalid, valid, hint] of [
+    ['zone', 'secure', 'open', 'open'],
+    ['approved-secure', 'true', 'false', 'codex'],
+    ['url', 'https://example.org/v1', '', 'base_url'],
+    ['auth-env', 'DEMO_API_KEY', '', 'auth_env'],
+    ['harnesses', 'codex, agy', 'codex', 'codex'],
+    ['domains', '', 'research.example, CHATGPT.com ', 'chatgpt.com'],
+    ['model', '', 'gpt-5-codex', sc.lang === 'ko' ? '기본 모델' : 'default model']
+  ]) {
+    await fill({ [field]: invalid });
+    await blocked(hint);
+    await fill({ [field]: valid });
+  }
+  if (sc.lang === 'ko') {
+    await add.click();
+    assert.equal(await page.evaluate(() => window.__settingsPosts.length), 0);
+    assert.equal(await alert.isVisible(), false);
+  }
+  await save.click();
+  await page.waitForFunction(() => window.__settingsPosts.length > 0);
+  const posts = await page.evaluate(() => window.__settingsPosts);
+  assert.equal(posts.length, 1);
+  const profiles = posts[0].endpoints.filter(ep => ['managed-demo', 'broker-demo', 'responses-demo'].includes(ep.name));
+  assert.deepEqual(profiles, [
+    { name: 'responses-demo', zone: 'secure', base_url: 'https://api.openai.com/v1',
+      auth_env: 'DEMO_API_KEY', allowed_domains: ['api.openai.com'], fallback_model: 'gpt-5',
+      harnesses: ['codex'], approved_for_secure: true },
+    { name: 'broker-demo', auth_mode: 'open_codex_chatgpt', zone: 'open', allowed_domains: ['chatgpt.com'],
+      harnesses: ['codex'], approved_for_secure: false },
+    { name: 'managed-demo', auth_mode: 'open_codex_managed', zone: 'open', allowed_domains: ['research.example', 'CHATGPT.com'],
+      fallback_model: 'gpt-5-codex', harnesses: ['codex'], approved_for_secure: false }
+  ]);
+  console.log(sc.name, 'invalid POST=0, corrected POST=1', JSON.stringify(profiles));
+}
 
 async function main() {
   if (!fs.existsSync(path.join(demoDist, 'index.html'))) {
@@ -236,6 +309,7 @@ async function main() {
 
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       assert.equal(overflow, false, `${sc.name}: must have 0 horizontal overflow`);
+      await checkProfileSave(page, sc);
       assert.deepEqual(pageErrors, [], `${sc.name}: pageErrors=${JSON.stringify(pageErrors)}`);
       await ctx.close();
       console.log(`PASS settings-open-codex-managed (${sc.name} ${sc.width}x${sc.height}): login->test->approve->revoke->error=ok ephemeralCodeCleared=true overflow=false`);
