@@ -1,0 +1,16 @@
+{
+  "contract_version": 1,
+  "sdk_version": "1.0.0",
+  "kind": "external",
+  "id": "ext-host-ui",
+  "version": "1.0.0",
+  "source": "local",
+  "key_id": "development",
+  "artifact_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "installation": "workspace",
+  "runtime": "wasm",
+  "ui_mode": "host_data",
+  "extensions": ["api.read", "api.command", "ui.host_data"],
+  "permissions": ["workspace.read", "plugin.data.write"],
+  "data_version": 1
+}
