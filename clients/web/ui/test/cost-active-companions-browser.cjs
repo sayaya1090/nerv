@@ -148,8 +148,7 @@ async function main() {
         for (const theme of ['dark', 'light']) {
           await page.evaluate(({ lg, theme }) => {
             if (typeof window.NervConsole?.setLang === 'function') window.NervConsole.setLang(lg);
-            if (typeof window.NervConsole?.setTheme === 'function') window.NervConsole.setTheme(theme);
-            else document.documentElement.dataset.theme = theme;
+            document.documentElement.setAttribute('color-theme', theme);
           }, { lg, theme });
           await page.waitForTimeout(150);
           const m = await readSeatSection();
