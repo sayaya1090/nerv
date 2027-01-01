@@ -54,9 +54,6 @@ public class Seats implements EntryPoint {
     String lastSource = "";
     String lastDetail = "";
     JSONObject lastRoleGapDiagnosis = null;
-    JSONObject lastOrgOptDiagnosis = null;
-    JSONObject lastOrgImpact = null;
-    String lastOrgImpactKey = "";
     String lastScopeKey = "";
     boolean rolesOpen = false;
     String pendingEditSeatId = "";
@@ -80,9 +77,6 @@ public class Seats implements EntryPoint {
             seatStatusFilter = "all";
             seatSearchQuery = "";
             lastRoleGapDiagnosis = null;
-            lastOrgOptDiagnosis = null;
-            lastOrgImpact = null;
-            lastOrgImpactKey = "";
             pendingEditSeatId = "";
         }
         JSONObject dossiers = obj(payload, "dossiers");

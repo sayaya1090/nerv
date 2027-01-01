@@ -12,9 +12,7 @@ import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.RxBindings;
-import dev.sayaya.nerv.components.RxHost;
 import dev.sayaya.nerv.components.SubscriptionBag;
-import dev.sayaya.rx.Observable;
 import dev.sayaya.rx.subject.BehaviorSubject;
 import elemental2.dom.DomGlobal;
 import elemental2.dom.HTMLElement;
@@ -28,8 +26,6 @@ import static dev.sayaya.nerv.components.View.*;
 
 public class Cost implements EntryPoint {
     private final CostGateway gateway;
-    private JSONObject lastOrgImpact = null;
-    private String lastOrgImpactScope = "";
     private String activeWindow = "all";
     private String searchQuery = "";
     private int casePage = 1;
@@ -39,7 +35,6 @@ public class Cost implements EntryPoint {
     private JSONObject lastPayload = null;
     private String lastZone = "";
     private HTMLElement resultsHost = null;
-    private HTMLElement orgImpactBody = null;
 
     public Cost() {
         this(new HostCostGateway());
@@ -93,9 +88,6 @@ public class Cost implements EntryPoint {
                 summary.totalTokens, summary.totalRetryWasteTokens, summary.totalSpentCostUsd, summary.firstPassGateRate, aq, cache),
                 summary.totalTokens, summary.totalRetryWasteTokens, summary.totalSpentCostUsd, summary.firstPassGateRate,
                 stripVolatileTimestamps(aq), stripVolatileTimestamps(cache));
-
-        String impactScope = lastZone + "|" + activeWindow;
-        panel("orgImpactSummary", () -> renderOrgImpactSummaryPanel(impactScope), impactScope);
 
         if (summary.isEmpty()) {
             resultsHost = null;
@@ -516,7 +508,7 @@ public class Cost implements EntryPoint {
                 activeWindow$.next(winKey);
             });
         }
-        costBag.add(activeWindow$.skip(1).distinctUntilChanged().switchMap(winKey -> {
+        costBag.add(activeWindow$.skip(1).distinctUntilChanged().subscribe(winKey -> {
             activeWindow = winKey;
             casePage = 1;
             for (HTMLElement c : periodChips) {
@@ -525,20 +517,8 @@ public class Cost implements EntryPoint {
                 if (sel) c.setAttribute("selected", "");
                 else c.removeAttribute("selected");
             }
-            lastOrgImpact = null;
             if (resultsHost != null && lastPayload != null) {
                 gateway.animateHeightChange(resultsHost, () -> renderFilteredSections(resultsHost, lastPayload));
-            }
-            if (orgImpactBody == null || !orgImpactBody.isConnected) {
-                return Observable.<String>empty();
-            }
-            int windowDays = "7d".equals(winKey) ? 7 : 30;
-            return RxHost.fromJsonCallback(cb -> gateway.loadOrgImpact("", windowDays, cb));
-        }).subscribe(json -> {
-            lastOrgImpactScope = lastZone + "|" + activeWindow;
-            lastOrgImpact = parse(json);
-            if (orgImpactBody != null && orgImpactBody.isConnected) {
-                renderCostOrgImpactBody(orgImpactBody, lastOrgImpact);
             }
         }));
 
@@ -819,101 +799,5 @@ public class Cost implements EntryPoint {
     private static String pct(double ratio) {
         long p = Math.round(ratio * 100.0);
         return p + "%";
-    }
-
-    private void renderOrgImpactSummaryPanel(String scopeKey) {
-        HTMLElement section = add(root(), "section", "");
-        section.className = "flow-panel cost-section cost-org-impact-panel";
-        HTMLElement head = add(section, "header", "");
-        head.className = "panel-head";
-        HTMLElement titles = add(head, "div", "");
-        add(titles, "p", "ORG OPTIMIZATION COST EFFICIENCY").className = "eyebrow";
-        add(titles, "h3", Labels.t("cost.orgImpactTitle", "에이전트 구성 변경 전후 비용 효율 요약"));
-
-        HTMLElement body = add(section, "div", "");
-        body.className = "cost-org-impact-body";
-        orgImpactBody = body;
-
-        HTMLElement refreshBtn = add(head, "md-outlined-button", "");
-        Icons.slot(refreshBtn, "icon", Icons.ARROWS_ROTATE);
-        add(refreshBtn, "span", Labels.t("cost.orgImpactRefresh", "재평가"));
-        refreshBtn.className = "cost-org-impact-refresh-btn";
-        refreshBtn.addEventListener("click", e -> {
-            int windowDays = "7d".equals(activeWindow) ? 7 : 30;
-            gateway.loadOrgImpact("", windowDays, json -> {
-                lastOrgImpactScope = scopeKey;
-                lastOrgImpact = parse(json);
-                renderCostOrgImpactBody(body, lastOrgImpact);
-            });
-        });
-
-        if (!scopeKey.equals(lastOrgImpactScope) || lastOrgImpact == null) {
-            renderCostOrgImpactBody(body, null);
-            int windowDays = "7d".equals(activeWindow) ? 7 : 30;
-            gateway.loadOrgImpact("", windowDays, json -> {
-                lastOrgImpactScope = scopeKey;
-                lastOrgImpact = parse(json);
-                renderCostOrgImpactBody(body, lastOrgImpact);
-            });
-        } else {
-            renderCostOrgImpactBody(body, lastOrgImpact);
-        }
-    }
-
-    private void renderCostOrgImpactBody(HTMLElement body, JSONObject data) {
-        body.innerHTML = "";
-        if (data == null || data.size() == 0 || obj(data, "target_provision") == null) {
-            add(body, "p", Labels.t("cost.orgImpactEmpty", "완료된 에이전트 구성 변경 이력이 없어 전후 비용 비교가 아직 없습니다.")).className = "org-impact-empty";
-            return;
-        }
-        JSONObject before = obj(data, "before");
-        JSONObject after = obj(data, "after");
-        JSONObject delta = obj(data, "delta");
-        List<JSONValue> confounders = values(data, "confounders");
-        String rec = str(data, "recommendation");
-
-        HTMLElement strip = add(body, "div", "");
-        strip.className = "inbox-summary-grid kpi-strip";
-        String costBefore = hasNumber(before, "cost_per_completed_case_usd") ? "$" + fmtUsd(before.get("cost_per_completed_case_usd").isNumber().doubleValue()) : "—";
-        String costAfter = hasNumber(after, "cost_per_completed_case_usd") ? "$" + fmtUsd(after.get("cost_per_completed_case_usd").isNumber().doubleValue()) : "—";
-        String costDelta = hasNumber(delta, "cost_per_completed_case_delta_pct") ? " (" + fmtSignedPct(delta.get("cost_per_completed_case_delta_pct").isNumber().doubleValue()) + ")" : "";
-        kpiCell(strip, Labels.t("cost.orgImpactCostPerCase", "완료당 비용 (전 → 후)"), costBefore + " → " + costAfter + costDelta, Icons.BOLT);
-
-        String tokBefore = hasNumber(before, "tokens_per_completed_case") ? fmtInt(before.get("tokens_per_completed_case").isNumber().doubleValue()) : "—";
-        String tokAfter = hasNumber(after, "tokens_per_completed_case") ? fmtInt(after.get("tokens_per_completed_case").isNumber().doubleValue()) : "—";
-        String tokDelta = hasNumber(delta, "tokens_per_completed_case_delta_pct") ? " (" + fmtSignedPct(delta.get("tokens_per_completed_case_delta_pct").isNumber().doubleValue()) + ")" : "";
-        kpiCell(strip, Labels.t("cost.orgImpactTokensPerCase", "완료당 토큰 (전 → 후)"), tokBefore + " → " + tokAfter + tokDelta, Icons.CHART_COLUMN);
-
-        long bSamples = before != null ? Math.round(num(before, "completed_cases")) : 0;
-        long aSamples = after != null ? Math.round(num(after, "completed_cases")) : 0;
-        kpiCell(strip, Labels.t("cost.orgImpactSamples", "비교 표본 (전 / 후)"), bSamples + " / " + aSamples, Icons.CIRCLE_CHECK_SOLID);
-
-        String statusVal = "review_keep_or_reassign".equals(rec)
-                ? Labels.t("cost.orgImpactReview", "현행 유지·재배치 재검토 권고")
-                : Labels.t("cost.orgImpactImproved", "비용·효율 개선");
-        kpiCell(strip, Labels.t("cost.orgImpactConfounders", "교란 요인 경고"),
-                confounders.size() + " · " + statusVal,
-                confounders.isEmpty() ? Icons.SHIELD_CHECK_SOLID : Icons.TRIANGLE_EXCLAMATION_SOLID);
-
-        if (!confounders.isEmpty()) {
-            HTMLElement cfWrap = add(body, "div", "");
-            cfWrap.className = "org-impact-confounders";
-            for (JSONValue cv : confounders) {
-                JSONObject cf = cv == null ? null : cv.isObject();
-                String msg = cf != null ? str(cf, "message").trim() : (cv != null && cv.isString() != null ? cv.isString().stringValue().trim() : "");
-                if (msg.isEmpty()) continue;
-                HTMLElement item = add(cfWrap, "div", msg);
-                item.className = "org-impact-confounder";
-            }
-        }
-    }
-
-    private static boolean hasNumber(JSONObject o, String key) {
-        return o != null && o.containsKey(key) && o.get(key) != null && o.get(key).isNumber() != null;
-    }
-
-    private static String fmtSignedPct(double ratio) {
-        long p = Math.round(ratio * 100.0);
-        return (p > 0 ? "+" : "") + p + "%";
     }
 }
