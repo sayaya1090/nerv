@@ -188,6 +188,8 @@
   "work.bucketSuccess": "완료",
   "work.bucketNeutral": "대기",
   "work.ownerWorkload": "담당자별 워크로드",
+  "work.vizTotalCount": "{0}건",
+  "work.vizMaxCount": "최대 {0}건",
   "work.sparkRecent": "최근 실행 추이",
   "work.successRate": "성공률 {rate}%",
   "work.nextRun": "다음 실행",

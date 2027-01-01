@@ -700,15 +700,9 @@
   min-width: 0;
 }
 .work-viz-grid.work-viz-compact .work-viz-card {
-  gap: 6px;
-  padding: 9px 12px;
+  gap: 8px;
+  padding: 10px 12px;
   border-radius: var(--md-sys-shape-corner-medium, 12px);
-}
-.work-viz-grid.work-viz-compact .work-owner-chip {
-  min-width: 96px;
-  min-height: 36px;
-  padding: 4px 9px;
-  gap: 3px;
 }
 .work-view .work-row-runs-link {
   font-size: var(--md-sys-typescale-body-small-size);
@@ -869,64 +863,69 @@
 
 .work-owner-strip {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 5px;
   min-width: 0;
 }
-.work-view .work-owner-chip {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: 4px;
-  min-width: 112px;
-  max-width: 100%;
-  min-height: 44px;
-  padding: 6px 10px;
-  border-radius: var(--md-sys-shape-corner-medium, 12px);
-  border: 1px solid var(--md-sys-color-outline-variant);
+.work-view .work-owner-row {
+  display: grid;
+  grid-template-columns: minmax(76px, 124px) minmax(0, 1fr) minmax(24px, auto);
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 3px 8px;
+  border-radius: var(--md-sys-shape-corner-small, 8px);
+  border: 1px solid transparent;
   background: var(--md-sys-color-surface);
   color: var(--md-sys-color-on-surface);
   text-decoration: none;
 }
-.work-view .work-owner-chip:hover {
+.work-view .work-owner-row:hover {
   background: var(--md-sys-color-surface-container);
+  border-color: var(--md-sys-color-outline-variant);
   text-decoration: none;
 }
-.work-view .work-owner-chip[data-active="true"] {
+.work-view .work-owner-row[data-active="true"] {
   border-color: var(--md-sys-color-primary);
   background: var(--md-sys-color-secondary-container);
   color: var(--md-sys-color-on-secondary-container);
 }
-.work-owner-chip-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.work-owner-row-name {
   font-size: var(--md-sys-typescale-body-small-size);
-}
-.work-owner-chip-name {
   font-weight: var(--md-sys-typescale-title-small-weight);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.work-owner-chip-total {
-  font-family: var(--md-sys-typescale-body-small-font);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--md-sys-typescale-body-small-size);
-  color: var(--md-sys-color-on-surface-variant);
+.work-owner-bar-track {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 10px;
+  border-radius: 9999px;
+  background: var(--md-sys-color-surface-container-highest);
+  overflow: hidden;
 }
 .work-owner-bar {
   display: flex;
-  height: 5px;
+  height: 100%;
+  min-width: 8px;
   border-radius: 9999px;
   overflow: hidden;
-  background: var(--md-sys-color-surface-container-highest);
-  gap: 2px;
+  gap: 1px;
 }
-.work-owner-bar .workload-bar-cases { background: var(--md-sys-color-primary); }
-.work-owner-bar .workload-bar-routines { background: var(--md-sys-color-tertiary); }
+.work-owner-seg { display: block; height: 100%; background: var(--md-sys-color-outline); }
+.work-owner-seg[data-tone="active"] { background: var(--md-sys-color-primary); }
+.work-owner-seg[data-tone="warning"] { background: var(--md-sys-color-tertiary); }
+.work-owner-seg[data-tone="error"] { background: var(--md-sys-color-error); }
+.work-owner-seg[data-tone="success"] { background: var(--md-sys-color-secondary); }
+.work-owner-row-total {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--md-sys-typescale-body-small-size);
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+}
 
 /* Routine recent run spark dots & schedule indicators */
 .work-routine-viz {
@@ -1030,9 +1029,9 @@
   .work-viz-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .work-view .work-owner-chip {
-    flex: 1 1 calc(50% - 4px);
-    min-width: 0;
+  .work-view .work-owner-row {
+    grid-template-columns: minmax(68px, 104px) minmax(0, 1fr) minmax(20px, auto);
+    min-height: 36px;
   }
   .work-mode-bar {
     flex-direction: column;

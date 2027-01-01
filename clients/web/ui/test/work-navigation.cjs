@@ -98,15 +98,16 @@ async function check(browser, width) {
   assert.ok(await view.locator('.work-row .work-status-badge[data-tone]').count() > 0);
   // CASE-NERV-1009 / CASE-NERV-1069: compact status summary pills, role cue & owner workload strip with keyboard filter toggle
   await view.locator('.work-role-cue[data-role-surface="all"]').waitFor();
+  await view.locator('.work-viz-compact .work-status-viz .work-ratio-bar .work-ratio-seg').first().waitFor();
   await view.locator('.work-viz-compact .work-status-viz .work-legend-link').first().waitFor();
-  const ownerChip = view.locator('.work-workload-viz .work-owner-chip').first();
-  await ownerChip.waitFor();
+  const ownerRow = view.locator('.work-workload-viz .work-owner-row').first();
+  await ownerRow.waitFor();
   assert.ok(await view.locator('.work-workload-viz .workload-bar').count() > 0);
-  await ownerChip.focus();
+  await ownerRow.focus();
   await page.keyboard.press('Enter');
   await page.waitForURL(/seat_id=/);
-  await view.locator('.work-owner-chip[data-active="true"]').waitFor();
-  await view.locator('.work-owner-chip[data-active="true"]').focus();
+  await view.locator('.work-owner-row[data-active="true"]').waitFor();
+  await view.locator('.work-owner-row[data-active="true"]').focus();
   await page.keyboard.press('Enter');
   await page.waitForURL(u => u.pathname === '/work' && !u.searchParams.has('seat_id'));
   await toggle.tap();
