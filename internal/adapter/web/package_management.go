@@ -57,6 +57,7 @@ type installation struct {
 type policyMap map[string]installation
 
 type packageRow struct {
+	ServiceMaps      []serviceView      `json:"service_maps,omitempty"`
 	RollbackVersion  string             `json:"rollback_version,omitempty"`
 	Runtime          string             `json:"runtime_status,omitempty"`
 	Granted          []string           `json:"granted_permissions,omitempty"`
@@ -231,6 +232,7 @@ func (s *Server) matchesPackageScope(scope port.FeatureScope, p registeredPackag
 
 func (s *Server) projectPackages(ctx context.Context, scope port.FeatureScope, state *port.SettingsSnapshot) error {
 	var entries policyMap
+	var active map[string]bool
 	for id, p := range s.packages {
 		if !p.managed {
 			continue
@@ -249,6 +251,22 @@ func (s *Server) projectPackages(ctx context.Context, scope port.FeatureScope, s
 		}
 		if p.external != nil {
 			p = p.releases[entries[id].Versions[p.location(scope.Workspace)]]
+			if p.external != nil && p.external.manifest.Services != nil {
+				if active == nil {
+					active = map[string]bool{}
+					w, _ := s.svc.Workspace(scope.Workspace)
+					for _, repo := range w.Repositories {
+						for name, st := range s.serviceGraphLocked(serviceScope{scope.Workspace, repo}, entries).resolve() {
+							if st.Active {
+								active[name] = true
+							}
+						}
+					}
+				}
+				if !active[id] {
+					continue
+				}
+			}
 		}
 		if p.project != nil {
 			if entries[id].DataVersion != p.info.DataVersion {
@@ -477,6 +495,7 @@ func (s *Server) management(ws string, state port.SettingsSnapshot, entries poli
 	if ws != nodeScope {
 		result.Workspace = ws
 	}
+	views := s.serviceMapsLocked(ws, entries)
 	// Bind previews to the exact external release and live registration.
 	var registrations []any
 	for _, id := range slices.Sorted(maps.Keys(s.packages)) {
@@ -490,6 +509,7 @@ func (s *Server) management(ws string, state port.SettingsSnapshot, entries poli
 			}
 		}
 		row := s.row(id, ws, p, entries[id])
+		row.ServiceMaps = views[id]
 		result.Packages = append(result.Packages, row)
 		if ws == nodeScope && row.Active {
 			info := p.info

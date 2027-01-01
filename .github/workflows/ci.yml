@@ -80,7 +80,7 @@ jobs:
             case "$f" in
               scripts/testdata/org-coupling/*|scripts/verify-org-coupling.sh|scripts/check-coupling-absent.py|\
               examples/ext-org-coupling/*|examples/ext-org-analysis/*|sdk/*|cmd/nerv-plugin/*|cmd/nerv-web/external_plugins.go|\
-              internal/app/org_impact*.go|internal/app/org_analysis*.go|internal/app/testdata/analysis/*|\
+              internal/app/connectors.go|internal/app/org_impact*.go|internal/app/org_analysis*.go|internal/app/testdata/analysis/*|\
               internal/adapter/web/org_impact*.go|internal/adapter/web/org_analysis*.go|\
               internal/adapter/pluginruntime/*|internal/app/org_coupling*.go|internal/app/org_proposals.go|\
               internal/adapter/web/org_coupling*.go|internal/adapter/web/org_proposals.go|\
@@ -248,6 +248,7 @@ jobs:
             sh "$script" plugin "$out/$version" "$version"
           done
           sh "$script" integration "$out"
+          sh sdk/verify-services.sh "$out/services"
 
   org-coupling:
     if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.coupling == 'true') }}

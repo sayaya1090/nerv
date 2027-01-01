@@ -66,3 +66,7 @@ python3 scripts/verify-plugin-sdk.py
 ## 독립 호스트와 교차 검사
 
 [직접 구현과 SDK 비교](protocol-demo.md)의 동일한 9개 입력으로 서버 배포본을 확인한다. SDK와 프레임은 저장소 루트에서 `python3 scripts/verify-plugin-sdk.py --browser`로 별도 검증한다. Playwright와 Chromium이 필요하다. 생성·검사·패키징 성공 후에도 [신뢰 등록](plugin-runtime.md)과 [인수표](plugin-acceptance.md)의 호스트 검증이 남는다.
+
+## 외부 서비스
+
+[서비스 계약 v1](../../sdk/services.md)에 서명 대상 선언, 호스트 승인, 인터페이스 협상, SDK를 쓰지 않는 Python 예제와 독립 WASI 호스트 검사 방법이 있다. 기존 SDK의 read 처리기로 주입 요청과 이벤트를 받는다.

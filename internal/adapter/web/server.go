@@ -107,6 +107,7 @@ type caseIdemEntry struct {
 }
 
 type Server struct {
+	servicePolicies  map[serviceScope]*servicePolicy
 	onboarding       *capability.Registry
 	operations       map[port.PackageOperation]string
 	legacyRoutes     map[string]string

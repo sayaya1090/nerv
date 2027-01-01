@@ -238,6 +238,8 @@ test("all CI jobs restore a reused checkout and isolate the source-free host", t
   const isolate = block(host, "Start clean core").split("go build")[0];
   assert.match(isolate, /cd "\$out\/src"/);
   assert.match(analysis, /sh "\$script" integration/);
+  assert.ok(analysis.includes('sh sdk/verify-services.sh "$out/services"'));
+  assert.ok(!job("org-coupling-plugin").includes("sdk/verify-services.sh"));
 
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "org-checkout-"));
   t.after(() => fs.rmSync(temp, {recursive: true, force: true}));
@@ -335,6 +337,9 @@ test("PR filter and gate preserve changed packages and reject missing required j
     ["examples/ext-org-analysis/main.go.tmpl", "", false, true],
     ["examples/ext-org-analysis/ui.js", "", false, true],
     ["internal/app/org_impact.go", "./internal/app", false, true],
+    ["internal/app/connectors.go", "./internal/app", false, true],
+    ["internal/adapter/web/package_services.go", "./internal/adapter/web", false, true],
+    ["sdk/testdata/services/standalone.py", "", false, true],
     ["internal/adapter/web/org_analysis.go", "./internal/adapter/web", false, true],
     ["sdk/organalysis/contract.go", "./sdk/organalysis", false, true],
     ["scripts/verify-org-coupling.sh", "", false, true],

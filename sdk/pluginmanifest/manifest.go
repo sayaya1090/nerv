@@ -33,19 +33,20 @@ var (
 
 // Manifest is a request. It carries neither grants nor host-chosen paths.
 type Manifest struct {
-	Contract     int      `json:"contract_version"`
-	SDK          string   `json:"sdk_version"`
-	Kind         string   `json:"kind"`
-	ID           string   `json:"id"`
-	Version      string   `json:"version"`
-	Source       string   `json:"source"`
-	KeyID        string   `json:"key_id"`
-	SHA256       string   `json:"artifact_sha256"`
-	Installation string   `json:"installation"`
-	Runtime      string   `json:"runtime"`
-	Extensions   []string `json:"extensions"`
-	Permissions  []string `json:"permissions"`
-	DataVersion  int      `json:"data_version"`
+	Services     *Services `json:"services,omitempty"`
+	Contract     int       `json:"contract_version"`
+	SDK          string    `json:"sdk_version"`
+	Kind         string    `json:"kind"`
+	ID           string    `json:"id"`
+	Version      string    `json:"version"`
+	Source       string    `json:"source"`
+	KeyID        string    `json:"key_id"`
+	SHA256       string    `json:"artifact_sha256"`
+	Installation string    `json:"installation"`
+	Runtime      string    `json:"runtime"`
+	Extensions   []string  `json:"extensions"`
+	Permissions  []string  `json:"permissions"`
+	DataVersion  int       `json:"data_version"`
 }
 
 // Parse performs structural checks only. Reject duplicates and case aliases
@@ -55,7 +56,9 @@ func Parse(raw []byte) (Manifest, error) {
 	if len(raw) > MaxManifest || !utf8.Valid(raw) {
 		return Manifest{}, ErrInvalid
 	}
+	var services json.RawMessage
 	fields := map[string]any{
+		"services":         &services,
 		"contract_version": &m.Contract, "sdk_version": &m.SDK, "kind": &m.Kind,
 		"id": &m.ID, "version": &m.Version, "source": &m.Source, "key_id": &m.KeyID,
 		"artifact_sha256": &m.SHA256, "installation": &m.Installation, "runtime": &m.Runtime,
@@ -72,6 +75,14 @@ func Parse(raw []byte) (Manifest, error) {
 			return Manifest{}, ErrInvalid
 		}
 		delete(fields, key)
+	}
+	delete(fields, "services")
+	if services != nil {
+		var err error
+		m.Services, err = parseServices(services)
+		if err != nil || m.Installation != "workspace" || len(m.Permissions) != 1 || slices.Contains(m.Extensions, "api.command") {
+			return Manifest{}, ErrInvalid
+		}
 	}
 	if tok, err := d.Token(); err != nil || tok != json.Delim('}') || len(fields) != 0 {
 		return Manifest{}, ErrInvalid

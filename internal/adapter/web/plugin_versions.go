@@ -19,6 +19,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 	"github.com/sayaya1090/nerv/sdk/organalysis"
+	"github.com/sayaya1090/nerv/sdk/pluginmanifest"
 )
 
 // The verifier accepts exactly three numeric components without leading zeros.
@@ -89,17 +90,18 @@ type permissionDiff struct {
 }
 
 type PluginPreview struct {
-	Target           string         `json:"target_version,omitempty"`
-	InstalledVersion string         `json:"installed_version,omitempty"`
-	RollbackVersion  string         `json:"rollback_version,omitempty"`
-	Source           string         `json:"source,omitempty"`
-	Signature        string         `json:"signature_status,omitempty"`
-	Digest           string         `json:"artifact_sha256,omitempty"`
-	Requested        []string       `json:"requested_permissions"`
-	Granted          []string       `json:"granted_permissions"`
-	Diff             permissionDiff `json:"permission_diff"`
-	Migration        bool           `json:"migration_required"`
-	Restore          bool           `json:"restores_snapshot"`
+	Services         *pluginmanifest.Services `json:"services,omitempty"`
+	Target           string                   `json:"target_version,omitempty"`
+	InstalledVersion string                   `json:"installed_version,omitempty"`
+	RollbackVersion  string                   `json:"rollback_version,omitempty"`
+	Source           string                   `json:"source,omitempty"`
+	Signature        string                   `json:"signature_status,omitempty"`
+	Digest           string                   `json:"artifact_sha256,omitempty"`
+	Requested        []string                 `json:"requested_permissions"`
+	Granted          []string                 `json:"granted_permissions"`
+	Diff             permissionDiff           `json:"permission_diff"`
+	Migration        bool                     `json:"migration_required"`
+	Restore          bool                     `json:"restores_snapshot"`
 }
 
 func difference(a, b []string) []string {
@@ -282,7 +284,7 @@ func (s *Server) prepareRelease(w http.ResponseWriter, r *http.Request, ws strin
 	if s.row(cmd.ID, ws, p, *e).Active {
 		granted = before
 	}
-	result.PluginPreview = &PluginPreview{Target: version, InstalledVersion: v, RollbackVersion: prev.Version, Source: p.provider, Signature: "verified", Digest: target.external.manifest.SHA256, Requested: requested, Granted: granted, Diff: permissionDiff{difference(requested, before), difference(before, requested)}, Restore: cmd.Action == "rollback"}
+	result.PluginPreview = &PluginPreview{Services: target.external.manifest.Services, Target: version, InstalledVersion: v, RollbackVersion: prev.Version, Source: p.provider, Signature: "verified", Digest: target.external.manifest.SHA256, Requested: requested, Granted: granted, Diff: permissionDiff{difference(requested, before), difference(before, requested)}, Restore: cmd.Action == "rollback"}
 	if cmd.Action != "remove" && e.schema(key) != target.info.DataVersion && (v != "" || e.Digests[key] != "") {
 		result.Valid = false
 		result.Blocked = true
