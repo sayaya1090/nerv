@@ -166,7 +166,7 @@ async function main() {
           .filter(x => x.idx >= 0)
           .sort((a, b) => a.idx - b.idx)
           .map(x => x.id);
-        return pos.length >= 3 && pos[0] === 'platform-architect' && pos[1] === 'payments-api' && pos[2] === 'orders-api';
+        return pos.length === 4 && pos[0] === 'release-coordinator' && pos[1] === 'platform-architect' && pos[2] === 'payments-api' && pos[3] === 'orders-api';
       }, EXPECTED_WITH_UNLISTED, { timeout: 10000 });
       const costDelayed = await page.evaluate((targets) => {
         const root = document.getElementById('nerv-view') || document.body;
@@ -179,7 +179,7 @@ async function main() {
         return { positions, overflow: document.documentElement.scrollWidth > window.innerWidth + 1 };
       }, EXPECTED_WITH_UNLISTED);
       assert.equal(costDelayed.overflow, false, `${vp.name} /cost must not overflow horizontally`);
-      assert.deepEqual(costDelayed.positions, ['platform-architect', 'payments-api', 'orders-api'],
+      assert.deepEqual(costDelayed.positions, ['release-coordinator', 'platform-architect', 'payments-api', 'orders-api'],
         `${vp.name} /cost delayed async load + unlisted trailing order`);
 
       // 2. /dashboard: verify Work Flow seat_id filter + live immediate order update without reload
