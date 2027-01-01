@@ -8,11 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 func TestWebSettingsFullEdit_NodeManagerAllowedAndNonManagerBlocked(t *testing.T) {
@@ -135,6 +139,19 @@ func TestWebSettingsFullEdit_NodeManagerAllowedAndNonManagerBlocked(t *testing.T
 		t.Fatal("subscription not loaded")
 	}
 
+	ep.AuthMode = zone.AuthModeManagedCodex
+	if code := save(ep); code != http.StatusOK {
+		t.Fatalf("managed endpoint save %d", code)
+	}
+	saved, err := config.Load(cfgPath)
+	if err != nil || saved.Endpoints[ep.Name].AuthMode != ep.AuthMode {
+		t.Fatal("managed profile round trip", err)
+	}
+	ep.BaseURL = "https://other.example"
+	if save(ep) != http.StatusBadRequest {
+		t.Fatal("custom subscription service accepted")
+	}
+
 	// 3. Updating and deleting vaults & endpoints works cleanly.
 	vaultDir2 := t.TempDir()
 	if err := os.MkdirAll(vaultDir2, 0o755); err != nil {
@@ -162,5 +179,105 @@ func TestWebSettingsFullEdit_NodeManagerAllowedAndNonManagerBlocked(t *testing.T
 	}
 	if len(loaded2.Endpoints) != 0 {
 		t.Fatalf("expected endpoints to be removed, got %+v", loaded2.Endpoints)
+	}
+}
+
+func TestManagedCodexAdminBoundary(t *testing.T) {
+	dir := t.TempDir()
+	st, err := jsonl.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewServer(app.NewService(st, nil).WithDeploymentTier("hybrid-zones"), st, Config{SessionToken: "secure-mgr", OpenToken: "open-view", StateDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, tc := range []struct {
+		token, action string
+		want          int
+	}{{"open-view", "revoke", 403}, {"secure-mgr", "approve", 400}, {"secure-mgr", "revoke", 200}} {
+		body, _ := json.Marshal(map[string]string{"action": tc.action, "workspace_id": "workspace", "seat_id": "seat", "model": "fixture", "profile": "research"})
+		r := httptest.NewRequest("POST", "http://127.0.0.1:8570/api/settings/open-codex", bytes.NewReader(body))
+		r.Header.Set("X-Nerv-Token", tc.token)
+		r.Header.Set("Origin", "http://127.0.0.1:8570")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != tc.want || tc.want == 200 && (!bytes.Contains(w.Body.Bytes(), []byte("revoked")) || w.Header().Get("Cache-Control") != "no-store") {
+			t.Fatalf("%d %s %s", w.Code, w.Body.String(), w.Header().Get("Cache-Control"))
+		}
+	}
+}
+
+func TestManagedCodexDeviceHTTP(t *testing.T) {
+	root := t.TempDir()
+	// Scripted App Server. No provider, host home or credential files involved.
+	const script = `#!/bin/sh
+test "$HOME" = "$CODEX_HOME" && test -z "$OPENAI_API_KEY$CODEX_API_KEY$NERV_OPEN_CODEX_BROKER_SOCKET" || exit 1
+while IFS= read -r msg; do
+ case "$msg" in
+ *'"method":"initialize"'*) printf '{"id":1,"result":{"codexHome":"%s"}}\n' "$CODEX_HOME";;
+ *'"method":"account/login/start"'*) echo '{"id":2,"result":{"type":"chatgptDeviceCode","verificationUrl":"https://auth.openai.com/codex/device","userCode":"MOCK-TEST","loginId":"login"}}'
+ echo '{"method":"account/login/completed","params":{"success":true,"loginId":"login"}}';;
+ *'"method":"account/read"'*) echo '{"id":2,"result":{"userId":"private-user","account":{"type":"chatgpt","email":"private@example.invalid"}}}';;
+ *'"method":"thread/start"'*) echo '{"id":4,"result":{"isolatedDynamicTools":true,"model":"fixture","modelProvider":"openai","sandbox":{"type":"readOnly","networkAccess":false},"thread":{"id":"fixture"}}}';;
+ *'"method":"model/list"'*) echo '{"id":3,"result":{"data":[{"model":"fixture"}]}}';;
+ esac
+done
+`
+	if err := os.WriteFile(filepath.Join(root, "codex"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root)
+	for _, k := range []string{"OPENAI_API_KEY", "CODEX_API_KEY", "NERV_OPEN_CODEX_BROKER_SOCKET", "CODEX_HOME"} {
+		t.Setenv(k, "private-host")
+	}
+	st, err := jsonl.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := app.NewService(st, nil).WithDeploymentTier("hybrid-zones")
+	seat := archetype.Seat{SeatID: "researcher", Zone: zone.Open, Delegate: "codex", Model: "fixture", ArchetypeID: archetype.ExternalResearch, AllowedNamespaces: []string{"research/"}, EndpointProfile: "research"}
+	ep := zone.EndpointProfile{Name: "research", Zone: zone.Open, AuthMode: zone.AuthModeManagedCodex, Harnesses: []string{"codex"}, AllowedDomains: []string{"chatgpt.com"}, FallbackModel: "fixture"}
+	svc.WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"codex": webRoutineStubDelegate{}}).WithEndpoints([]zone.EndpointProfile{ep})
+	if err := svc.ProvisionSeat(t.Context(), seat, ep); err != nil {
+		t.Fatal(err)
+	}
+	svc.WithWorkspaces(map[string]workspace.Workspace{"w": {ID: "w", Seats: []string{seat.SeatID}}})
+	srv, err := NewServer(svc, st, Config{SessionToken: "mgr", StateDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	post := func(action string) string {
+		body, _ := json.Marshal(map[string]string{"action": action, "workspace_id": "w", "seat_id": "researcher", "model": "fixture", "profile": "research"})
+		r := httptest.NewRequest("POST", "http://127.0.0.1:8570/api/settings/open-codex", bytes.NewReader(body))
+		r.Header.Set("X-Nerv-Token", "mgr")
+		r.Header.Set("Origin", "http://127.0.0.1:8570")
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		if bytes.Contains(w.Body.Bytes(), []byte("private")) || action != "login" && bytes.Contains(w.Body.Bytes(), []byte("MOCK-TEST")) {
+			t.Fatal("sensitive response")
+		}
+		var obj struct{ Status, Error string }
+		if json.Unmarshal(w.Body.Bytes(), &obj) != nil {
+			t.Fatal(w.Code)
+		}
+		if obj.Error != "" {
+			return obj.Error
+		}
+		return obj.Status
+	}
+	for _, step := range [][2]string{{"login", "pending"}, {"approve", "codex_scope_denied"}, {"test", "ready"}, {"approve", "approved"}, {"test", "approved"}, {"revoke", "revoked"}, {"test", "codex_auth_revoked"}} {
+		deadline := time.Now().Add(3 * time.Second)
+		got := post(step[0])
+		for got == "codex_login_pending" && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+			got = post(step[0])
+		}
+		if got != step[1] {
+			t.Fatalf("%s: got %s", step[0], got)
+		}
 	}
 }

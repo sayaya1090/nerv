@@ -114,12 +114,18 @@ async function main() {
 
       for (const lg of ['ko', 'en']) {
         for (const theme of ['dark', 'light']) {
-          await page.evaluate(({ lg, theme }) => {
-            if (typeof window.NervConsole?.setLang === 'function') window.NervConsole.setLang(lg);
+          await page.evaluate(async ({ lg, theme }) => {
+            if (typeof window.NervConsole?.setLang === 'function') await window.NervConsole.setLang(lg);
             if (typeof window.NervConsole?.setTheme === 'function') window.NervConsole.setTheme(theme);
             else document.documentElement.dataset.theme = theme;
           }, { lg, theme });
-          await page.waitForTimeout(120);
+          // Language changes re-render the grid. Each card enters with a
+          // different delay, so measure after their transforms finish.
+          await page.waitForFunction(() => {
+            const cards = document.querySelectorAll('[data-seat-card]');
+            return cards.length >= 2 && Array.from(cards).every(card =>
+              !card.getAnimations().some(a => a.animationName === 'nerv-stagger-in' && a.playState !== 'finished'));
+          });
           const geo = await assertBannerGeometry(page, `${vp.name}/${lg}/${theme}`, vp.isDesktop);
           measurements.push({
             vp: vp.name, lg, theme,

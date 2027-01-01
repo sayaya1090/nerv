@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // DefaultRunnerAllowlist returns NERV's built-in safe verification runner IDs (docs/CONTRACTS.md §4.1).
@@ -96,6 +97,7 @@ type RuntimeConfigBundle struct {
 // Service coordinates Case lifecycle, Decision Inbox, Declassification Gate, Seat/Artifact Hub,
 // and Downhill Cell execution & topological Integration Cell merges.
 type Service struct {
+	managedCodex        atomic.Pointer[port.ManagedCodex]
 	projectSettingsLock sync.Locker
 	saveProjectSettings ProjectSettingsSave
 	dependencies        dependencyCache
@@ -941,7 +943,7 @@ func (s *Service) resolveSeatEndpoint(seatZone zone.Zone, epName string) (*zone.
 func (s *Service) defaultZoneEndpoint(z zone.Zone) *zone.EndpointProfile {
 	eps := s.endpointsSnapshot()
 	for i := range eps {
-		if eps[i].AuthMode != zone.AuthModeOpenCodex && zone.ValidateSeatBinding(z, eps[i]) == nil {
+		if !eps[i].OpenSubscription() && zone.ValidateSeatBinding(z, eps[i]) == nil {
 			ep := eps[i]
 			return &ep
 		}
