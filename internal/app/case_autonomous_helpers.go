@@ -116,7 +116,7 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 		}
 	}
 	for _, d := range c.Decisions {
-		if !d.Resolved && assessmentRetry(d) && !req.OperatorResume {
+		if !d.Resolved && (assessmentRetry(d) || completionProcessingCard(d)) && !req.OperatorResume {
 			return nil, fmt.Errorf("case %s awaits evidence retry decision %s", c.ID, d.DecisionID)
 		}
 	}
