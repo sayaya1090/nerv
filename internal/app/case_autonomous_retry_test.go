@@ -23,8 +23,8 @@ type retryTodoOnlyDelegate struct {
 	prompts []string
 }
 
-func (d *retryTodoOnlyDelegate) Name() string                  { return "magi" }
-func (d *retryTodoOnlyDelegate) ModelFamily() string           { return "test" }
+func (d *retryTodoOnlyDelegate) Name() string                            { return "magi" }
+func (d *retryTodoOnlyDelegate) ModelFamily() string                     { return "test" }
 func (d *retryTodoOnlyDelegate) Interrupt(context.Context, string) error { return nil }
 func (d *retryTodoOnlyDelegate) Probe(context.Context) (port.ProbeResult, error) {
 	return port.ProbeResult{}, nil
@@ -163,11 +163,11 @@ func TestSolveCaseAutonomously_RetryAfterTodoOnlyPreservesCommittedChangesAndRep
 	if strings.TrimSpace(res.MergeCommitSHA) == "" {
 		t.Fatalf("expected Turn 1 committed changes to be integrated on Turn 2, got empty MergeCommitSHA")
 	}
-	if len(judge.calls) != 2 {
-		t.Fatalf("expected 2 judge calls, got %d", len(judge.calls))
+	if len(judge.calls) != 1 {
+		t.Fatalf("expected only one judge call after todo completion, got %d", len(judge.calls))
 	}
-	if changed2, _ := judge.calls[1]["repository_change"].(bool); !changed2 {
-		t.Fatalf("expected Turn 2 judge call to receive repository_change=true from checkpoint, got %+v", judge.calls[1])
+	if changed2, _ := judge.calls[0]["repository_change"].(bool); !changed2 {
+		t.Fatalf("expected Turn 2 judge call to receive repository_change=true from checkpoint, got %+v", judge.calls[0])
 	}
 	// Verify Turn 1's file actually landed on main!
 	show := exec.Command("git", "-C", repo, "show", "main:services/feature.txt")

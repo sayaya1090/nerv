@@ -429,6 +429,15 @@ func (s *Service) solveCaseBySteps(
 				continue
 			}
 			if hadLiveChat && !out.NeedsUserInput && stepLiveChatResumes < maxStepLiveChatResumeTurns {
+				// A writable checkout must first be committed and checked below.
+				if canWrite && workCell.RepoBacked {
+					if strings.TrimSpace(excerptText) == "" {
+						stepLiveChatResumes++
+						stepResumePrompt = "실시간 대화 이후 담당 단계 작업을 마무리하세요."
+						continue
+					}
+					break
+				}
 				stepWaiting, stepIncomplete, judgeErr := s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], false, completionWorkflowContext{
 					branch: stepTargetBranch, AutoPREnabled: stepUsePR, turn: completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, workCell},
 				}, &out)
@@ -463,6 +472,7 @@ func (s *Service) solveCaseBySteps(
 		var check *postMergeCheck
 		assessmentCell := workCell
 		var assessmentErr error
+		var publication *casePRTarget
 		assessTurn := func(changed bool) {
 			if !waiting {
 				step := workingSteps[i]
@@ -475,12 +485,9 @@ func (s *Service) solveCaseBySteps(
 						}
 					}
 				}
-				waiting, incompleteReason, assessmentErr = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, local, changed, completionWorkflowContext{
+				publication, waiting, incompleteReason, assessmentErr = s.assessForDelivery(ctx, c, stepSeat, stepPRConn, stepPrompt, excerptText, local, changed, completionWorkflowContext{
 					branch: stepTargetBranch, AutoPREnabled: stepUsePR, turn: completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, assessmentCell}, PostMerge: check,
 				}, &out)
-				if assessmentErr == nil && !waiting && incompleteReason == "" {
-					incompleteReason = unfinishedTodoReason(local[0].Todos)
-				}
 			}
 		}
 		folderChanged := false
@@ -526,6 +533,9 @@ func (s *Service) solveCaseBySteps(
 				}
 			}
 			if !waiting && hasChanges && incompleteReason == "" {
+				incompleteReason = completionTodoReason(workingSteps[i].StepID, currentCriteria(s.ListCaseSteps(c.ID, c.Zone, c.Zone), check))
+			}
+			if !waiting && hasChanges && incompleteReason == "" {
 				if e := s.checkReleaseEvidence(ctx, c, completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, committedCell}, stepTargetBranch); e != nil {
 					if errors.Is(e, errReleaseMoved) && releaseRetries[checkpoint.Step] < 2 {
 						saveErr := checkpoint.record(ctx, s, c, committedCell)
@@ -550,6 +560,9 @@ func (s *Service) solveCaseBySteps(
 			}
 			if assessmentErr != nil {
 				release()
+				if isPublicationBlock(assessmentErr) {
+					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, assessmentErr.Error())
+				}
 				return s.holdCompletion(ctx, c, totalMinutes, assessmentErr)
 			}
 			if !waiting && needsTest && hasChanges && strings.TrimSpace(committedCell.HeadSHA) == "" {
@@ -567,7 +580,7 @@ func (s *Service) solveCaseBySteps(
 				integ := s.integrateAutonomousCommittedCell(
 					ctx, c, stepSeat, stepSessID, workingSteps[i].StepID, committedCell, &checkpoint,
 					stepTargetBranch, excerptText, fmt.Sprintf("nerv(%s/%s): integrate %s", c.ID, workingSteps[i].StepID, stepSeat.SeatID),
-					stepPRConn, stepPRCreator, stepUsePR, condition, check,
+					stepPRConn, stepPRCreator, stepUsePR, condition, check, publication,
 				)
 				if integ.fatalErr != nil {
 					release()

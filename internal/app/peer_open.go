@@ -13,6 +13,10 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+func reviewedPeerTransition(receipt *PeerPublication, number int, prior, head string) bool {
+	return receipt != nil && receipt.PR == number && receipt.OpenPrior == prior && receipt.OpenHead == head && receipt.Verification == "passed" && receipt.ReviewRun != "" && receipt.OpenCandidate != ""
+}
+
 // Only an initial, unnumbered publication may discover another open link.
 func openPeerLink(ctx context.Context, c *caseflow.Case, conn port.ExternalConnector, branch string, number int, receipt *PeerPublication) (caseflow.CasePullRequest, error) {
 	var found caseflow.CasePullRequest
@@ -27,7 +31,7 @@ func openPeerLink(ctx context.Context, c *caseflow.Case, conn port.ExternalConne
 		if pr.HeadSHA != link.HeadSHA {
 			// A successful push may have lost its response or ledger write.
 			// Accept only the exact reviewed transition, never a newer tip.
-			if receipt == nil || receipt.PR != number || receipt.OpenPrior != link.HeadSHA || receipt.OpenHead != pr.HeadSHA || receipt.Verification != "passed" || receipt.ReviewRun == "" || receipt.OpenCandidate == "" {
+			if !reviewedPeerTransition(receipt, number, link.HeadSHA, pr.HeadSHA) {
 				return found, fmt.Errorf("%s", peerMismatch)
 			}
 			link.HeadSHA = pr.HeadSHA

@@ -42,6 +42,9 @@ func (s *Service) checkReleaseEvidence(ctx context.Context, c *caseflow.Case, t 
 	if r == nil {
 		return nil
 	}
+	if r.Tip == "" || cell.BaseSHA != r.Tip {
+		return fmt.Errorf("제출 후보 불일치: 기대=%s 실제=%s. 후보를 다시 통합하고 검증하세요", r.Tip, cell.BaseSHA)
+	}
 	if err := s.checkReleaseTip(ctx, c, cell, branch); err != nil {
 		return err
 	}
@@ -57,7 +60,11 @@ func (s *Service) checkReleaseEvidence(ctx context.Context, c *caseflow.Case, t 
 	if last.Binding == nil || last.Binding.Candidate != r.Tip || last.Binding.Revision == "" {
 		return fmt.Errorf("후보 %s에서 재검증하고 새 키로 결과를 제출하세요", r.Tip)
 	}
-	paths, checkErr := s.cells.(port.ReleaseWorkspace).CheckSubmission(ctx, cell, last.Binding.Revision)
+	provider, ok := s.cells.(port.ReleaseWorkspace)
+	if !ok {
+		return errors.New("제출 트리 검증 제공자를 확인하세요")
+	}
+	paths, checkErr := provider.CheckSubmission(ctx, cell, last.Binding.Revision)
 	status := OutputStatusCompleted
 	msg := fmt.Sprintf("candidate=%s checkpoint=%s verified_tree=%s commit=%s result=%s\n%s", r.Tip, r.Checkpoint, last.Binding.Revision, cell.HeadSHA, last.ID, paths)
 	if checkErr != nil {

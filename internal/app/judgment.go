@@ -31,6 +31,24 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 	if j == nil {
 		return port.Judgment{}, nil
 	}
+	instruction, input := completionInput(goal, request, report, todos, changed, wf)
+	r, err := j.Judge(ctx, instruction, input)
+	// A judge may ask for the future readback even without a corresponding todo.
+	// Require a separate affirmative local verdict, never infer it from prose.
+	if err == nil && validateCompletion(r) == nil && wf.PostMerge != nil && wf.AutoPREnabled && changed && r.Verdict == "incomplete" && len(r.IDs) == 1 && r.IDs[0] != "" && r.IDs[0] == wf.PostMerge.verifier() && !preMergeOnly(r.Reason) {
+		input["previous_objection"] = r.Reason
+		r, err = j.Judge(ctx, instruction+" Reassess pre-merge requirements once. Require explicit local evidence. Only the listed readback can wait.", input)
+	}
+	if err != nil {
+		return r, err
+	}
+	if r.Verdict == "incomplete" && wf.history != nil && len(wf.history.Evidence) > 0 && !detailedRejection(r.Reason) {
+		return r, errInvalidCompletion
+	}
+	return r, validateCompletion(r)
+}
+
+func completionInput(goal, request, report string, todos []CaseStep, changed bool, wf completionWorkflowContext) (string, map[string]any) {
 	phase := ""
 	if wf.PostMerge != nil && wf.AutoPREnabled && changed {
 		phase = "Evaluate pre_merge requirements now. Only the exact verification_kind in post_merge_check can wait for NERV to verify on the merged candidate. If this alone causes an incomplete verdict, return just that verification_kind in ids. Never defer missing implementation, local tests, permissions, approval, security or independent QA. "
@@ -56,20 +74,7 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 		input["case_history"] = wf.history
 		instruction += " " + historyRules + " Compare changed_paths with the specifically authorized feature. Out-of-scope changes are incomplete. Evaluate each criterion against the latest valid evidence. Cite decision and result IDs in reason. Only use needs_input for a new unresolved choice, revocation or conflict. State what changed and ask only the remaining question. For needs_input set ids to exactly one of new_decision, scope_change, revoked, conflict. Never request confirmation for evidence the agent can retrieve. Use incomplete for work the agent can do itself."
 	}
-	r, err := j.Judge(ctx, instruction, input)
-	// A judge may ask for the future readback even without a corresponding todo.
-	// Require a separate affirmative local verdict, never infer it from prose.
-	if err == nil && validateCompletion(r) == nil && phase != "" && r.Verdict == "incomplete" && len(r.IDs) == 1 && r.IDs[0] != "" && r.IDs[0] == wf.PostMerge.verifier() && !preMergeOnly(r.Reason) {
-		input["previous_objection"] = r.Reason
-		r, err = j.Judge(ctx, instruction+" Reassess pre-merge requirements once. Require explicit local evidence. Only the listed readback can wait.", input)
-	}
-	if err != nil {
-		return r, err
-	}
-	if r.Verdict == "incomplete" && wf.history != nil && len(wf.history.Evidence) > 0 && !detailedRejection(r.Reason) {
-		return r, errInvalidCompletion
-	}
-	return r, validateCompletion(r)
+	return instruction, input
 }
 
 func judgeRanking(ctx context.Context, j port.JudgmentProvider, instruction, goal string, candidates map[string]string, limit int) (port.Judgment, error) {

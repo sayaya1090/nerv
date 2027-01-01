@@ -23,6 +23,15 @@ type releaseTestCells struct {
 	beforeFetch func()
 }
 
+func (p *releaseTestCells) RemoteWorkHead(context.Context, string, string, string) (string, error) {
+	return p.pushed, nil
+}
+func (p *releaseTestCells) PushWorkBranchExpected(ctx context.Context, c port.Cell, b, t, expected string) error {
+	if p.pushed != expected {
+		return fmt.Errorf("changed")
+	}
+	return p.PushWorkBranch(ctx, c, b, t)
+}
 func (p *releaseTestCells) RemoteRepoSlug(context.Context, string) (string, error) {
 	return "org/repo", nil
 }
