@@ -30,9 +30,15 @@ func main() {
 }
 
 func run(args []string) error {
-	usage := errors.New("usage: nerv-plugin init DIR ext-ID | {validate|test|pack} DIR | inspect DIST")
-	if len(args) == 3 && args[0] == "init" {
-		return initProject(args[1], args[2])
+	usage := errors.New("usage: nerv-plugin init DIR ext-ID [--mode none|host_data|design_system|isolated_iframe] | {validate|test|pack} DIR | inspect DIST")
+	if len(args) >= 3 && args[0] == "init" {
+		mode := pluginmanifest.UIModeIsolatedIframe
+		if len(args) == 5 && args[3] == "--mode" {
+			mode = args[4]
+		} else if len(args) != 3 {
+			return usage
+		}
+		return initProjectWithMode(args[1], args[2], mode)
 	}
 	if len(args) != 2 {
 		return usage
@@ -67,13 +73,37 @@ func run(args []string) error {
 }
 
 func initProject(dir, id string) error {
-	m := pluginmanifest.Manifest{Contract: 1, SDK: pluginmanifest.SDKVersion, Kind: "external", ID: id, Version: "1.0.0", Source: "local", KeyID: "development", SHA256: strings.Repeat("0", 64), Installation: "workspace", Runtime: "wasm", Extensions: []string{"api.read", "ui.iframe"}, Permissions: []string{"workspace.read"}, DataVersion: 1}
+	return initProjectWithMode(dir, id, pluginmanifest.UIModeIsolatedIframe)
+}
+
+func initProjectWithMode(dir, id, mode string) error {
+	exts := []string{"api.read"}
+	switch mode {
+	case pluginmanifest.UIModeNone:
+	case pluginmanifest.UIModeHostData:
+		exts = append(exts, "ui.host_data")
+	case pluginmanifest.UIModeDesignSystem:
+		exts = append(exts, "ui.iframe", "ui.design_system")
+	case "", pluginmanifest.UIModeIsolatedIframe:
+		mode = pluginmanifest.UIModeIsolatedIframe
+		exts = append(exts, "ui.iframe")
+	default:
+		return fmt.Errorf("unsupported_ui_combination: unknown ui_mode %q", mode)
+	}
+	m := pluginmanifest.Manifest{Contract: 1, SDK: pluginmanifest.SDKVersion, Kind: "external", ID: id, Version: "1.0.0", Source: "local", KeyID: "development", SHA256: strings.Repeat("0", 64), Installation: "workspace", Runtime: "wasm", UIMode: mode, Extensions: exts, Permissions: []string{"workspace.read"}, DataVersion: 1}
 	raw, _ := json.MarshalIndent(m, "", "  ")
 	if _, err := pluginmanifest.Parse(raw); err != nil {
 		return fmt.Errorf("id %q: %w", id, err)
 	}
 	files := map[string][]byte{"go.mod": []byte("module example.org/plugin\n\ngo 1.26\n"), "manifest.json": append(raw, '\n')}
-	for dst, src := range map[string]string{"main.go": "example/main.go.tmpl", "main_test.go": "example/main_test.go.tmpl", "sdk/host.go": "plugin/host.go", "ui.js": "example/ui.js", "ui.test.cjs": "example/ui.test.cjs", "sdk/ui.js": "plugin/ui.js", "sdk/test-host.cjs": "plugin/test-host.cjs"} {
+	copyMap := map[string]string{"main.go": "example/main.go.tmpl", "main_test.go": "example/main_test.go.tmpl", "sdk/host.go": "plugin/host.go"}
+	if slices.Contains(exts, "ui.iframe") {
+		copyMap["ui.js"] = "example/ui.js"
+		copyMap["ui.test.cjs"] = "example/ui.test.cjs"
+		copyMap["sdk/ui.js"] = "plugin/ui.js"
+		copyMap["sdk/test-host.cjs"] = "plugin/test-host.cjs"
+	}
+	for dst, src := range copyMap {
 		b, err := sdk.Files.ReadFile(src)
 		if err != nil {
 			return err
