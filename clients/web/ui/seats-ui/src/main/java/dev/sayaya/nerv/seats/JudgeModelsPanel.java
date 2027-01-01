@@ -53,6 +53,9 @@ final class JudgeModelsPanel {
                 if (k != null && !k.trim().isEmpty()) delegateSet.add(k.trim());
             }
         }
+        for (String k : RuntimePluginsView.orderedPluginNames(payload)) {
+            if (k != null && !k.trim().isEmpty()) delegateSet.add(k.trim());
+        }
         if (delegateSet.isEmpty()) {
             delegateSet.add("agy");
             delegateSet.add("codex");
@@ -132,6 +135,12 @@ final class JudgeModelsPanel {
 
         ModelPicker modelPicker = new ModelPicker(grid, payload, "judge");
 
+        HTMLElement judgePluginStatus = add(grid, "div", "");
+        judgePluginStatus.id = "judge-runtime-plugin-status";
+        judgePluginStatus.className = "form-span-full";
+        judgePluginStatus.setAttribute("role", "status");
+        judgePluginStatus.setAttribute("hidden", "");
+
         HTMLElement featInput = add(grid, "md-outlined-text-field", "");
         featInput.id = "judge-features";
         featInput.setAttribute("label", Labels.t("seats.judgeFeatures", "이슈 분류 기능 태그 (선택, 쉼표 구분)"));
@@ -167,6 +176,7 @@ final class JudgeModelsPanel {
             setFieldValue(delSelect, existingDel);
             String existingModel = existing == null ? "" : str(existing, "model");
             modelPicker.bindDelegate(existingDel, existingModel);
+            RuntimePluginsView.renderInlineRuntimeStatus(judgePluginStatus, payload, existingDel);
             if (existing != null) {
                 List<String> fs = new ArrayList<>();
                 for (JSONValue fv : values(existing, "issue_features")) {
@@ -182,6 +192,7 @@ final class JudgeModelsPanel {
         delSelect.addEventListener("change", evt -> {
             String pickedDel = fieldValue(delSelect).trim();
             modelPicker.bindDelegate(pickedDel, "");
+            RuntimePluginsView.renderInlineRuntimeStatus(judgePluginStatus, payload, pickedDel);
         });
 
         HTMLElement actions = add(panel, "div", "");

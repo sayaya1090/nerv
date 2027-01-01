@@ -176,6 +176,12 @@ final class SeatEditorForm {
         capHint.className = "seat-capability-hint form-span-full";
         capHint.setAttribute("role", "status");
 
+        HTMLElement provPluginStatus = add(grid, "div", "");
+        provPluginStatus.id = "new-seat-runtime-plugin-status";
+        provPluginStatus.className = "form-span-full";
+        provPluginStatus.setAttribute("role", "status");
+        provPluginStatus.setAttribute("hidden", "");
+
         HTMLElement nsInput = seatTextField(grid, "new-seat-ns", Labels.t("seats.s025", "담당 산출물 범위 (쉼표 구분)"), "services/**", Icons.FOLDER_OPEN);
         nsInput.classList.add("form-span-full");
         setFieldValue(nsInput, "services/**");
@@ -327,13 +333,16 @@ final class SeatEditorForm {
                 String firstZone = str(matches.get(0), "zone");
                 if ("secure".equals(firstZone)) locationSection.removeAttribute("hidden");
                 else locationSection.setAttribute("hidden", "");
-                modelPicker.bindDelegate(str(matches.get(0), "delegate"), "");
+                String firstDel = str(matches.get(0), "delegate");
+                modelPicker.bindDelegate(firstDel, "");
+                RuntimePluginsView.renderInlineRuntimeStatus(provPluginStatus, payload, firstDel);
                 capHint.removeAttribute("data-tone");
                 capHint.textContent = summaryText;
                 submit.removeAttribute("disabled");
             } else {
                 locationSection.setAttribute("hidden", "");
                 modelPicker.bindDelegate("", "");
+                RuntimePluginsView.renderInlineRuntimeStatus(provPluginStatus, payload, "");
                 capHint.setAttribute("data-tone", "warn");
                 String missingReason = diagnoseMissingRouteReason(payload, targetDefaultZone, selectedCaps);
                 capHint.textContent = summaryText.isEmpty() ? missingReason : (summaryText + " — " + missingReason);
@@ -352,10 +361,13 @@ final class SeatEditorForm {
             if (idx >= 0 && idx < matches.size()) {
                 if ("secure".equals(str(matches.get(idx), "zone"))) locationSection.removeAttribute("hidden");
                 else locationSection.setAttribute("hidden", "");
-                modelPicker.bindDelegate(str(matches.get(idx), "delegate"), "");
+                String pickedDel = str(matches.get(idx), "delegate");
+                modelPicker.bindDelegate(pickedDel, "");
+                RuntimePluginsView.renderInlineRuntimeStatus(provPluginStatus, payload, pickedDel);
             } else {
                 locationSection.setAttribute("hidden", "");
                 modelPicker.bindDelegate("", "");
+                RuntimePluginsView.renderInlineRuntimeStatus(provPluginStatus, payload, "");
             }
         });
         rebuildCapabilityChips.run();
@@ -466,6 +478,12 @@ final class SeatEditorForm {
 
         ModelPicker modPicker = new ModelPicker(runtimeGrid, payload, "");
 
+        HTMLElement editPluginStatus = add(runtimeGrid, "div", "");
+        editPluginStatus.className = "form-span-full";
+        editPluginStatus.setAttribute("data-seat-runtime-plugin-status", seatId);
+        editPluginStatus.setAttribute("role", "status");
+        editPluginStatus.setAttribute("hidden", "");
+
         Runnable refreshEditDelegates = () -> {
             String activeArch = fieldValue(archSelect).trim();
             if (activeArch.isEmpty()) activeArch = archId;
@@ -485,6 +503,7 @@ final class SeatEditorForm {
             List<String> delegateChoices = new ArrayList<>();
             if (!compatibleDelegates.isEmpty()) {
                 delegateChoices.addAll(compatibleDelegates);
+                if (!curDel.isEmpty() && !delegateChoices.contains(curDel)) delegateChoices.add(0, curDel);
                 editCapWarn.textContent = "";
                 editCapWarn.setAttribute("hidden", "");
             } else {
@@ -504,6 +523,7 @@ final class SeatEditorForm {
             }
             setFieldValue(delSelect, chosenDel);
             modPicker.bindDelegate(chosenDel, chosenDel.equals(curDel) ? curModel : "");
+            RuntimePluginsView.renderInlineRuntimeStatus(editPluginStatus, payload, chosenDel);
         };
 
         Runnable rebuildEditCapabilityChips = () -> {
@@ -553,6 +573,7 @@ final class SeatEditorForm {
         delSelect.addEventListener("change", evt -> {
             String nextDel = fieldValue(delSelect).trim();
             modPicker.bindDelegate(nextDel, nextDel.equals(curDel) ? curModel : "");
+            RuntimePluginsView.renderInlineRuntimeStatus(editPluginStatus, payload, nextDel);
         });
 
         // Section 3: Behavioral Instructions (Markdown editor + live preview)

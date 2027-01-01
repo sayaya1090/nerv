@@ -42,6 +42,7 @@ public class Seats implements EntryPoint {
     }
     boolean addOpen = false;
     boolean judgeOpen = false;
+    boolean runtimePluginsOpen = true;
     boolean orderEditMode = false;
     String draggingSeatId = null;
     String currentZone = "secure";
@@ -228,6 +229,7 @@ public class Seats implements EntryPoint {
             HTMLElement cardEl = panel("seat/" + seatId, () -> renderSeatCard(payload, row, dossiers, seatId, seatZone, canManageSeats, canOperateSeats, false, false),
                     scopeKey, stripVolatileTimestamps(row), stripVolatileTimestamps(obj(dossiers, seatId)),
                     stripVolatileTimestamps(payload.get("native_routes")), stripVolatileTimestamps(payload.get("runtime_providers")),
+                    stripVolatileTimestamps(payload.get("runtime_plugins")),
                     resolveSeatRuntimeState(payload, seatId, ""));
             if (cardEl != null) {
                 if (visible) cardEl.removeAttribute("hidden");
@@ -242,11 +244,15 @@ public class Seats implements EntryPoint {
                 syncSeatFilterBar((HTMLElement) bar, shownSeats, totalSeats);
             }
         }
+        if (RuntimePluginsView.hasRuntimePlugins(payload)) {
+            panel("runtime-plugins", () -> RuntimePluginsView.renderRuntimePluginsPanel(this, payload),
+                    stableFields(payload, "runtime_plugins", "runtime_providers"));
+        }
         if (canManageSeats) {
-            panel("provision", () -> seatEditorForm.renderProvisionSeatPanel(payload), stableFields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers"));
+            panel("provision", () -> seatEditorForm.renderProvisionSeatPanel(payload), stableFields(payload, "workspace_id", "repos", "templates", "native_routes", "template_routes", "runtime_providers", "runtime_plugins"));
         }
         if (canManageNode) {
-            panel("judge", () -> judgeModelsPanel.renderJudgePanel(payload), stableFields(payload, "judges", "native_routes", "runtime_providers", "deployment_tier"));
+            panel("judge", () -> judgeModelsPanel.renderJudgePanel(payload), stableFields(payload, "judges", "native_routes", "runtime_providers", "runtime_plugins", "deployment_tier"));
         }
         for (JSONValue value : values(payload, "remote_nodes")) {
             JSONObject node = value.isObject();
@@ -840,6 +846,7 @@ public class Seats implements EntryPoint {
         }
         String curDel = str(row, "delegate");
         field(c, Labels.t("seats.s001", "에이전트 런타임"), curDel);
+        RuntimePluginsView.appendSeatCardRuntimePluginNotice(c, payload, curDel);
         String curModel = str(row, "model");
         renderSeatProviderAndModelFields(c, curDel, curModel);
         String folder = str(row, "folder");
@@ -1237,6 +1244,12 @@ public class Seats implements EntryPoint {
                         }
                     }
                     catalogs.add(new ProviderCatalogEntry(pid, lbl.isEmpty() ? pid : lbl, pfx, mods));
+                }
+            }
+            if (catalogs.isEmpty() && !cleanDel.isEmpty()) {
+                RuntimePluginsView.RuntimePluginInfo pluginInfo = RuntimePluginsView.parsePlugin(payload, cleanDel);
+                if (pluginInfo != null && !pluginInfo.models.isEmpty()) {
+                    catalogs.add(new ProviderCatalogEntry(cleanDel, cleanDel, false, new ArrayList<>(pluginInfo.models)));
                 }
             }
 
