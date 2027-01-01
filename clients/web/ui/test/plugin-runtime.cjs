@@ -58,9 +58,16 @@ const path = require("node:path");
     };
     await mount("ko");
     await checkDisposed(1);
+    // The next authenticated sync must restore the route without a revision bump.
     await mount("en");
     const view = page.frameLocator("iframe").getByText("Workspace · First",{exact:true});
     await view.waitFor();
+    // A successful retry must restore deduplication and keep the active frame alive.
+    assert.equal(await page.evaluate(async () => {
+      const frame = document.querySelector("iframe");
+      await workspacePackages.sync();
+      return frame.isConnected && ports.length === 2 && !ports[1].closed;
+    }), true);
     const isolated = await view.evaluate(async () => {
       const accessible = {};
       try { accessible.dom = Boolean(parent.document); } catch {}
