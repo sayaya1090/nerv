@@ -36,7 +36,11 @@ func (d *recoveryDelegate) Consult(ctx context.Context, req port.ConsultRequest)
 
 func restartVerification(t *testing.T, change func(*verificationAttempt)) (*Service, *caseflow.Case, delivery.Release, *recoveryDelegate) {
 	t.Helper()
-	svc, dir, c := runningSoakCase(t, true)
+	return restartMilestone(t, "post-prod-soak", change)
+}
+func restartMilestone(t *testing.T, milestone string, change func(*verificationAttempt)) (*Service, *caseflow.Case, delivery.Release, *recoveryDelegate) {
+	t.Helper()
+	svc, dir, c := runningVerificationCase(t, true, milestone)
 	ctx := t.Context()
 	rels, err := svc.ListReleases(ctx, zone.Secure)
 	if err != nil {
