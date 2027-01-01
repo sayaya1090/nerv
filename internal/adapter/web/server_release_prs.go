@@ -282,6 +282,65 @@ func (s *Server) handleRecoverCheckpoints(w http.ResponseWriter, r *http.Request
 	writeNoStoreJSON(w, http.StatusOK, pr)
 }
 
+func writePRResyncError(w http.ResponseWriter, err error) {
+	status := http.StatusConflict
+	reason := "resync_unavailable"
+	message := "PR 연결을 확인할 수 없습니다. 원장 상태를 확인한 뒤 다시 시도하세요."
+	var failure *app.PRResyncError
+	if errors.Is(err, app.ErrCapabilityDenied) {
+		status, reason, message = http.StatusForbidden, "capability_denied", "릴리즈와 저장소, 커넥터 접근 권한을 확인하세요."
+	} else if errors.As(err, &failure) {
+		reason = failure.Reason
+		switch reason {
+		case "branch_conflict":
+			message = "브랜치 충돌을 해소한 뒤 새 PR head SHA를 확인하세요."
+		case "mergeability_unconfirmed":
+			message = "병합 가능 여부가 확인되지 않았습니다. GitHub에서 상태를 확인한 뒤 다시 시도하세요."
+		case "remote_refs_inconsistent":
+			message = "PR과 브랜치의 SHA가 다릅니다. 동시 푸시나 조회 지연을 확인한 뒤 다시 조회하세요."
+		case "remote_revision_changed", "release_target_mismatch":
+			message = "대상 릴리즈의 후보 SHA와 원격 PR의 최신 SHA를 다시 확인하세요."
+		case "pinned_sha_drift", "pin_target_mismatch":
+			message = "고정된 PR 또는 SHA와 일치하지 않습니다. 기존 고정 내역을 검토하세요."
+		case "case_link_changed", "case_or_release_changed":
+			message = "케이스 또는 릴리즈가 변경됐습니다. 두 기록을 다시 조회하고 변경 내용을 확인하세요."
+		case "live_pr_unavailable", "branch_head_unavailable":
+			message = "원격 PR이나 브랜치를 조회할 수 없습니다. 커넥터 상태와 조회 권한을 확인하세요."
+		case "invalid_pr_identity", "case_link_mismatch", "ambiguous_case_link", "remote_target_mismatch":
+			message = "케이스에 연결된 저장소와 PR 번호, 브랜치 및 전체 SHA를 확인하세요."
+		case "case_target_mismatch", "case_scope_mismatch", "connector_mismatch", "pr_out_of_scope":
+			message = "케이스의 릴리즈 편입 내역과 워크스페이스, 저장소, 커넥터 범위를 확인하세요."
+		}
+	}
+	writeNoStoreJSON(w, status, map[string]string{"error": message, "reason": reason})
+}
+
+func (s *Server) handleResyncReleasePR(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, http.StatusForbidden, "manager privilege required")
+		return
+	}
+	var req app.PRResyncRequest
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	actor := "operator"
+	if sess := s.externalSession(r); sess != nil && sess.grant.Subject != "" {
+		actor = sess.grant.Subject
+	}
+	id := r.PathValue("releaseID")
+	status, err := s.svc.ResyncReleasePR(r.Context(), id, actor, req)
+	s.invalidateReleaseExternalCache(id)
+	if err != nil {
+		writePRResyncError(w, err)
+		return
+	}
+	if status == "updated" {
+		s.broadcastSSE(zone.Secure)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]string{"status": status})
+}
+
 func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 	releaseID := strings.TrimSpace(r.PathValue("releaseID"))
 	if releaseID == "" {

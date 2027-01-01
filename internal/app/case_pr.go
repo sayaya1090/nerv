@@ -387,7 +387,7 @@ func (s *Service) deliverCasePR(
 		created.URL = pr.URL
 	}
 	if s.store != nil {
-		if prPayload, mErr := json.Marshal(postMergeLink{Check: check, CasePullRequest: caseflow.CasePullRequest{
+		if prPayload, mErr := json.Marshal(postMergeLink{CandidateSHA: committedCell.BaseSHA, Check: check, CasePullRequest: caseflow.CasePullRequest{
 			Connector:  strings.TrimSpace(conn.Name()),
 			Repo:       strings.TrimSpace(conn.Target()),
 			Number:     created.Number,
