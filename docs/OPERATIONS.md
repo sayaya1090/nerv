@@ -627,3 +627,28 @@ nerv release assignments -snapshot CASE-NERV-1481,CASE-NERV-1483,CASE-NERV-1485,
 적용 권한이 있고 변경 목록을 검토했다면 `nerv release assignments -apply <preview>`에 조회 결과의 해시를 전달한다. 누락된 편입 기록을 확인하거나 이전 대상 지정 이후의 제외 기록이 있을 때만 케이스 대상 값을 갱신한다. 활성 계획에서 제외가 확정되고 다른 귀속이 없으면 이전 대상만 비운다. `applied`와 종료 코드를 확인하고 다시 조회한다. 중간 실패나 동시 편집으로 중단되면 새 미리보기에서 남은 건을 재검토한다. 완료 릴리즈, 배포 기록, 작업트리, 체크포인트와 자동 병합 옵션은 변경하지 않는다.
 
 열린 PR의 `base`, `head_sha`, 변경 파일과 후보 SHA 간 비교 결과를 확인한다. 조회가 불가능하거나 비교 결과가 없으면 별도 대조가 필요하다. 이전 브랜치 대상 PR은 필요한 변경분만 새 브랜치로 이관하고 새 후보에서 다시 검증한다. 복구 명령은 PR을 변경하거나 병합하지 않는다.
+
+### 기존 GitHub PR의 케이스 연결 재동기화
+
+PR 대상 변경 후 릴리즈 보고서와 케이스 상세가 다르면 secure 구역의 워크스페이스 관리자가 `POST /api/releases/{releaseID}/resync-pr`로 한 건씩 확인한다. 새 릴리즈에 편입된 케이스의 기존 연결과 GitHub에서 확인한 전체 SHA를 사용한다. 본문 예시는 다음과 같다.
+
+```json
+{
+  "case_id": "CASE-EXAMPLE",
+  "repo": "org/repo",
+  "pr_number": 42,
+  "head_branch": "nerv/case-example",
+  "previous_base_branch": "release/v1.0.1",
+  "previous_head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "expected_head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc"
+}
+```
+
+`previous_*`는 케이스 저장값, `expected_head_sha`는 원격 PR의 head, `candidate_sha`는 새 릴리즈 브랜치의 현재 후보이다. `updated`는 케이스 원장에 연결 기록 한 건을 추가한 결과이고 `unchanged`는 이미 일치하는 결과이다. GitHub, 승인, 고정 SHA는 변경하지 않는다. 재동기화 뒤 해당 후보에서 케이스 검증을 새로 완료해야 자동 병합 검사를 진행할 수 있다.
+
+HTTP 409 응답의 `error`에는 복구 안내가, `reason`에는 아래와 같은 사유 코드가 담긴다.
+
+- `branch_conflict`는 실제 충돌을 해소한 뒤 새 head로 확인한다. `mergeability_unconfirmed`는 GitHub의 병합 가능 여부 계산을 기다린다.
+- `remote_refs_inconsistent`는 PR과 브랜치 조회 결과가 다르다. 캐시 지연이나 동시 푸시를 확인하고 다시 조회한다. `remote_revision_changed`는 요청한 SHA와 실시간 값이 다르므로 양쪽 SHA를 다시 확인한다.
+- `case_link_changed`, `case_or_release_changed`는 케이스와 릴리즈를 다시 읽어 변경 주체와 대상을 확인한다. `pinned_sha_drift`는 기존 고정 SHA와 다르므로 별도 검토가 필요하다.
