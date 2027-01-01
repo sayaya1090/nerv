@@ -184,7 +184,20 @@ type RepairAssignment struct {
 }
 
 // DecisionItem is a structured card in the Manager Decision Inbox.
+type DefectRequest struct {
+	Key       string `json:"key"`
+	Class     string `json:"class"`
+	Target    string `json:"target"`
+	Create    bool   `json:"create"`
+	Workspace string `json:"workspace"`
+	Snapshot  string `json:"snapshot"`
+	Criteria  string `json:"criteria"`
+	Checks    string `json:"checks"`
+	Paths     string `json:"paths"`
+}
+
 type DecisionItem struct {
+	Defect           *DefectRequest      `json:"defect,omitempty"`
 	Repair           *RepairAssignment   `json:"repair,omitempty"`
 	CandidateTargets []ApprovalCandidate `json:"candidate_targets,omitempty"`
 	NativeQuestion   *NativeQuestionRef  `json:"native_question,omitempty"`
@@ -395,6 +408,7 @@ type SeatCandidate struct {
 }
 
 type Case struct {
+	ApprovedDefects    string                  `json:"-"` // Replayed subset of Details for isolated peer review.
 	SeatRecommendation *SeatRecommendation     `json:"seat_recommendation,omitempty"`
 	Repair             *RepairAssignment       `json:"repair,omitempty"`
 	CreatedAt          string                  `json:"created_at,omitempty"`
