@@ -11180,6 +11180,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
           status === "scheduled" ? parseTime(rt.next_run_at) : at, path, status === "scheduled" ? "" : rt.last_run_id);
       }
 
+      const TERMINAL_BACK_MERGE_STATES = new Set(["merged", "skipped", "passed", "done", "completed", "not_applicable", "none"]);
+      const TERMINAL_RELEASE_STATES = new Set(["released", "rolled_back", "aborted", "cancelled", "canceled", "closed"]);
       for (const [id, row] of releases) {
         const r = row.release, path = dashRelease(id);
         const receipts = r.deployment_receipts || [];
@@ -11196,28 +11198,35 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             deployed.set(key, { stage: [r.target_repo_id, stage].filter(Boolean).join(" · "), at, path, version, rollback: rolled });
           }
         }
-        if (row.archived && !row.back_merge) continue;
+        if (row.archived) continue;
         const bm = row.back_merge || r.back_merge;
         const warning = data.warnings?.find(w => w.release_id === id);
-        const blockers = [...(row.readiness?.blockers || [])];
-        for (const [stage, up] of Object.entries(row.blocking_upstreams || {})) blockers.push(stage + " ← " + up + " · " + txt("prerequisite"));
-        for (const [stage, report] of Object.entries(row.stage_readiness || {})) {
-          for (const reason of report.blockers || []) blockers.push(stage + " · " + reason);
+        const rawBackStatus = String(bm?.status || "").trim().toLowerCase();
+        const backMergeActive = Boolean((rawBackStatus && !TERMINAL_BACK_MERGE_STATES.has(rawBackStatus)) || warning);
+        const back = backMergeActive ? (rawBackStatus || txt("unmerged")) : "";
+        const releaseState = String(r.state || "").trim().toLowerCase();
+        const isTerminalRelease = TERMINAL_RELEASE_STATES.has(releaseState);
+        const blockers = [];
+        if (!isTerminalRelease) {
+          blockers.push(...(row.readiness?.blockers || []));
+          for (const [stage, up] of Object.entries(row.blocking_upstreams || {})) blockers.push(stage + " ← " + up + " · " + txt("prerequisite"));
+          for (const [stage, report] of Object.entries(row.stage_readiness || {})) {
+            for (const reason of report.blockers || []) blockers.push(stage + " · " + reason);
+          }
+          for (const m of r.test_schedule || []) {
+            if (["failed", "blocked"].includes(m.status)) blockers.push((m.title || m.milestone_id) + " · " + m.status);
+          }
         }
-        for (const m of r.test_schedule || []) {
-          if (["failed", "blocked"].includes(m.status)) blockers.push((m.title || m.milestone_id) + " · " + m.status);
-        }
-        const back = bm?.status || (warning ? txt("unmerged") : "");
         const failedStages = Object.entries(r.stage_states || {}).filter(([, state]) => ["deploy_failed", "rollback_failed"].includes(state));
         for (const [stage, state] of failedStages) blockers.push(stage + " · " + state);
-        const failed = failedStages.length || ["deploy_failed", "rollback_failed"].includes(r.state);
-        const blocked = ["blocked", "failed"].includes(back);
+        const failed = failedStages.length || ["deploy_failed", "rollback_failed"].includes(releaseState);
+        const blocked = ["blocked", "failed", "conflict"].includes(rawBackStatus);
         const at = parseTime(r.updated_at || r.deployment?.rolled_back_at || r.deployment?.rollout?.requested_at || r.deployment?.deployed_at);
         if (failed || blocked) action(id, failed ? r.state : back, 0, failed ? txt("deployFailed") : txt("mergeFailed"),
-          failed ? r.deployment?.rollout?.error || r.deployment?.rollback_reason || blockers.join(" · ") || r.state : bm.reason || back,
-          bm?.next_action || txt("inspectRelease"), blocked && bm.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm.attempts || 1 : 1,
+          failed ? r.deployment?.rollout?.error || r.deployment?.rollback_reason || blockers.join(" · ") || r.state : bm?.reason || back,
+          bm?.next_action || txt("inspectRelease"), blocked && bm?.case_id ? dashCase(bm.case_id) : path, at, at, blocked ? bm?.attempts || 1 : 1,
           "", "occurred", { actionKind: "release" });
-        if (r.state !== "released" || back || failed) {
+        if (!isTerminalRelease || backMergeActive || failed) {
           const stages = buildReleaseStages(row);
           const currentStage = pickCurrentReleaseStage(stages);
           const milestoneSummary = summarizeReleaseMilestones(r, row.readiness);
@@ -11242,7 +11251,8 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             milestoneSummary,
             caseSummary,
             prSummary,
-            nextAction
+            nextAction,
+            updatedAt: at
           });
         }
       }
@@ -11267,10 +11277,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     function releaseStateTone(r) {
       const st = String(r?.state || "").toLowerCase();
       const back = String(r?.back || "").toLowerCase();
+      const terminalBack = ["", "merged", "skipped", "passed", "done", "completed", "not_applicable", "none"].includes(back);
       if (["deploy_failed", "rollback_failed", "failed"].includes(st) || back === "failed") return "failed";
-      if (["blocked", "rolled_back"].includes(st) || back === "blocked" || (Array.isArray(r?.blockers) && r.blockers.length > 0)) return "blocked";
+      if (["blocked", "rolled_back"].includes(st) || ["blocked", "conflict"].includes(back) || (Array.isArray(r?.blockers) && r.blockers.length > 0)) return "blocked";
+      if (!terminalBack) return "active";
       if (["released", "verified", "passed"].includes(st)) return "done";
-      if (["testing", "deploying", "active", "running", "planned"].includes(st)) return "active";
+      if (["testing", "deploying", "active", "running", "planned", "back_merging"].includes(st)) return "active";
       return "pending";
     }
 
@@ -11283,7 +11295,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         if (tone === "pending") return 3;
         return 4;
       };
-      return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b));
+      return [...(pipeline || [])].sort((a, b) => rank(a) - rank(b) || (Number(b?.updatedAt) || 0) - (Number(a?.updatedAt) || 0));
     }
 
     function countWorkloadsRunning(workloads) {
