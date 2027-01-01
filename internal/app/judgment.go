@@ -19,6 +19,7 @@ func (s *Service) judgeFor(z zone.Zone) port.JudgmentProvider {
 }
 
 type completionWorkflowContext struct {
+	branch         string
 	repairEvidence *bool
 	turn           completionTurn
 	history        *completionHistory
@@ -40,7 +41,7 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 		"NERV harness automatically manages, commits, and closes the Git worktree after the agent turn ends; never mark a turn incomplete for worktree closing or committing. " +
 		"When auto_pr is true, NERV creates the commit, pushes the branch, and opens the pull request AFTER the agent turn ends; never mark a turn incomplete because a PR number or PR URL is not yet created. " +
 		"Do not mark complete if required todos remain pending/in_progress or if the agent stopped on an unresolved blocker without requesting operator input via ask_operator. " +
-		"Use verdict complete, incomplete, or needs_input (only when the user must supply a decision or missing information). For incomplete, include unmet requirements and the specific evidence needed in reason. For needs_input, ask the concrete question."
+		"Use verdict complete, incomplete, or needs_input (only when the user must supply a decision or missing information). For incomplete, give a concrete reason, unmet criteria and specific required evidence together in reason, using these literal headings in order: 사유, 미충족 기준, 요구 증빙. Give non-empty text under each heading. Never use a generic placeholder. For needs_input, ask the concrete question."
 	input := map[string]any{
 		"phase":             "pre_merge",
 		"goal":              goal,
@@ -58,21 +59,17 @@ func evaluateCompletion(ctx context.Context, j port.JudgmentProvider, goal, requ
 	r, err := j.Judge(ctx, instruction, input)
 	// A judge may ask for the future readback even without a corresponding todo.
 	// Require a separate affirmative local verdict, never infer it from prose.
-	if err == nil && phase != "" && r.Verdict == "incomplete" && len(r.IDs) == 1 && r.IDs[0] != "" && r.IDs[0] == wf.PostMerge.verifier() && !preMergeOnly(r.Reason) {
+	if err == nil && validateCompletion(r) == nil && phase != "" && r.Verdict == "incomplete" && len(r.IDs) == 1 && r.IDs[0] != "" && r.IDs[0] == wf.PostMerge.verifier() && !preMergeOnly(r.Reason) {
 		input["previous_objection"] = r.Reason
 		r, err = j.Judge(ctx, instruction+" Reassess pre-merge requirements once. Require explicit local evidence. Only the listed readback can wait.", input)
-	}
-	if phase != "" && r.Verdict == "incomplete" && strings.TrimSpace(r.Reason) == "" {
-		r.Reason = "병합 전 완료 증빙 부족"
 	}
 	if err != nil {
 		return r, err
 	}
-	switch r.Verdict {
-	case "complete", "incomplete", "needs_input":
-		return r, nil
+	if r.Verdict == "incomplete" && wf.history != nil && len(wf.history.Evidence) > 0 && !detailedRejection(r.Reason) {
+		return r, errInvalidCompletion
 	}
-	return r, errors.New("invalid completion verdict")
+	return r, validateCompletion(r)
 }
 
 func judgeRanking(ctx context.Context, j port.JudgmentProvider, instruction, goal string, candidates map[string]string, limit int) (port.Judgment, error) {
@@ -190,24 +187,17 @@ func (s *Service) DiagnoseTeamRoleGaps(ctx context.Context, z zone.Zone) (RoleGa
 	}, nil
 }
 
-func (s *Service) assessCaseTurn(ctx context.Context, c *caseflow.Case, request, report string, steps []CaseStep, changed bool, wf completionWorkflowContext, out *port.RunOutput) (bool, string) {
+func (s *Service) assessCaseTurn(ctx context.Context, c *caseflow.Case, request, report string, steps []CaseStep, changed bool, wf completionWorkflowContext, out *port.RunOutput) (bool, string, error) {
 	v, err := s.judgeCaseCompletion(ctx, c, request, report, steps, changed, wf)
 	if err != nil {
-		if errors.Is(err, errCompletionHistory) {
-			return false, err.Error()
-		}
-		if wf.PostMerge != nil {
-			return false, "병합 전 완료 평가 실패"
-		}
-		// Fall back to default harness completion handling when Judge output remains malformed after retries.
-		return false, ""
+		return false, "", err
 	}
 	switch v.Verdict {
 	case "incomplete":
-		return false, firstNonEmptyString(strings.TrimSpace(v.Reason), "완료 증빙 부족")
+		return false, v.Reason, nil
 	case "needs_input":
 		out.QuestionText = v.Reason
-		return true, ""
+		return true, "", nil
 	}
-	return false, ""
+	return false, "", nil
 }

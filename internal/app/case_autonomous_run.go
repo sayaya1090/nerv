@@ -692,13 +692,14 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		combinedReport := combineTurnReports(priorTurnReport, excerptText)
 		assessmentCell := workCell
 		var repairEvidence bool
+		var assessmentErr error
 		assessTurn := func(hasChanges bool) {
 			if !waiting {
 				steps := check.beforePR(s.ListCaseSteps(c.ID, c.Zone, c.Zone))
-				waiting, incompleteReason = s.assessCaseTurn(ctx, c, directPrompt, combinedReport, steps, hasChanges, completionWorkflowContext{
-					repairEvidence: &repairEvidence, AutoPREnabled: usePR, PostMerge: check, turn: completionTurn{seat.SeatID, sessID, "case_solve", assessmentCell},
+				waiting, incompleteReason, assessmentErr = s.assessCaseTurn(ctx, c, directPrompt, combinedReport, steps, hasChanges, completionWorkflowContext{
+					branch: targetBranch, repairEvidence: &repairEvidence, AutoPREnabled: usePR, PostMerge: check, turn: completionTurn{seat.SeatID, sessID, "case_solve", assessmentCell},
 				}, &out)
-				if !waiting && incompleteReason == "" {
+				if assessmentErr == nil && !waiting && incompleteReason == "" {
 					if todoReason := unfinishedTodoReason(steps); todoReason != "" {
 						incompleteReason = todoReason
 						todoOnlyIncomplete = true
@@ -708,6 +709,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		}
 		if !workCell.RepoBacked {
 			assessTurn(false)
+			if assessmentErr != nil {
+				return s.holdCompletion(ctx, c, minutesElapsed, assessmentErr)
+			}
 		}
 		moved := false
 		if workCell.RepoBacked {
@@ -736,18 +740,21 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			if incompleteReason == "" {
 				assessTurn(hasChanges)
 			}
-			if c.Repair != nil && !waiting && incompleteReason == "" {
+			if assessmentErr == nil && c.Repair != nil && !waiting && incompleteReason == "" {
 				if !hasChanges || committedCell.HeadSHA == "" {
 					incompleteReason = "수정 커밋이 없어 독립 검증을 시작할 수 없습니다"
 				} else if e := s.verifyRepair(ctx, c, committedCell); e != nil {
 					incompleteReason = e.Error()
 				}
 			}
-			if (waiting || incompleteReason != "") && hasChanges {
+			if (assessmentErr != nil || waiting || incompleteReason != "") && hasChanges {
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					return AutonomousSolveResult{}, err
 				}
 				workCell = committedCell
+			}
+			if assessmentErr != nil {
+				return s.holdCompletion(ctx, c, minutesElapsed, assessmentErr)
 			}
 			if incompleteReason == "" && !waiting && hasChanges && strings.TrimSpace(committedCell.HeadSHA) != "" {
 				integ := s.integrateAutonomousCommittedCell(
@@ -895,7 +902,7 @@ func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case
 		} else if !turn.NeedsUserInput {
 			v, jErr := s.judgeCaseCompletion(ctx, c, request, turn.Findings, result.Steps, false, completionWorkflowContext{turn: completionTurn{seat.SeatID, session, "uphill_consult", turn.cell}})
 			if jErr != nil {
-				verdict = port.Judgment{Verdict: "incomplete", Reason: "완료 평가 실패: " + jErr.Error()}
+				return s.holdCompletion(ctx, c, 0, jErr)
 			} else {
 				verdict = v
 			}

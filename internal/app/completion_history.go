@@ -3,8 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -292,83 +292,206 @@ func repeatedAssessment(events []ledger.Event, t completionTurn, reason string) 
 			return false
 		}
 		a := u.Completion
-		return a.Step == t.step && a.Seat == t.seat && a.Session == t.session && a.Verdict == "incomplete" && questionKey(a.Reason) == questionKey(reason)
+		return !a.WithoutHistory && a.Step == t.step && a.Seat == t.seat && a.Session == t.session && a.Verdict == "incomplete" && questionKey(a.Reason) == questionKey(reason)
 	}
 	return false
 }
 
 type completionAudit struct {
-	Seat           string            `json:"seat"`
-	Session        string            `json:"session"`
-	Step           string            `json:"step"`
-	Decisions      []string          `json:"decisions,omitempty"`
-	Results        map[string]string `json:"results,omitempty"`
-	Current        evidenceBinding   `json:"current"`
-	Verdict        string            `json:"verdict"`
-	Reason         string            `json:"reason"`
-	Classification string            `json:"classification,omitempty"`
+	ID             string               `json:"assessment_id,omitempty"`
+	Checkpoint     string               `json:"checkpoint,omitempty"`
+	Incidents      []completionIncident `json:"incidents,omitempty"`
+	WithoutHistory bool                 `json:"without_history,omitempty"`
+	Seat           string               `json:"seat"`
+	Session        string               `json:"session"`
+	Step           string               `json:"step"`
+	Decisions      []string             `json:"decisions,omitempty"`
+	Results        map[string]string    `json:"results,omitempty"`
+	Current        evidenceBinding      `json:"current"`
+	Verdict        string               `json:"verdict"`
+	Reason         string               `json:"reason"`
+	Classification string               `json:"classification,omitempty"`
 }
-
-var errCompletionHistory = errors.New("완료 판단 근거 확인 필요")
 
 func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, request, report string, steps []CaseStep, changed bool, wf completionWorkflowContext) (port.Judgment, error) {
 	j := s.judgeFor(c.Zone)
-	if j == nil || wf.turn.step == "" {
+	t := wf.turn
+	if j == nil || t.step == "" {
 		return evaluateCompletion(ctx, j, c.Goal, request, report, steps, changed, wf)
 	}
-	events, err := s.store.ReadCase(ctx, c.ID, 0)
-	if err != nil {
-		return port.Judgment{}, errCompletionHistory
+	cell := t.cell
+	failure := &completionFailure{turn: t, audit: completionAudit{Seat: t.seat, Session: t.session, Step: t.step}}
+	audit := &failure.audit
+	if isHexCommitSHA(cell.BaseSHA) {
+		audit.Current.Candidate = cell.BaseSHA
 	}
-	h := s.completionHistory(ctx, c, wf.turn, events)
-	if h != nil && changed && wf.turn.cell.RepoBacked && s.repository.Read != nil {
-		cell := wf.turn.cell
-		if isHexCommitSHA(cell.BaseSHA) && isHexCommitSHA(cell.HeadSHA) {
-			paths, e := s.repository.Read.ChangedPaths(ctx, cell.Path, cell.BaseSHA, cell.HeadSHA)
-			if e != nil {
-				return port.Judgment{}, errCompletionHistory
-			}
-			h.ChangedPaths = s.redactObservabilityText(paths)
+	if isHexCommitSHA(cell.HeadSHA) {
+		audit.Checkpoint = cell.HeadSHA
+	}
+	if r := cell.ReleaseCheckout; r != nil {
+		if isHexCommitSHA(r.Tip) {
+			audit.Current.Candidate = r.Tip
+		}
+		if isHexCommitSHA(r.Checkpoint) {
+			audit.Checkpoint = r.Checkpoint
 		}
 	}
-	wf.history = h
-	v, err := evaluateCompletion(ctx, j, c.Goal, request, report, steps, changed, wf)
-	if h == nil {
-		return v, err
+	var events []ledger.Event
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		events, err = s.store.ReadCase(ctx, c.ID, 0)
+		if err == nil && len(events) > 0 {
+			break
+		}
+		failure.record("history", "read_failed", err)
+		if attempt == 1 || ctx.Err() != nil {
+			return port.Judgment{}, failure
+		}
 	}
-	if err != nil {
-		return port.Judgment{}, errCompletionHistory
+	h := s.completionHistory(ctx, c, t, events)
+	failure.bind(h)
+	audit.WithoutHistory = h == nil
+	seq := events[len(events)-1].Seq
+	plan, planErr := s.completionPlan(c)
+	if planErr != nil {
+		failure.record("history", "criteria_unavailable", planErr)
+		return port.Judgment{}, failure
 	}
+	// Refresh only the guard, never repeat a successful path lookup or judge
+	// call on an audit conflict. The submitted report is immutable.
+	valid := func() bool {
+		fresh, latest, e := s.LoadCaseWithEvents(ctx, c.ID)
+		if e != nil || len(latest) == 0 || ctx.Err() != nil {
+			failure.record("history", "refresh_failed", e)
+			return false
+		}
+		currentPlan, planErr := s.completionPlan(fresh)
+		if planErr != nil {
+			failure.record("history", "criteria_unavailable", planErr)
+			return false
+		}
+		if fresh.State == caseflow.Verified || fresh.State == caseflow.Closed || fresh.Aborted || fresh.Interrupted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, latest) != "" ||
+			fresh.WorkspaceID != c.WorkspaceID || fresh.TargetReleaseID != c.TargetReleaseID || fresh.ProtectedPathsAllowed() != c.ProtectedPathsAllowed() ||
+			!reflect.DeepEqual(fresh.VerificationTarget, c.VerificationTarget) || !reflect.DeepEqual(currentPlan, plan) ||
+			!reflect.DeepEqual(s.completionHistory(ctx, fresh, t, latest), h) {
+			failure.record("binding", "inputs_changed", nil)
+			return false
+		}
+		if h != nil && (h.Current.Scope == "" || len(h.Evidence) > 0 && h.Evidence[len(h.Evidence)-1].Recheck != "") {
+			failure.record("binding", "stale_submission", nil)
+			return false
+		}
+		for _, event := range latest {
+			if event.Seq <= seq {
+				continue
+			}
+			switch event.Type {
+			case ledger.DecisionRequested, ledger.DecisionResolved, ledger.CaseWorkspaceAssigned, ledger.CellCheckpoint, ledger.HillMoved:
+				failure.record("binding", "case_changed", nil)
+				return false
+			}
+		}
+		// Normal integration already handles a moved tip by reacquiring a
+		// workspace. Only retries must check the remote before reusing input.
+		if len(audit.Incidents) > 0 && cell.ReleaseCheckout != nil {
+			if e = s.checkReleaseTip(ctx, fresh, cell, wf.branch); e != nil {
+				failure.record("binding", "candidate_unconfirmed", e)
+				return false
+			}
+		}
+		// Keep the original sequence for the first CAS and assessment ID.
+		// A competing judge may have written the same verdict during evaluation.
+		events = latest
+		return true
+	}
+	if h != nil && len(h.Evidence) > 0 && h.Evidence[len(h.Evidence)-1].Recheck == "candidate" {
+		failure.record("binding", "stale_candidate", nil)
+		return port.Judgment{}, failure
+	}
+	if len(audit.Incidents) > 0 && !valid() {
+		return port.Judgment{}, failure
+	}
+	if h != nil {
+		copyHistory := *h
+		wf.history = &copyHistory
+		if changed && cell.RepoBacked && s.repository.Read != nil && isHexCommitSHA(cell.BaseSHA) && isHexCommitSHA(cell.HeadSHA) {
+			for attempt := 0; attempt < 2; attempt++ {
+				paths, e := s.repository.Read.ChangedPaths(ctx, cell.Path, cell.BaseSHA, cell.HeadSHA)
+				if e == nil {
+					wf.history.ChangedPaths = s.redactObservabilityText(paths)
+					break
+				}
+				failure.record("changed_paths", "lookup_failed", e)
+				if attempt == 1 || !valid() {
+					return port.Judgment{}, failure
+				}
+			}
+		}
+	}
+	var v port.Judgment
+	for attempt := 0; attempt < 2; attempt++ {
+		v, err = evaluateCompletion(ctx, j, c.Goal, request, report, steps, changed, wf)
+		if err == nil {
+			break
+		}
+		failure.record("evaluate", "judge_failed", err)
+		if attempt == 1 || !valid() {
+			return port.Judgment{}, failure
+		}
+	}
+	v.Reason = s.redactObservabilityText(strings.TrimSpace(v.Reason))
 	// A paraphrase alone must not reopen an answered decision. A new choice
 	// requires an explicit change classification, never an inferred approval.
 	var classification string
-	if v.Verdict == "needs_input" {
+	if h != nil && v.Verdict == "needs_input" {
 		if len(v.IDs) == 1 {
 			switch v.IDs[0] {
 			case "new_decision", "scope_change", "revoked", "conflict":
 				classification = v.IDs[0]
 			}
 		}
-		if classification == "" || h.duplicate(v.Reason, "") != "" || strings.TrimSpace(v.Reason) == "" {
+		if duplicate := h.duplicate(v.Reason, ""); classification == "" || duplicate != "" {
 			v.Verdict = "incomplete"
+			if duplicate != "" {
+				v.Reason = fmt.Sprintf("사유 · 기존 결정 %s에 이미 답변했습니다. 미충족 기준 · 기존 답변 반영. 요구 증빙 · 해당 결정에 따른 결과와 검증 근거", duplicate)
+			} else {
+				v.Reason = "사유 · " + v.Reason + " · 미충족 기준 · 추가 결정이 필요한 변경점 확인 · 요구 증빙 · 기존 결정과 달라진 범위 또는 직접 확인한 결과"
+			}
 		}
 	}
-	if v.Verdict == "incomplete" && strings.TrimSpace(v.Reason) == "" {
-		v.Reason = "완료 증빙 부족"
+	if h != nil && len(h.Evidence) > 0 && v.Verdict == "complete" && !valid() {
+		return port.Judgment{}, failure
 	}
-	if wf.repairEvidence != nil && v.Verdict == "incomplete" {
+	if h == nil && v.Verdict != "incomplete" && len(audit.Incidents) == 0 {
+		return v, nil
+	}
+	audit.Verdict, audit.Reason, audit.Classification = v.Verdict, v.Reason, classification
+	key, _ := json.Marshal([]any{c.ID, t.seat, t.session, t.step, seq, cell.HeadSHA, h, steps, report})
+	audit.ID = sha256Hex(key)
+	for attempt := 0; attempt < 2; attempt++ {
+		data, _ := json.Marshal(retryUpdate{Completion: audit})
+		err = s.appendCaseIfSeq(ctx, c.ID, seq, ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "completion"}, Data: data})
+		if err == nil {
+			break
+		}
+		failure.record("audit", "append_failed", err)
+		if !valid() {
+			return port.Judgment{}, failure
+		}
+		seq = events[len(events)-1].Seq
+		if existing := findCompletionAudit(events, audit.ID); existing != nil {
+			if existing.Verdict != v.Verdict || existing.Reason != v.Reason || existing.Classification != classification {
+				failure.record("audit", "verdict_conflict", nil)
+				return port.Judgment{}, failure
+			}
+			break
+		}
+		if attempt == 1 {
+			return port.Judgment{}, failure
+		}
+	}
+	if h != nil && wf.repairEvidence != nil && v.Verdict == "incomplete" {
 		*wf.repairEvidence = true
-	}
-	audit := completionAudit{Seat: wf.turn.seat, Session: wf.turn.session, Classification: classification, Step: h.Step, Verdict: v.Verdict, Reason: s.redactObservabilityText(v.Reason), Current: h.Current, Results: map[string]string{}}
-	for _, a := range h.Answers {
-		audit.Decisions = append(audit.Decisions, a.ID)
-	}
-	for _, e := range h.Evidence {
-		audit.Results[e.ID] = firstNonEmptyString(e.Recheck, "current")
-	}
-	data, _ := json.Marshal(retryUpdate{Completion: &audit})
-	if err := s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "completion"}, Data: data}); err != nil {
-		return port.Judgment{}, errCompletionHistory
 	}
 	return v, nil
 }

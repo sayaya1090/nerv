@@ -429,9 +429,17 @@ func (s *Service) solveCaseBySteps(
 				continue
 			}
 			if hadLiveChat && !out.NeedsUserInput && stepLiveChatResumes < maxStepLiveChatResumeTurns {
-				stepWaiting, stepIncomplete := s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], false, completionWorkflowContext{
-					AutoPREnabled: stepUsePR, turn: completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, workCell},
+				stepWaiting, stepIncomplete, judgeErr := s.assessCaseTurn(ctx, c, stepPrompt, excerptText, workingSteps[i:i+1], false, completionWorkflowContext{
+					branch: stepTargetBranch, AutoPREnabled: stepUsePR, turn: completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, workCell},
 				}, &out)
+				if judgeErr != nil {
+					s.releaseSteeringLoopRuns(stepOwnedRunIDs)
+					if canWrite && workCell.RepoBacked {
+						s.checkpointDirtyWorkCell(ctx, c, workCell, &checkpoint, "nerv: preserve interrupted assessment")
+					}
+					release()
+					return s.holdCompletion(ctx, c, totalMinutes, judgeErr)
+				}
 				if !stepWaiting && stepIncomplete == "" {
 					stepIncomplete = unfinishedTodoReason(workingSteps[i].Todos)
 				}
@@ -454,6 +462,7 @@ func (s *Service) solveCaseBySteps(
 		var incompleteReason string
 		var check *postMergeCheck
 		assessmentCell := workCell
+		var assessmentErr error
 		assessTurn := func(changed bool) {
 			if !waiting {
 				step := workingSteps[i]
@@ -466,10 +475,10 @@ func (s *Service) solveCaseBySteps(
 						}
 					}
 				}
-				waiting, incompleteReason = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, local, changed, completionWorkflowContext{
-					AutoPREnabled: stepUsePR, turn: completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, assessmentCell}, PostMerge: check,
+				waiting, incompleteReason, assessmentErr = s.assessCaseTurn(ctx, c, stepPrompt, excerptText, local, changed, completionWorkflowContext{
+					branch: stepTargetBranch, AutoPREnabled: stepUsePR, turn: completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, assessmentCell}, PostMerge: check,
 				}, &out)
-				if !waiting && incompleteReason == "" {
+				if assessmentErr == nil && !waiting && incompleteReason == "" {
 					incompleteReason = unfinishedTodoReason(local[0].Todos)
 				}
 			}
@@ -485,6 +494,10 @@ func (s *Service) solveCaseBySteps(
 		}
 		if !(canWrite && workCell.RepoBacked) {
 			assessTurn(folderChanged)
+			if assessmentErr != nil {
+				release()
+				return s.holdCompletion(ctx, c, totalMinutes, assessmentErr)
+			}
 			if stepSeat.Folder != "" && !waiting && incompleteReason == "" && needsTest {
 				if err := s.checkStepTests(ctx, c, stepSeat, workCell, workingSteps[i].StepID, condition); err != nil {
 					incompleteReason = err.Error()
@@ -529,11 +542,15 @@ func (s *Service) solveCaseBySteps(
 			if incompleteReason == "" {
 				assessTurn(hasChanges)
 			}
-			if (waiting || incompleteReason != "") && hasChanges {
+			if (assessmentErr != nil || waiting || incompleteReason != "") && hasChanges {
 				if err := checkpoint.record(ctx, s, c, committedCell); err != nil {
 					release()
 					return AutonomousSolveResult{}, err
 				}
+			}
+			if assessmentErr != nil {
+				release()
+				return s.holdCompletion(ctx, c, totalMinutes, assessmentErr)
 			}
 			if !waiting && needsTest && hasChanges && strings.TrimSpace(committedCell.HeadSHA) == "" {
 				incompleteReason = "테스트 미실행: 대상 SHA 누락"
