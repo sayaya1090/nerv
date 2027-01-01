@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { fillAndCheck, closeDialog } = require('./form-interactions.cjs');
 
 const uiRoot = path.resolve(__dirname, '..');
 const demoDist = path.join(uiRoot, 'build', 'demo');
@@ -138,10 +139,12 @@ async function checkProfileSave(page, sc) {
     assert.equal(await page.evaluate(() => window.__settingsPosts.length), 0);
     assert.equal(await alert.isVisible(), false);
   }
+  assert.ok(await page.locator('body.has-dirty-form').count(), 'draft must still be dirty before Save');
   await save.click();
   await page.waitForFunction(() => window.__settingsPosts.length > 0);
   const posts = await page.evaluate(() => window.__settingsPosts);
   assert.equal(posts.length, 1);
+  assert.ok(posts[0].repos.some(r => r.id === 'draft-repo' && r.path === '/tmp/draft-repo'));
   const profiles = posts[0].endpoints.filter(ep => ['managed-demo', 'broker-demo', 'responses-demo'].includes(ep.name));
   assert.deepEqual(profiles, [
     { name: 'responses-demo', zone: 'secure', base_url: 'https://api.openai.com/v1',
@@ -153,6 +156,11 @@ async function checkProfileSave(page, sc) {
       fallback_model: 'gpt-5-codex', harnesses: ['codex'], approved_for_secure: false }
   ]);
   console.log(sc.name, 'invalid POST=0, corrected POST=1', JSON.stringify(profiles));
+  await page.waitForFunction(() => !document.body.classList.contains('has-dirty-form'));
+  await page.evaluate(() => window.NervConsole.go('/work'));
+  await page.waitForURL('**/work');
+  assert.equal(await page.locator('#confirm').evaluate(el => el.open), false);
+  console.log(sc.name, 'settings save cleared dirty state, navigation allowed');
 }
 
 async function main() {
@@ -262,14 +270,28 @@ async function main() {
       assert.equal(loginState.storedInLocal, false, `${sc.name}: user_code must never be stored in localStorage`);
       assert.equal(loginState.storedInSession, false, `${sc.name}: user_code must never be stored in sessionStorage`);
 
+      const repo = page.locator('#add-repo-id input');
+      await fillAndCheck(repo, 'draft-repo');
+      await fillAndCheck(page.locator('#add-repo-path input'), '/tmp/draft-repo');
+      await page.waitForSelector('body.has-dirty-form');
       await page.locator('#open-codex-test-btn').click();
-      await page.waitForTimeout(150);
+      await page.waitForFunction(() => !document.querySelector('#open-codex-approve-btn').hasAttribute('disabled'));
       const testState = await page.evaluate(() => ({
         deviceHidden: document.querySelector('#open-codex-device-box')?.hasAttribute('hidden'),
         approveDisabled: document.querySelector('#open-codex-approve-btn')?.hasAttribute('disabled')
       }));
       assert.equal(testState.deviceHidden, true, `${sc.name}: test must clear ephemeral device box`);
       assert.equal(testState.approveDisabled, false, `${sc.name}: ready test must enable approve button`);
+      assert.equal(await repo.inputValue(), 'draft-repo');
+      assert.equal(await page.locator('body.has-dirty-form').count(), 1, 'auth test cleared unrelated draft');
+      const settingsURL = page.url();
+      await page.evaluate(() => window.NervConsole.go('/work'));
+      await page.waitForFunction(() => document.getElementById('confirm').open);
+      assert.match(await page.locator('#confirm-body').textContent(), sc.lang === 'ko' ? /저장하지 않은 변경/ : /unsaved changes/);
+      await closeDialog(page.locator('#confirm'), () => page.keyboard.press('Escape'));
+      assert.equal(page.url(), settingsURL);
+      assert.equal(await repo.inputValue(), 'draft-repo');
+      console.log(sc.name, 'auth test preserved draft and leave warning');
 
       await page.locator('#open-codex-approve-btn').click();
       await page.waitForTimeout(150);

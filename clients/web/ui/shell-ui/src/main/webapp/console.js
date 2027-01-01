@@ -564,7 +564,8 @@
       ...(cached && cached.etag ? {"If-None-Match":cached.etag} : {}),
       ...options.headers
     };
-    const res = await fetch(reqUrl, {...options, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store", headers});
+    const { preserveDirty, ...fetchOptions } = options;
+    const res = await fetch(reqUrl, {...fetchOptions, credentials:options.credentials || (externalLogin ? "same-origin" : "omit"), cache:"no-store", headers});
     if (res.status === 304 && cached) {
       return cached.data;
     }
@@ -587,7 +588,7 @@
     }
     const data = await res.json();
     if ((method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE")
-        && path !== "/api/releases/validate-issues"
+        && !preserveDirty && path !== "/api/releases/validate-issues"
         && !/^\/api\/(dock|stream|telemetry|evidence)\b/.test(String(path || ""))) {
       if (typeof resetFormDirtyBaseline === "function") resetFormDirtyBaseline();
     }
@@ -10390,6 +10391,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     try {
       if (opts.pendingNotice) showNotice(opts.pendingNotice, false, false);
       const reqOpts = {method: String(method || "GET").toUpperCase()};
+      if (opts.preserveDirty) reqOpts.preserveDirty = true;
       if (bodyJson !== undefined && bodyJson !== null && reqOpts.method !== "GET" && reqOpts.method !== "DELETE") {
         reqOpts.body = typeof bodyJson === "string" ? bodyJson : JSON.stringify(bodyJson);
       }
@@ -10401,7 +10403,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
         showNotice(opts.doneNotice, false, true, "success");
       }
       if (opts.refresh !== false) await refresh();
-      if (typeof clearFormDirty === "function") clearFormDirty();
+      if (!opts.preserveDirty && typeof clearFormDirty === "function") clearFormDirty();
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
     } catch (err) {
       if (/^\/api\/releases\/[^/]+\/back-merge\/(observe|retry)$/.test(path)) {
@@ -10418,6 +10420,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
   function manageOpenCodex(bodyJson, onDone) {
     return apiRequest("POST", "/api/settings/open-codex", String(bodyJson || "{}"), onDone, {
       requireSecureManager: true,
+      preserveDirty: true,
       refresh: false
     });
   }

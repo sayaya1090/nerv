@@ -209,6 +209,7 @@
     try {
       if (opts.pendingNotice) showNotice(opts.pendingNotice, false, false);
       const reqOpts = {method: String(method || "GET").toUpperCase()};
+      if (opts.preserveDirty) reqOpts.preserveDirty = true;
       if (bodyJson !== undefined && bodyJson !== null && reqOpts.method !== "GET" && reqOpts.method !== "DELETE") {
         reqOpts.body = typeof bodyJson === "string" ? bodyJson : JSON.stringify(bodyJson);
       }
@@ -220,7 +221,7 @@
         showNotice(opts.doneNotice, false, true, "success");
       }
       if (opts.refresh !== false) await refresh();
-      if (typeof clearFormDirty === "function") clearFormDirty();
+      if (!opts.preserveDirty && typeof clearFormDirty === "function") clearFormDirty();
       if (typeof onDone === "function") onDone(JSON.stringify(res || {}));
     } catch (err) {
       if (/^\/api\/releases\/[^/]+\/back-merge\/(observe|retry)$/.test(path)) {
@@ -237,6 +238,7 @@
   function manageOpenCodex(bodyJson, onDone) {
     return apiRequest("POST", "/api/settings/open-codex", String(bodyJson || "{}"), onDone, {
       requireSecureManager: true,
+      preserveDirty: true,
       refresh: false
     });
   }
