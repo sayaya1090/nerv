@@ -80,7 +80,7 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
 
   const patchScript = `;(function patch1559OrgAnalysis() {
     window.__org1559 = {
-      mode: 'none', // 'none' | 'standalone' | 'coupled'
+      mode: 'none', // 'none' | 'standalone' | 'coupled' | 'disabled' | 'revoked'
       revision: 'rev-1',
       readDelayMs: 0,
       netLog: [],
@@ -92,27 +92,47 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
       const cleanPath = u.pathname.replace(/^\\/nerv-demo(?=\\/|$)/, '') || '/';
       const method = ((init && init.method) || (typeof input !== 'string' && input && input.method) || 'GET').toUpperCase();
       window.__org1559.netLog.push({ method, path: cleanPath, search: u.search });
-      const ws = u.searchParams.get('workspace_id') || '';
+      const readHeader = (h, k) => {
+        if (!h) return '';
+        if (typeof h.get === 'function') return h.get(k) || '';
+        const low = k.toLowerCase();
+        for (const [hk, hv] of Object.entries(h)) {
+          if (hk.toLowerCase() === low) return String(hv || '');
+        }
+        return '';
+      };
+      const ws = u.searchParams.get('workspace_id')
+        || readHeader(init && init.headers, 'X-Nerv-Workspace')
+        || readHeader(typeof input !== 'string' && input && input.headers, 'X-Nerv-Workspace')
+        || '';
       const z = u.searchParams.get('zone') || 'secure';
 
       if (cleanPath.endsWith('/api/menus')) {
         const res = await origFetch(input, init);
         const body = await res.json();
         body.node_admin = true;
-        body.workspace = { workspace_id: 'orders-service', name: 'Orders Service' };
+        const activeWs = ws === 'ws-other'
+          ? { workspace_id: 'ws-other', name: 'Other Workspace' }
+          : { workspace_id: 'orders-service', name: 'Orders Service' };
+        body.workspace = activeWs;
+        body.workspaces = [
+          { workspace_id: 'orders-service', name: 'Orders Service' },
+          { workspace_id: 'ws-other', name: 'Other Workspace' },
+        ];
         return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (cleanPath === '/api/capabilities' || cleanPath === '/api/package-management') {
         const mode = window.__org1559.mode;
         const features = [];
-        if (z === 'secure' && ws !== 'ws-other' && (mode === 'standalone' || mode === 'coupled')) {
+        const inOrders = z === 'secure' && ws !== 'ws-other';
+        if (inOrders && (mode === 'standalone' || mode === 'coupled' || mode === 'disabled' || mode === 'revoked')) {
           features.push({
             id: 'ext-org-analysis',
             title: 'Org Analysis',
             kind: 'external',
             version: '1.0.0',
-            effective_state: 'enabled',
-            permissions: ['workspace.read', 'org.analysis.read'],
+            effective_state: mode === 'disabled' ? 'disabled' : (mode === 'revoked' ? 'blocked' : 'enabled'),
+            permissions: mode === 'revoked' ? [] : ['workspace.read', 'org.analysis.read'],
             ui_extension_ids: ['ext-org-analysis-ui'],
             package: {
               kind: 'external',
@@ -124,7 +144,7 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
             },
           });
         }
-        if (z === 'secure' && ws !== 'ws-other' && mode === 'coupled') {
+        if (inOrders && mode === 'coupled') {
           features.push({
             id: 'ext-org-coupling',
             title: 'Org Coupling',
@@ -157,7 +177,7 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
           await new Promise(resolve => setTimeout(resolve, delay));
         }
         const mode = window.__org1559.mode;
-        if (z !== 'secure' || ws === 'ws-other' || mode === 'none') {
+        if (z !== 'secure' || ws === 'ws-other' || mode === 'none' || mode === 'disabled' || mode === 'revoked') {
           return new Response(JSON.stringify({ error: 'analysis access denied' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
         }
         const payload = mode === 'coupled'
@@ -193,7 +213,29 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
     body: mockSrc + patchScript,
   }));
 
-  // 1. UNINSTALLED STATE: verify core screens (/work, /companions, /cost, /inbox) have zero org-analysis DOM/menu/network calls
+  const inspectPluginState = () => page.evaluate(() => {
+    const menus = window.NervExtensionRegistry?.resolveMenus?.([]) || [];
+    const matchingMenus = menus.filter(m => m && (m.id === 'ext-org-analysis-ui' || m.path === '/plugins/ext-org-analysis'));
+    const plugin = window.NervExtensionRegistry?.getPlugin?.('ext-org-analysis-ui') || null;
+    const iframes = document.querySelectorAll('iframe[data-package-id="ext-org-analysis"]').length;
+    const pluginDom = document.querySelectorAll('[data-package-id="ext-org-analysis"], [data-plugin-id="ext-org-analysis-ui"]').length;
+    const net = window.__org1559.netLog || [];
+    const legacyCoreCalls = net.filter(r =>
+      r.path.includes('/api/telemetry/org-impact') ||
+      r.path.includes('/api/org-optimization/diagnose') ||
+      r.path.includes('/api/telemetry/org-coupling')
+    ).length;
+    return {
+      iframeCount: iframes,
+      pluginDomCount: pluginDom,
+      pluginRegistered: Boolean(plugin),
+      routeRegistered: Boolean(plugin && plugin.route === '/plugins/ext-org-analysis'),
+      menuRegCount: matchingMenus.length,
+      legacyCoreCalls,
+    };
+  });
+
+  // 1. UNINSTALLED STATE: verify core screens (/work, /companions, /cost, /inbox) AND direct plugin route have zero DOM/menu/route/sub/network calls
   await page.goto(`${url}${basePath}/companions?ws=orders-service`, { waitUntil: 'domcontentloaded' });
   const demoBtn = page.getByText(/관리자로 체험|Try as Manager|Try as Admin/i).first();
   if (await demoBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
@@ -202,13 +244,12 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
   await page.locator('#workspace').waitFor({ state: 'visible', timeout: 10000 });
   await page.evaluate(theme => document.documentElement.setAttribute('color-theme', theme), vp.theme);
 
-  for (const route of ['/work', '/companions', '/cost', '/inbox']) {
+  for (const route of ['/work', '/companions', '/cost', '/inbox', '/plugins/ext-org-analysis']) {
     await page.evaluate(p => window.NervConsole?.go(p), route);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(300);
   }
-  // Return to /companions and open judge panel to confirm #diagnose-role-gaps-btn is kept while #diagnose-org-opt-btn is gone
   await page.evaluate(() => window.NervConsole?.go('/companions'));
-  await page.waitForTimeout(350);
+  await page.waitForTimeout(300);
   const uninstalledCheck = await page.evaluate(() => {
     const net = window.__org1559.netLog || [];
     const forbidden = net.filter(r =>
@@ -217,13 +258,16 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
       r.path.includes('/api/telemetry/org-coupling') ||
       r.path.includes('/api/packages/ext-org-analysis/')
     );
+    const menus = window.NervExtensionRegistry?.resolveMenus?.([]) || [];
+    const matchingMenus = menus.filter(m => m && (m.id === 'ext-org-analysis-ui' || m.path === '/plugins/ext-org-analysis'));
     return {
       orgOptBtn: document.querySelectorAll('#diagnose-org-opt-btn').length,
       orgOptResult: document.querySelectorAll('.org-opt-result').length,
       orgImpactPanel: document.querySelectorAll('.org-impact-panel, .cost-org-impact-panel').length,
       roleGapBtn: document.querySelectorAll('#diagnose-role-gaps-btn').length,
       pluginRegistered: Boolean(window.NervExtensionRegistry?.getPlugin?.('ext-org-analysis-ui')),
-      pluginMenuCount: document.querySelectorAll('[data-menu="ext-org-analysis-ui"], [data-plugin-id="ext-org-analysis-ui"]').length,
+      menuRegCount: matchingMenus.length,
+      iframeCount: document.querySelectorAll('iframe[data-package-id="ext-org-analysis"]').length,
       forbiddenNetCount: forbidden.length,
       forbiddenPaths: forbidden.map(r => r.path),
       overflow: Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth)),
@@ -233,10 +277,12 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
   assert.equal(uninstalledCheck.orgOptResult, 0, `${vp.name}: .org-opt-result must not exist when uninstalled`);
   assert.equal(uninstalledCheck.orgImpactPanel, 0, `${vp.name}: org-impact panels must not exist when uninstalled`);
   assert.equal(uninstalledCheck.roleGapBtn, 1, `${vp.name}: core #diagnose-role-gaps-btn must be preserved`);
-  assert.equal(uninstalledCheck.pluginRegistered, false, `${vp.name}: ext-org-analysis must not be registered when uninstalled`);
+  assert.equal(uninstalledCheck.pluginRegistered, false, `${vp.name}: route/plugin must not be registered when uninstalled`);
+  assert.equal(uninstalledCheck.menuRegCount, 0, `${vp.name}: dedicated menu must not be registered when uninstalled`);
+  assert.equal(uninstalledCheck.iframeCount, 0, `${vp.name}: dedicated iframe/subscription must not exist when uninstalled`);
   assert.equal(uninstalledCheck.forbiddenNetCount, 0, `${vp.name}: zero org-analysis network calls when uninstalled, got ${JSON.stringify(uninstalledCheck.forbiddenPaths)}`);
 
-  // 2. STANDALONE INSTALL (org.analysis.read only): impact evaluation only, diagnosis blocked
+  // 2. STANDALONE INSTALL (org.analysis.read only): impact evaluation only
   await page.evaluate(async () => {
     window.__org1559.mode = 'standalone';
     window.__org1559.revision = 'rev-2';
@@ -249,7 +295,7 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
   await analysisFrame.locator('[data-analysis-mode="standalone"]').waitFor({ state: 'visible', timeout: 10000 });
   await analysisFrame.getByText(vp.lang === 'ko' ? '개선됨' : 'Improved', { exact: true }).waitFor({ timeout: 10000 });
 
-  // 3. BOTH PROVIDERS INSTALLED (org.analysis.read + org.coupling.read): remounts cleanly into coupled mode with diagnosis
+  // 3. COUPLED PROVIDERS (org.analysis.read + org.coupling.read): remounts cleanly into coupled mode with diagnosis
   await page.evaluate(async () => {
     window.__org1559.mode = 'coupled';
     window.__org1559.revision = 'rev-3';
@@ -259,65 +305,134 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
   await analysisFrame.getByText(vp.lang === 'ko' ? '현행 유지' : 'Keep current', { exact: true }).waitFor({ timeout: 10000 });
   const coupledOverflow = await page.evaluate(() => Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth)));
 
-  // 4. LIVE REVOCATION WHILE VIEW IS OPEN + LATE DELAYED RESPONSE BLOCKED
+  // 4. LIVE DISABLE WHILE VIEW IS OPEN + LATE REPLY BLOCKED
   await page.evaluate(async () => {
-    window.__org1559.readDelayMs = 300;
-    window.__org1559.revision = 'rev-4';
-    // Trigger a slow reload while still coupled so an in-flight read starts, then immediately revoke!
+    window.__org1559.readDelayMs = 260;
+    window.__org1559.revision = 'rev-4-slow';
+    const p = window.NervConsole?.reloadWorkspacePackages?.();
+    setTimeout(() => {
+      window.__org1559.mode = 'disabled';
+      window.__org1559.readDelayMs = 0;
+      window.__org1559.revision = 'rev-4-disabled';
+      window.NervConsole?.reloadWorkspacePackages?.();
+    }, 50);
+    await p;
+  });
+  await page.waitForTimeout(450);
+  const disabledCheck = await inspectPluginState();
+  assert.equal(disabledCheck.iframeCount, 0, `${vp.name}: live disable must remove iframe & block late reply`);
+  assert.equal(disabledCheck.pluginRegistered, false, `${vp.name}: live disable must unregister route/plugin`);
+  assert.equal(disabledCheck.menuRegCount, 0, `${vp.name}: live disable must remove menu`);
+
+  // 5. LIVE REVOKE WHILE VIEW IS OPEN + LATE REPLY BLOCKED -> RE-APPROVAL WITHOUT DUPLICATES
+  await page.evaluate(async () => {
+    window.__org1559.mode = 'coupled';
+    window.__org1559.revision = 'rev-5-reopen';
+    await window.NervConsole?.reloadWorkspacePackages?.();
+  });
+  await page.waitForFunction(() => Boolean(window.NervExtensionRegistry?.getPlugin?.('ext-org-analysis-ui')), null, { timeout: 10000 });
+  await page.evaluate(() => window.NervConsole?.go('/plugins/ext-org-analysis'));
+  await page.waitForSelector('iframe[data-package-id="ext-org-analysis"]', { timeout: 15000 });
+  await analysisFrame.locator('[data-analysis-mode="coupled"]').waitFor({ state: 'visible', timeout: 10000 });
+
+  await page.evaluate(async () => {
+    window.__org1559.readDelayMs = 260;
+    window.__org1559.revision = 'rev-5-slow';
+    const p = window.NervConsole?.reloadWorkspacePackages?.();
+    setTimeout(() => {
+      window.__org1559.mode = 'revoked';
+      window.__org1559.readDelayMs = 0;
+      window.__org1559.revision = 'rev-5-revoked';
+      window.NervConsole?.reloadWorkspacePackages?.();
+    }, 50);
+    await p;
+  });
+  await page.waitForTimeout(450);
+  const revokedCheck = await inspectPluginState();
+  assert.equal(revokedCheck.iframeCount, 0, `${vp.name}: live revoke must remove iframe & block late reply`);
+  assert.equal(revokedCheck.pluginRegistered, false, `${vp.name}: live revoke must unregister plugin`);
+  assert.equal(revokedCheck.menuRegCount, 0, `${vp.name}: live revoke must remove menu`);
+
+  // Re-approve permissions -> restores without duplicate registration
+  await page.evaluate(async () => {
+    window.__org1559.mode = 'coupled';
+    window.__org1559.revision = 'rev-5-reapproved';
+    await window.NervConsole?.reloadWorkspacePackages?.();
+  });
+  await page.waitForFunction(() => Boolean(window.NervExtensionRegistry?.getPlugin?.('ext-org-analysis-ui')), null, { timeout: 10000 });
+  await page.evaluate(() => window.NervConsole?.go('/plugins/ext-org-analysis'));
+  await page.waitForSelector('iframe[data-package-id="ext-org-analysis"]', { timeout: 15000 });
+  await analysisFrame.locator('[data-analysis-mode="coupled"]').waitFor({ state: 'visible', timeout: 10000 });
+  const reapproveCheck = await inspectPluginState();
+  assert.equal(reapproveCheck.iframeCount, 1, `${vp.name}: re-approval must mount exactly 1 iframe`);
+  assert.equal(reapproveCheck.menuRegCount, 1, `${vp.name}: re-approval must register menu exactly once`);
+
+  // 6. LIVE UNINSTALL (REMOVAL) WHILE VIEW IS OPEN + LATE REPLY BLOCKED -> REINSTALL WITHOUT DUPLICATES
+  await page.evaluate(async () => {
+    window.__org1559.readDelayMs = 260;
+    window.__org1559.revision = 'rev-6-slow';
     const p = window.NervConsole?.reloadWorkspacePackages?.();
     setTimeout(() => {
       window.__org1559.mode = 'none';
       window.__org1559.readDelayMs = 0;
-      window.__org1559.revision = 'rev-5';
+      window.__org1559.revision = 'rev-6-uninstalled';
       window.NervConsole?.reloadWorkspacePackages?.();
-    }, 60);
+    }, 50);
     await p;
   });
-  await page.waitForTimeout(550);
-  const revokedCheck = await page.evaluate(() => ({
-    iframeCount: document.querySelectorAll('iframe[data-package-id="ext-org-analysis"]').length,
-    pluginRegistered: Boolean(window.NervExtensionRegistry?.getPlugin?.('ext-org-analysis-ui')),
-  }));
-  assert.equal(revokedCheck.iframeCount, 0, `${vp.name}: revoked view must remove iframe and block late response`);
-  assert.equal(revokedCheck.pluginRegistered, false, `${vp.name}: revoked plugin must be unregistered`);
+  await page.waitForTimeout(450);
+  const removedCheck = await inspectPluginState();
+  assert.equal(removedCheck.iframeCount, 0, `${vp.name}: live uninstall must remove iframe & block late reply`);
+  assert.equal(removedCheck.pluginRegistered, false, `${vp.name}: live uninstall must unregister plugin`);
+  assert.equal(removedCheck.menuRegCount, 0, `${vp.name}: live uninstall must remove menu`);
 
-  // 5. REINSTALL & RE-APPROVAL WITHOUT DUPLICATE REGISTRATION
   await page.evaluate(async () => {
     window.__org1559.mode = 'standalone';
-    window.__org1559.revision = 'rev-6';
+    window.__org1559.revision = 'rev-6-reinstalled';
     await window.NervConsole?.reloadWorkspacePackages?.();
   });
   await page.waitForFunction(() => Boolean(window.NervExtensionRegistry?.getPlugin?.('ext-org-analysis-ui')), null, { timeout: 10000 });
   await page.evaluate(() => window.NervConsole?.go('/plugins/ext-org-analysis'));
   await page.waitForSelector('iframe[data-package-id="ext-org-analysis"]', { timeout: 15000 });
   await analysisFrame.locator('[data-analysis-mode="standalone"]').waitFor({ state: 'visible', timeout: 10000 });
+  const reinstallCheck = await inspectPluginState();
+  assert.equal(reinstallCheck.iframeCount, 1, `${vp.name}: reinstall must mount exactly 1 iframe`);
+  assert.equal(reinstallCheck.menuRegCount, 1, `${vp.name}: reinstall must register menu exactly once`);
 
-  const reinstallCheck = await page.evaluate(() => {
-    const menus = window.NervExtensionRegistry?.resolveMenus?.([]) || [];
-    const matchingMenus = menus.filter(m => m && (m.id === 'ext-org-analysis-ui' || m.path === '/plugins/ext-org-analysis'));
-    const net = window.__org1559.netLog || [];
-    const legacyCoreCalls = net.filter(r =>
-      r.path.includes('/api/telemetry/org-impact') ||
-      r.path.includes('/api/org-optimization/diagnose')
-    );
-    return {
-      iframeCount: document.querySelectorAll('iframe[data-package-id="ext-org-analysis"]').length,
-      menuRegCount: matchingMenus.length,
-      legacyCoreCalls: legacyCoreCalls.length,
-    };
+  // 7. WORKSPACE SWITCH WHILE VIEW IS OPEN (orders-service -> ws-other) + LATE REPLY BLOCKED
+  await page.evaluate(async () => {
+    window.__org1559.readDelayMs = 260;
+    window.__org1559.revision = 'rev-7-slow';
+    const p = window.NervConsole?.reloadWorkspacePackages?.();
+    setTimeout(() => {
+      window.__org1559.readDelayMs = 0;
+      window.__org1559.revision = 'rev-7-ws-other';
+      const sel = document.getElementById('active-workspace');
+      if (sel) {
+        sel.value = 'ws-other';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }, 50);
+    await p;
   });
-  assert.equal(reinstallCheck.iframeCount, 1, `${vp.name}: reinstalled view must mount exactly 1 iframe`);
-  assert.equal(reinstallCheck.menuRegCount, 1, `${vp.name}: reinstall must register menu exactly once (no duplicates)`);
-  assert.equal(reinstallCheck.legacyCoreCalls, 0, `${vp.name}: zero legacy core org-impact/diagnose calls across entire session`);
+  await page.waitForTimeout(550);
+  const wsSwitchCheck = await inspectPluginState();
+  assert.equal(wsSwitchCheck.iframeCount, 0, `${vp.name}: workspace switch to ws-other must teardown iframe & block late reply`);
+  assert.equal(wsSwitchCheck.pluginRegistered, false, `${vp.name}: workspace switch to ws-other must unregister plugin`);
+  assert.equal(wsSwitchCheck.menuRegCount, 0, `${vp.name}: workspace switch to ws-other must remove menu`);
+  assert.equal(wsSwitchCheck.legacyCoreCalls, 0, `${vp.name}: zero legacy core org-impact/diagnose/coupling calls across entire session`);
   assert.equal(pageErrors.length, 0, `${vp.name} pageErrors: ${pageErrors.join('; ')}`);
 
   console.log(`SCENARIOS (${vp.name}): ` + JSON.stringify({
-    uninstalled_dom_zero: 'PASS(opt_btn=0,opt_box=0,impact=0,role_gap=1)',
-    uninstalled_net_zero: 'PASS(forbidden=0)',
+    uninstalled_zero: `PASS(opt_btn=0,opt_box=0,impact=0,role_gap=1,menu=0,route=false,iframe=0,forbidden_net=0)`,
     standalone_analysis: 'PASS(mode=standalone,impact=ok)',
     coupled_providers: 'PASS(mode=coupled,diagnosis=ok)',
-    live_revoke_late_reply: 'PASS(iframe=0,registered=false)',
-    reinstall_no_dup: `PASS(iframe=${reinstallCheck.iframeCount},menu=${reinstallCheck.menuRegCount},legacy_net=${reinstallCheck.legacyCoreCalls})`,
+    live_disable_late_reply: `PASS(iframe=${disabledCheck.iframeCount},reg=${disabledCheck.pluginRegistered},menu=${disabledCheck.menuRegCount})`,
+    live_revoke_late_reply: `PASS(iframe=${revokedCheck.iframeCount},reg=${revokedCheck.pluginRegistered},menu=${revokedCheck.menuRegCount})`,
+    reapprove_no_dup: `PASS(iframe=${reapproveCheck.iframeCount},menu=${reapproveCheck.menuRegCount})`,
+    live_uninstall_late_reply: `PASS(iframe=${removedCheck.iframeCount},reg=${removedCheck.pluginRegistered},menu=${removedCheck.menuRegCount})`,
+    reinstall_no_dup: `PASS(iframe=${reinstallCheck.iframeCount},menu=${reinstallCheck.menuRegCount})`,
+    workspace_switch_cleanup: `PASS(iframe=${wsSwitchCheck.iframeCount},reg=${wsSwitchCheck.pluginRegistered},menu=${wsSwitchCheck.menuRegCount},legacy_net=${wsSwitchCheck.legacyCoreCalls})`,
     overflow_px: Math.max(uninstalledCheck.overflow, coupledOverflow),
     page_errors: 0,
   }));
