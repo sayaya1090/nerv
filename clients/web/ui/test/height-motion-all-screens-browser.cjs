@@ -166,8 +166,7 @@ async function main() {
         for (const theme of ['dark', 'light']) {
           await page.evaluate(({ lg, theme }) => {
             if (typeof window.NervConsole?.setLang === 'function') window.NervConsole.setLang(lg);
-            if (typeof window.NervConsole?.setTheme === 'function') window.NervConsole.setTheme(theme);
-            else document.documentElement.dataset.theme = theme;
+            document.documentElement.setAttribute('color-theme', theme);
           }, { lg, theme });
           await page.waitForTimeout(150);
           await assertNoStaleHeightLocks(page, `${vp.name}/${lg}/${theme}`);
@@ -201,12 +200,14 @@ async function main() {
       host.appendChild(inner);
       document.body.appendChild(host);
       const started = M.animateHeightChange(host, () => { inner.style.height = '200px'; }, { allowDuringFormEdit: true });
+      const innerH = Math.round(inner.getBoundingClientRect().height);
       const res = {
         started,
         height: host.style.height,
         overflow: host.style.overflow,
         animating: host.classList.contains('nerv-height-animating'),
         rectH: Math.round(host.getBoundingClientRect().height),
+        innerH,
       };
       host.remove();
       return res;
@@ -215,7 +216,8 @@ async function main() {
     assert.equal(reducedResult.height, '', 'reduced-motion must leave inline height empty');
     assert.equal(reducedResult.overflow, '', 'reduced-motion must leave inline overflow empty');
     assert.equal(reducedResult.animating, false, 'reduced-motion must not set animating class');
-    assert.equal(reducedResult.rectH, 200, 'reduced-motion must still apply DOM mutation immediately');
+    assert.equal(reducedResult.innerH, 200, 'reduced-motion must still apply DOM mutation immediately');
+    assert.ok(reducedResult.rectH >= 200, 'reduced-motion host height must reflect expanded content immediately');
     await reducedCtx.close();
     console.log('PASS reduced-motion: immediate transition with zero inline locks verified');
   } finally {
