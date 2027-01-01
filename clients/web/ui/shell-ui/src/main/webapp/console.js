@@ -2977,6 +2977,9 @@
                     }
                   };
                   if (msg.type === "nerv:mount-failed") {
+                    // The route is removed even though the catalog revision is unchanged.
+                    // Let the next authenticated sync register a fresh instance.
+                    lastSyncedKey = "";
                     rollback();
                     return;
                   }
@@ -10414,6 +10417,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       fail(err);
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }
+  }
+  function manageOpenCodex(bodyJson, onDone) {
+    return apiRequest("POST", "/api/settings/open-codex", String(bodyJson || "{}"), onDone, {
+      requireSecureManager: true,
+      refresh: false
+    });
   }
   function saveSchedulerRoutine(routineJson, isUpdate, routineId, onDone) {
     const url = isUpdate && routineId
@@ -34346,7 +34355,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     proposeRelease, planRelease, updateReleasePlan, loadReleaseRetrospective, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, diagnoseOrgOptimization, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadOrgImpact, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, changeSeatMemory, dreamSeat, restartSeat,
-    runSchedulerJob, refreshAgentQuota, apiRequest, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
+    runSchedulerJob, refreshAgentQuota, apiRequest, manageOpenCodex, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,
     ask, inspectEvidence, onEvidenceInvalidated, renderMermaid, renderMarkdown, renderLiveActivity: renderLiveActivityStream, patchStageStrip, setCaseTurnActive, requestStopRun, openStopTurnDialog,

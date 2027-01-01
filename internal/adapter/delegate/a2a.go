@@ -177,7 +177,7 @@ func (d *A2ADelegate) Probe(ctx context.Context) (port.ProbeResult, error) {
 }
 
 func (d *A2ADelegate) Consult(ctx context.Context, req port.ConsultRequest) (port.RunOutput, error) {
-	if req.Endpoint != nil && req.Endpoint.AuthMode == zone.AuthModeOpenCodex {
+	if req.Endpoint != nil && req.Endpoint.OpenSubscription() {
 		return port.RunOutput{}, errLoginUnsupported
 	}
 	meta := map[string]any{
@@ -195,7 +195,7 @@ func (d *A2ADelegate) Consult(ctx context.Context, req port.ConsultRequest) (por
 }
 
 func (d *A2ADelegate) Execute(ctx context.Context, req port.ExecuteRequest) (port.RunOutput, error) {
-	if req.Endpoint != nil && req.Endpoint.AuthMode == zone.AuthModeOpenCodex {
+	if req.Endpoint != nil && req.Endpoint.OpenSubscription() {
 		return port.RunOutput{}, errLoginUnsupported
 	}
 	prompt := strings.TrimSpace(req.DirectPrompt)
@@ -218,7 +218,7 @@ func (d *A2ADelegate) Execute(ctx context.Context, req port.ExecuteRequest) (por
 }
 
 func (d *A2ADelegate) Verify(ctx context.Context, req port.VerifyRequest) (port.RunOutput, error) {
-	if req.Endpoint != nil && req.Endpoint.AuthMode == zone.AuthModeOpenCodex {
+	if req.Endpoint != nil && req.Endpoint.OpenSubscription() {
 		return port.RunOutput{}, errLoginUnsupported
 	}
 	meta := map[string]any{

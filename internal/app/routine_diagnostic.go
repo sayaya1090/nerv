@@ -48,8 +48,12 @@ func diagnoseRoutine(raw string) *RoutineDiagnostic {
 		return makeDiag("codex_startup", "sqlite_init_failed", "모델 요청 전 상태 DB 초기화 실패", "", "격리 홈의 저장 공간과 DB 권한을 확인하세요")
 	case has("codex_domain_denied") || has("open egress blocked") || has("open egress denied"):
 		return makeDiag("codex_startup", "domain_denied", "허용 도메인 설정 오류", "", "open 프로필의 allowed_domains와 대상 호스트를 대조하세요. 구독 연결에는 chatgpt.com이 필요합니다")
+	case has("codex_model_unsupported"):
+		return makeDiag("codex_startup", "model_unsupported", "구독 모델 미지원", "", "프로필과 컴패니언에 계정에서 지원하는 동일한 모델을 지정하고 연결을 테스트하세요")
+	case has("codex_scope_denied"):
+		return makeDiag("authentication", "scope_denied", "구독 승인 범위 불일치", "", "워크스페이스·open 컴패니언·프로필·모델을 확인한 뒤 연결을 승인하세요")
 	case has("codex_subscription_missing"):
-		return makeDiag("authentication", "subscription_missing", "open 구독 연결 없음", "", "open 전용 인증 서비스에서 이 컴패니언과 프로필에 ChatGPT 로그인을 연결하세요")
+		return makeDiag("authentication", "subscription_missing", "open 구독 연결 없음", "", "내장 연결 또는 전용 인증 서비스에서 이 컴패니언과 프로필에 ChatGPT 로그인을 연결하세요")
 	case has("codex_broker_unavailable"):
 		return makeDiag("authentication", "broker_unavailable", "open 인증 서비스 연결 실패", "", "인증 서비스 상태와 전용 소켓 경로·권한을 확인하세요")
 	case has("codex_auth_revoked") || has("token revoked"):

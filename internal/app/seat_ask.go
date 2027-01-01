@@ -476,6 +476,9 @@ func (s *Service) askSeat(ctx context.Context, readerZone zone.Zone, seatID, ses
 					req.OnOutput = captureOutput
 					out, cErr = s.roleTurn(ctx, st, sessID, prompt, func(ctx context.Context, prompt string) (port.RunOutput, error) {
 						req.Prompt = prompt
+						if seatEP != nil && seatEP.AuthMode == zone.AuthModeManagedCodex {
+							return s.managedInquiry(ctx, scope.WorkspaceID, req)
+						}
 						if provider != nil {
 							return del.Execute(ctx, port.ExecuteRequest{StartDir: st.StartDir, ResidentSession: true, RunID: inqID, CellPath: askDir, Zone: st.Zone, DirectPrompt: prompt, Task: pact.Task{Seat: st.SeatID, SessionID: sessID, Zone: st.Zone}, Endpoint: seatEP, Model: st.Model, OnOutput: captureOutput})
 						} else {
