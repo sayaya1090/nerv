@@ -114,7 +114,7 @@ func (s *Service) reviewOpenIntegration(ctx context.Context, c *caseflow.Case, e
 	if e = check(); e != nil {
 		return nil, e
 	}
-	if pub.OpenCandidate == tip && pub.OpenHead == w.HeadSHA && pub.ReviewRun != "" && pub.Verifier == qa.SeatID && (pub.OpenPrior == link.HeadSHA || pub.OpenHead == link.HeadSHA) {
+	if pub.Scope == defectReviewScope(c) && pub.OpenCandidate == tip && pub.OpenHead == w.HeadSHA && pub.ReviewRun != "" && pub.Verifier == qa.SeatID && (pub.OpenPrior == link.HeadSHA || pub.OpenHead == link.HeadSHA) {
 		if pub.Verification == "passed" {
 			return events, nil
 		}
@@ -122,6 +122,7 @@ func (s *Service) reviewOpenIntegration(ctx context.Context, c *caseflow.Case, e
 			return nil, fmt.Errorf("%s", peerFailed)
 		}
 	}
+	pub.Scope = defectReviewScope(c)
 	pub.OpenCandidate, pub.OpenHead, pub.OpenPrior = tip, w.HeadSHA, link.HeadSHA
 	pub.Verifier, pub.ReviewRun = qa.SeatID, ""
 	verdict := s.runIsolatedChange(ctx, peerReviewCase(c, p), w, qa, "peer_verify", check, &pub.ReviewRun)

@@ -102,6 +102,8 @@
 | | `case.dispatch` | 조사 요청 출처·요청 ID·좌석과 큐 진입 위치, 인계 및 실제 호출 ID. 미완료 조사 재개는 hill 이동의 follow_up을 원장 순번으로 1회 인수한다. |
 | | `case.seat_recommended` | 재추천 결과가 바뀔 때 `required` (cell_write / repo_read / unknown), `path` (judge / fallback / single / blocked), `selected`, `reason`, `candidates[]` (seat_id, eligible, reason)를 기록한다. 최초 추천과 승인 시 재판정은 각각 `case.opened`와 `hill.moved`의 `seat_recommendation`에 같은 형식으로 기록한다. 재추천 자체는 담당자 변경이나 작업 증빙으로 집계하지 않는다. |
 | | `case.project_settings` | 케이스별 프로젝트 설정 권한 부여·회수, 변경안과 승인·거절·복구, 적용 전후의 허용 필드, 담당자·시각·사유를 기록한다. |
+| | `defect.observed` | 원 작업 회귀 또는 판단 보류 기록. 재현과 후보 대조 결과를 보존하며 승인 효력이 없다. |
+| | `case.scope_expanded` | 운영자가 승인한 원본 케이스, 결정 ID와 대상별 수정 범위, 완료 기준, 검증 항목. 대상에서만 재생해 기존 판정과 검증을 갱신한다. |
 | | `case.retry_updated` | 명시적 재개 또는 선행 배포 대기 중인 검증 결과와 검증 범위 식별값. 운영자 보류는 결재 원장에서 복원한다. |
 | | `case.release_options_updated` | `target_release_id`, `auto_merge_on_verify` (케이스의 대상 릴리즈 자동 편입 및 검증 완료 시 PR 자동 Merge 옵션 변경) |
 

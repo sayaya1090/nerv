@@ -380,6 +380,9 @@ func (s *Service) HasLiveQuestion(decisionID string) bool {
 
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, override *CaseProposalOverride, nativeText ...string) error {
 	decItem := c.Decisions[decisionID]
+	if decItem.Defect != nil {
+		return s.resolveDefect(ctx, caseID, decisionID, option, evVerification, tokenSHA)
+	}
 	if decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && len(decItem.CaseProposal.IssueIDs) > 0 {
 		// A sync can invalidate a decision between inbox inspection and acceptance.
 		// Keep the final read, decision append and issue assignment in one critical section.

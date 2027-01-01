@@ -56,6 +56,7 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 	newTools := map[string]bool{
 		"case_project_settings": false,
 		"get_assignment":        false,
+		"report_defect":         false,
 		"list_handoffs":         false, "ask_operator": false, "reply_operator": false, "request_protected_paths": false, "submit_result": false,
 		"nerv_system_guide": false, "nerv_workspace_overview": false, "nerv_runtime_overview": false,
 		"nerv_case_overview": false, "nerv_release_overview": false, "nerv_hub_overview": false,
@@ -121,8 +122,8 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 
 func TestToolsList_IncludesHighRiskApprovalTools(t *testing.T) {
 	tools := toolsList()
-	if len(tools) != 40 {
-		t.Fatalf("expected 40 MCP tools, got %d", len(tools))
+	if len(tools) != 41 {
+		t.Fatalf("expected 41 MCP tools, got %d", len(tools))
 	}
 	want := map[string]bool{
 		"request_protected_paths":     false,
@@ -170,6 +171,7 @@ func TestToolsList_ReadOnlyHintAnnotations(t *testing.T) {
 
 		// Mutating, approval-requesting, or UI side-effect tools must NOT declare readOnlyHint: true
 		"case_project_settings":         false,
+		"report_defect":                 false,
 		"ask_operator":                  false,
 		"reply_operator":                false,
 		"request_protected_paths":       false,
@@ -270,6 +272,7 @@ func TestInitializeInstructionsIncludesGlobalProtocol(t *testing.T) {
 		"submit_result",
 		"git push",
 		"gh pr create",
+		"report_defect",
 		"ask_operator",
 		"request_protected_paths",
 		"nerv_release_request_deploy",
