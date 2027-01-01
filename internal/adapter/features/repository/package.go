@@ -9,7 +9,7 @@ import (
 )
 
 func Package(inventory func(string) port.FeatureInventory, bundle string) port.BuiltinPackage {
-	p := port.WorkspaceModule("repo", bundle, 1, "/api/telemetry/org-coupling", "/api/telemetry/org-impact")
+	p := port.WorkspaceModule("repo", bundle, 1)
 	p.Feature.Policy = Policy{}
 	p.Operation = port.RepositoryAccess
 	p.ProjectSettings = port.ProjectSettings

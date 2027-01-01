@@ -342,10 +342,10 @@ NERV는 PR 연결 기록에 담당자와 검증 조건을 함께 저장한다. �
 
 ### 에이전트 구성 최적화 (결합도 관측 · 3대안 진단 · 승인 프로비저닝 · 전후 효과 평가)
 `docs/ORG_OPTIMIZATION.md` 기준의 4단계 파이프라인을 통해 에이전트 팀 구성 개선을 제안·검증·평가합니다:
-- **결합도·부하 관측 (`GET /api/telemetry/org-coupling`)**: LLM 호출 0회의 결정론적 집계로 모듈 경계(`module_boundaries`, 최장 경로 일치)별 비대칭 동시 변경률, 핸드오프 왕복, 대기 시간·토큰·비용을 조회합니다.
-- **3대안 진단·제안 (`POST /api/org-optimization/diagnose`, `GET/POST /api/org-optimization/proposals`, `/companions`, `/inbox`)**: 현행 유지·기존 좌석 복수 세션(`multi_session`)·독립 좌석 생성 3대안과 판단 근거 요인(`.org-opt-factors`)을 비교해 구역 전역 원장(`org.proposal.*`)에 저장하고, `/companions`(`#diagnose-org-opt-btn`)에서 진단을 실행하며 `/inbox`(`.org-proposal-card`, `.org-proposal-spec-grid`, `.org-proposal-edit-form`)에서 구성 편집·승인·보류·기각을 처리합니다.
+- **결합도 관측**은 secure 워크스페이스에서 승인된 `org.coupling.read` 공급자의 `GET /api/packages/{id}/read`로 영역별 표본 수와 양방향 동시 변경률을 조회합니다.
+- **3대안 진단·제안**은 같은 공간에서 두 공급자를 승인한 뒤 조직 분석 패키지의 읽기 요청에 `kind=diagnosis`를 지정합니다. 현행 유지·복수 세션·독립 좌석을 비교합니다. 기존 제안의 조회와 편집은 `/api/org-optimization/proposals`, 승인·보류·기각은 `/inbox`에서 처리합니다.
 - **로컬 프로비저닝·크래시 복구 (`POST /api/org-optimization/proposals/{proposalID}/provision`, `org.provision.*`)**: 노드 관리자가 `/inbox`에서 신규 좌석 제안을 승인(`.org-proposal-approve-btn`)하면 서버가 승인 원장 스냅샷을 직접 복원·검증해 사전 검사 → 예약·등록 → 배정·역할 반영 → 초기화·활성화 4단계를 멱등 실행하며, 원격 노드 직접 등록은 `ErrRemoteNodeProvisionDenied`로 거부합니다(실패·미완료 건은 `/inbox` 워크스페이스 격리 최소 DTO 복구 카드 `.org-provision-card` / `.org-provision-retry-btn` 및 주기적 백그라운드 복구 루프로 재시도).
-- **적용 전후 효과 평가 (`GET /api/telemetry/org-impact`)**: 완료된 프로비저닝(`org.provision.completed`) 기준 시각 전후의 동일 업무 영역(`repo_id`, `area_key`) 평균 실행 대기, 완료당 비용·토큰, 재작업률, 경계 간 왕복, 운영자 개입을 비교(결측치 `null` 유지)하고 모델·물량·표본 교란 요인을 표시합니다. 효과가 불명확하거나 악화되면 `review_keep_or_reassign`을 권고하며, `/cost`의 조직 임팩트 패널(`.cost-org-impact-panel`)에서 결과를 확인하고 `.cost-org-impact-refresh-btn`으로 갱신할 수 있습니다. 하네스가 `SpecializedSessionStatsProvider`를 지원하면 허용된 영역별 요약 메타데이터(MAGI 전문 세션 재사용 통계 등)만 선택적으로 포함합니다.
+- **적용 전후 효과 평가**는 `org.analysis.read` 단독 승인으로 사용할 수 있습니다. [공통 읽기 계약](onboarding/org-coupling.md)에 따라 `kind=impact`로 완료된 프로비저닝 전후의 대기·비용·토큰·재작업·왕복·운영자 개입 지표를 조회합니다. 자료가 없으면 빈 결과를 반환합니다.
 
 ## 새 세션 재현
 

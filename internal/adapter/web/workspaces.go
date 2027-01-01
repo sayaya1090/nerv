@@ -44,6 +44,10 @@ func (s *Server) serveWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec, hasSpec := LookupRouteSpec(wc.pattern)
+	if wc.pattern == "/" && strings.HasPrefix(r.URL.Path, "/api/") {
+		writeJSONError(w, 404, "unknown API endpoint")
+		return
+	}
 	if !hasSpec || spec.WorkspaceScope == WorkspaceScopeNodeOnly {
 		writeJSONError(w, 403, "action unavailable for this workspace role")
 		return
@@ -80,63 +84,6 @@ func (s *Server) serveWorkspaceSettings(w http.ResponseWriter, _ *http.Request, 
 func (s *Server) serveWorkspaceCases(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
 	ws, _ := s.svc.Workspace(wc.current.ID)
 	s.serveCases(w, r, &ws, wc.current.Role, false)
-}
-
-func (s *Server) serveWorkspaceOrgCoupling(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-	q := r.URL.Query()
-	var repoIDs []string
-	for _, raw := range q["repo_id"] {
-		for _, part := range strings.Split(raw, ",") {
-			if clean := strings.TrimSpace(part); clean != "" {
-				repoIDs = append(repoIDs, clean)
-			}
-		}
-	}
-	windowDays := 0
-	if rawWin := strings.TrimSpace(q.Get("window_days")); rawWin != "" {
-		n, err := parseNonNegInt(rawWin)
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, "window_days must be a non-negative integer")
-			return
-		}
-		windowDays = n
-	}
-	analyzer, stillAllowed := s.couplingForRequest(w, r, wc.zone, wc.current.ID)
-	if stillAllowed == nil {
-		return
-	}
-	snap, err := s.svc.ComputeOrgCoupling(r.Context(), app.OrgCouplingQuery{
-		Analyze:     analyzer,
-		Zone:        wc.zone,
-		WorkspaceID: wc.current.ID,
-		RepoIDs:     repoIDs,
-		WindowDays:  windowDays,
-	})
-	if err != nil {
-		if couplingError(w, err) {
-			return
-		}
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if !stillAllowed() {
-		return
-	}
-	writeNoStoreJSON(w, http.StatusOK, snap)
-}
-
-func parseNonNegInt(raw string) (int, error) {
-	if raw == "" {
-		return 0, nil
-	}
-	n := 0
-	for i := 0; i < len(raw); i++ {
-		if raw[i] < '0' || raw[i] > '9' {
-			return 0, fmt.Errorf("invalid integer")
-		}
-		n = n*10 + int(raw[i]-'0')
-	}
-	return n, nil
 }
 
 func (s *Server) serveWorkspaceConfig(w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {

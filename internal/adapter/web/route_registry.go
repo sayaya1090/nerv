@@ -1168,35 +1168,6 @@ var httpRouteDefs = []routeDef{
 	},
 	{
 		spec: RouteSpec{
-			Method: http.MethodGet, Path: "/api/telemetry/org-coupling",
-			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
-			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
-			WorkspaceHandler: (*Server).serveWorkspaceOrgCoupling,
-		},
-		bind: func(s *Server) http.HandlerFunc { return s.handleTelemetryOrgCoupling },
-	},
-	{
-		spec: RouteSpec{
-			Method: http.MethodGet, Path: "/api/telemetry/org-impact",
-			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
-			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
-			WorkspaceHandler: func(s *Server, w http.ResponseWriter, r *http.Request, wc workspaceRequestContext) {
-				s.serveWorkspaceOrgImpact(w, r, wc.current.ID, wc.zone)
-			},
-		},
-		bind: func(s *Server) http.HandlerFunc { return s.handleTelemetryOrgImpact },
-	},
-	{
-		spec: RouteSpec{
-			Method: http.MethodPost, Path: "/api/org-optimization/diagnose",
-			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true,
-			WorkspaceScope: WorkspaceScopeCustom, MinWorkspaceRole: WorkspaceRoleViewer,
-			WorkspaceHandler: (*Server).handleWorkspaceOrgOptDiagnose,
-		},
-		bind: func(s *Server) http.HandlerFunc { return s.handleOrgOptDiagnose },
-	},
-	{
-		spec: RouteSpec{
 			Method: http.MethodGet, Path: "/api/org-optimization/proposals",
 			ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: false,
 			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleViewer,
