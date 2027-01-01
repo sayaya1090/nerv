@@ -1,0 +1,14 @@
+[
+  {
+    "ID":"ext-org-coupling", "Dir":"1.0.0", "Projection":"org.coupling.read",
+    "Menu":"/plugins/ext-org-coupling", "DOM":".org-coupling-panel",
+    "Result":"\"coupling_pairs\"", "Frame":"No confirmed changes|Confirmed cases",
+    "Routes":["/api/telemetry/org-coupling"], "Events":[], "Jobs":["read"]
+  },
+  {
+    "ID":"ext-org-analysis", "Dir":"analysis/1.0.0", "Projection":"org.analysis.read",
+    "Menu":"/plugins/ext-org-analysis", "DOM":"#diagnose-org-opt-btn,.org-opt-result,.org-impact-panel,.cost-org-impact-panel",
+    "Result":"\"kind\":\"impact\"", "Frame":"Impact analysis|No organization analysis data available|Not enough samples",
+    "Routes":["/api/telemetry/org-impact","/api/org-optimization/diagnose"], "Events":[], "Jobs":["read"]
+  }
+]
