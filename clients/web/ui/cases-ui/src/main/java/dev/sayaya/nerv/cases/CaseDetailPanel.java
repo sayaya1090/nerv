@@ -423,7 +423,7 @@ final class CaseDetailPanel {
             if (hideSticky) mobileStickyBar.setAttribute("hidden", "");
             else mobileStickyBar.removeAttribute("hidden");
             panelAt(mobileStickyBar, "mobile-sticky",
-                    panelRoot -> renderMobileStickyActions(panelRoot, id, state, openDecisionIds, active, finalized, isAborted, headerHasPrimarySolve, triggerPrimarySolve),
+                    panelRoot -> renderMobileStickyActions(panelRoot, id, state, openDecisionIds, active, finalized, isAborted, headerHasPrimarySolve),
                     id, state, isAborted, openDecisionIds.size(), active.size(), finalized, headerHasPrimarySolve);
         }
         if (feedParent != null) {
@@ -734,7 +734,7 @@ final class CaseDetailPanel {
         }
     }
 
-    private void renderMobileStickyActions(HTMLElement holder, String id, String state, List<String> openDecisionIds, List<JSONValue> activeRuns, boolean finalized, boolean isAborted, boolean headerHasPrimarySolve, Runnable triggerPrimarySolve) {
+    private void renderMobileStickyActions(HTMLElement holder, String id, String state, List<String> openDecisionIds, List<JSONValue> activeRuns, boolean finalized, boolean isAborted, boolean headerHasPrimarySolve) {
         if (!openDecisionIds.isEmpty()) {
             // Header actionsWrap already surfaces inline decision + inbox CTA; avoid duplicate stacked decide CTA on mobile.
             holder.setAttribute("hidden", "");
@@ -761,14 +761,9 @@ final class CaseDetailPanel {
                     () -> Cases.currentGateway.go("/releases"), true, Icons.ROCKET_SOLID, false);
             return;
         }
-        if (headerHasPrimarySolve && triggerPrimarySolve != null) {
-            String solveLabel = isAborted
-                    ? Labels.t("cases.solveRerunBtn", "다시 수행")
-                    : Labels.t("cases.solveBtnShort", "수행 맡기기");
-            HTMLElement stickySolveBtn = actionWithIcon(holder, solveLabel,
-                    triggerPrimarySolve, true, Icons.ROCKET_SOLID, false);
-            stickySolveBtn.setAttribute("data-solve-trigger", "mobile-sticky");
-            if (isAborted) stickySolveBtn.setAttribute("data-solve-resume", "true");
+        if (headerHasPrimarySolve) {
+            // Header #case-primary-cta-bar already surfaces the single #solve-case-btn; keep mobile sticky bar
+            // focused on expanding execution options without duplicating the primary resume/solve button.
             HTMLElement optsBtn = actionWithIcon(holder, Labels.t("cases.solveAdvOptions", "고급 실행 옵션"),
                     () -> {
                         if (detailSidebar != null) {

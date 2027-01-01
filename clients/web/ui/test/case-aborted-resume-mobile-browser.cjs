@@ -170,35 +170,48 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
   const expectedResume = vp.lang === 'ko' ? '다시 수행' : 'Re-run';
   const expectedOpts = vp.lang === 'ko' ? '고급 실행 옵션' : 'Advanced run options';
 
-  // 1. Aborted state: immediate resume button visible without opening collapsed mobile drawer
-  const abortedCheck = await page.evaluate(() => {
+  // 1. Aborted state: single visible resume button across the entire page without opening collapsed mobile drawer
+  const abortedCheck = await page.evaluate((resumeLabel) => {
     const disc = document.querySelector('.case-sidebar-disclosure');
     const solveBtns = Array.from(document.querySelectorAll('#solve-case-btn'));
+    const allTriggerBtns = Array.from(document.querySelectorAll('[data-solve-trigger]'));
     const headerBtn = solveBtns[0] || null;
     const headerRect = headerBtn ? headerBtn.getBoundingClientRect() : null;
     const sideSolveCount = document.querySelectorAll('.case-detail-sidebar #solve-case-btn').length;
     const stickyBar = document.querySelector('#case-mobile-sticky-bar');
     const stickyDisplay = stickyBar ? getComputedStyle(stickyBar).display : 'none';
-    const stickySolve = stickyBar ? stickyBar.querySelector('[data-solve-trigger="mobile-sticky"]') : null;
-    const stickySolveRect = stickySolve ? stickySolve.getBoundingClientRect() : null;
+    const stickyResumeCount = stickyBar ? stickyBar.querySelectorAll('[data-solve-trigger], [data-solve-resume]').length : 0;
     const stickyOpts = stickyBar ? stickyBar.querySelector('[data-mobile-sticky-options="true"]') : null;
+    const isVisible = (el) => {
+      if (!el) return false;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    const visibleResumeBtns = Array.from(document.querySelectorAll('button, md-filled-button, md-outlined-button, md-filled-tonal-button, md-text-button'))
+      .filter(el => isVisible(el) && (el.textContent || '').trim().includes(resumeLabel));
     return {
       disclosureOpen: Boolean(disc && disc.hasAttribute('open')),
       totalSolveIdCount: solveBtns.length,
+      totalTriggerCount: allTriggerBtns.length,
+      visibleResumeBtnCount: visibleResumeBtns.length,
       sideSolveCount,
+      stickyResumeCount,
       headerText: headerBtn ? (headerBtn.textContent || '').trim() : '',
       headerResumeAttr: headerBtn ? headerBtn.getAttribute('data-solve-resume') : null,
       headerClickable: Boolean(headerRect && headerRect.width > 40 && headerRect.height >= 32),
       stickyDisplay,
-      stickySolveText: stickySolve ? (stickySolve.textContent || '').trim() : '',
-      stickySolveClickable: Boolean(stickySolveRect && stickySolveRect.width > 40 && stickySolveRect.height >= 32),
       stickyOptsText: stickyOpts ? (stickyOpts.textContent || '').trim() : '',
       overflow: Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth)),
     };
-  });
+  }, expectedResume);
 
   assert.equal(abortedCheck.totalSolveIdCount, 1, `${vp.name}: must render exactly 1 #solve-case-btn`);
+  assert.equal(abortedCheck.totalTriggerCount, 1, `${vp.name}: must render exactly 1 [data-solve-trigger] across entire DOM`);
+  assert.equal(abortedCheck.visibleResumeBtnCount, 1, `${vp.name}: entire page must expose exactly 1 visible resume button, got ${abortedCheck.visibleResumeBtnCount}`);
   assert.equal(abortedCheck.sideSolveCount, 0, `${vp.name}: sidebar must not duplicate #solve-case-btn`);
+  assert.equal(abortedCheck.stickyResumeCount, 0, `${vp.name}: mobile sticky bar must not duplicate resume button`);
   assert.ok(abortedCheck.headerText.includes(expectedResume), `${vp.name}: header CTA must show "${expectedResume}", got "${abortedCheck.headerText}"`);
   assert.equal(abortedCheck.headerResumeAttr, 'true', `${vp.name}: header CTA must set data-solve-resume="true"`);
   assert.equal(abortedCheck.headerClickable, true, `${vp.name}: header resume button must be visibly clickable`);
@@ -207,22 +220,33 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
   if (vp.isMobile) {
     assert.equal(abortedCheck.disclosureOpen, false, `${vp.name}: mobile sidebar disclosure starts collapsed`);
     assert.notEqual(abortedCheck.stickyDisplay, 'none', `${vp.name}: mobile sticky bar must be visible`);
-    assert.ok(abortedCheck.stickySolveText.includes(expectedResume), `${vp.name}: mobile sticky bar must show "${expectedResume}", got "${abortedCheck.stickySolveText}"`);
-    assert.equal(abortedCheck.stickySolveClickable, true, `${vp.name}: mobile sticky resume button must be clickable`);
     assert.ok(abortedCheck.stickyOptsText.includes(expectedOpts), `${vp.name}: mobile sticky bar must show "${expectedOpts}", got "${abortedCheck.stickyOptsText}"`);
 
     // Clicking options button in mobile sticky bar expands sidebar disclosure and advanced options
     await page.locator('#case-mobile-sticky-bar [data-mobile-sticky-options="true"]').click();
     await page.waitForTimeout(150);
-    const expanded = await page.evaluate(() => ({
-      discOpen: Boolean(document.querySelector('.case-sidebar-disclosure')?.hasAttribute('open')),
-      advOpen: Boolean(document.querySelector('#case-sidebar-solve-slot details.case-solve-adv')?.hasAttribute('open')),
-    }));
+    const expanded = await page.evaluate((resumeLabel) => {
+      const isVisible = (el) => {
+        if (!el) return false;
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      };
+      const visibleResumeBtns = Array.from(document.querySelectorAll('button, md-filled-button, md-outlined-button, md-filled-tonal-button, md-text-button'))
+        .filter(el => isVisible(el) && (el.textContent || '').trim().includes(resumeLabel));
+      return {
+        discOpen: Boolean(document.querySelector('.case-sidebar-disclosure')?.hasAttribute('open')),
+        advOpen: Boolean(document.querySelector('#case-sidebar-solve-slot details.case-solve-adv')?.hasAttribute('open')),
+        visibleResumeAfterExpand: visibleResumeBtns.length,
+      };
+    }, expectedResume);
     assert.equal(expanded.discOpen, true, `${vp.name}: options button must expand sidebar disclosure`);
     assert.equal(expanded.advOpen, true, `${vp.name}: options button must expand advanced options`);
+    assert.equal(expanded.visibleResumeAfterExpand, 1, `${vp.name}: expanding sidebar must still keep exactly 1 visible resume button`);
   }
 
-  // Edit memo and trigger resume (header on desktop, mobile sticky bar on mobile) -> single POST /solve
+  // Edit memo and trigger resume via the single #solve-case-btn -> exactly 1 POST /solve
   await page.evaluate(() => {
     const memo = document.querySelector('#solve-memo-input');
     if (memo) {
@@ -230,10 +254,8 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
       memo.dispatchEvent(new Event('input', { bubbles: true }));
     }
   });
-  const resumeBtn = vp.isMobile
-    ? page.locator('#case-mobile-sticky-bar [data-solve-trigger="mobile-sticky"]')
-    : page.locator('#solve-case-btn');
-  await resumeBtn.click();
+  await page.locator('#solve-case-btn').scrollIntoViewIfNeeded();
+  await page.locator('#solve-case-btn').click();
   await page.waitForFunction(() => window.__1567SolveReqs.length >= 1, null, { timeout: 5000 });
   await page.waitForTimeout(200);
   const reqs = await page.evaluate(() => window.__1567SolveReqs);
@@ -269,8 +291,8 @@ async function runViewport(browser, url, basePath, mockSrc, vp) {
   assert.equal(pageErrors.length, 0, `${vp.name} pageErrors: ${pageErrors.join('; ')}`);
 
   console.log(`SCENARIOS (${vp.name}): ` + JSON.stringify({
-    aborted_resume_cta: `PASS(id_count=1,side_dup=0,post_count=${reqs.length},label=${expectedResume})`,
-    mobile_sticky: vp.isMobile ? 'PASS(resume+options_expand)' : 'PASS(hidden_on_desktop)',
+    aborted_resume_cta: `PASS(visible_resume=${abortedCheck.visibleResumeBtnCount},trigger_count=${abortedCheck.totalTriggerCount},id_count=1,side_dup=0,sticky_dup=${abortedCheck.stickyResumeCount},post_count=${reqs.length},label=${expectedResume})`,
+    mobile_sticky: vp.isMobile ? 'PASS(options_only_no_dup_resume)' : 'PASS(hidden_on_desktop)',
     running_cta: 'PASS',
     blocked_cta: 'PASS(sticky_hidden=true)',
     verified_cta: 'PASS',

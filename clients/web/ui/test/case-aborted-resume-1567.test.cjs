@@ -14,7 +14,7 @@ test('CASE-NERV-1567: aborted cases expose immediate resume CTA in header and mo
   assert.match(detail, /\(!"closed"\.equals\(state\)\s*\|\|\s*isAborted\)/, 'canTriggerSolve must allow aborted cases even when state is closed');
   assert.match(detail, /isAborted\s*\?\s*Labels\.t\("cases\.solveRerunBtn",\s*"다시 수행"\)\s*:\s*Labels\.t\("cases\.solveBtnShort",\s*"수행 맡기기"\)/);
   assert.match(detail, /data-solve-trigger",\s*"header"/);
-  assert.match(detail, /data-solve-trigger",\s*"mobile-sticky"/);
+  assert.doesNotMatch(detail, /data-solve-trigger",\s*"mobile-sticky"/, 'mobile sticky bar must not duplicate the primary resume button');
   assert.match(detail, /data-mobile-sticky-options",\s*"true"/);
   assert.match(detail, /if\s*\(disc instanceof HTMLDetailsElement\)\s*\(\(HTMLDetailsElement\)\s*disc\)\.open\s*=\s*true;/);
 
