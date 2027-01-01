@@ -13,7 +13,7 @@ path,version,spec = sys.argv[1:]
 with open(path) as f:
     m=json.load(f)
 with open(spec) as f:
-    m.update(extensions=["api.read"],version=version,services=json.load(f))
+    m.update(ui_mode="none",extensions=["api.read"],version=version,services=json.load(f))
 m["services"]["provides"][0]["operations"].extend(["issue.comment","ci.read","issue.read","repository.read"])
 with open(path,"w") as f:
     json.dump(m,f)
