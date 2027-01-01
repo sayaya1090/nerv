@@ -154,4 +154,5 @@ public final class Host {
     public static native String sortCompanionIds(String zone, String workspaceId, String seatIdsJson);
     public static native String reorderCompanionIds(String zone, String workspaceId, String allKnownJson, String visibleJson, String movedId, String targetIdOrDelta);
     public static native void onCompanionOrderChange(CleanupCallback onChanged);
+    public static native void animateHeightChange(elemental2.dom.HTMLElement el, CleanupCallback mutate);
 }

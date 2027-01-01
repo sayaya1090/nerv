@@ -52,4 +52,5 @@ public final class HostCasesGateway implements CasesGateway {
     @Override public void triageIssues(String bodyJson) { Host.triageIssues(bodyJson); }
     @Override public void updateCaseReleaseOptions(String caseId, String targetReleaseId, boolean autoMergeOnVerify) { Host.updateCaseReleaseOptions(caseId, targetReleaseId, autoMergeOnVerify); }
     @Override public void updateCaseSteps(String caseId, String stepsJson, Host.JsonCallback onResult) { Host.updateCaseSteps(caseId, stepsJson, onResult); }
+    @Override public void animateHeightChange(elemental2.dom.HTMLElement el, Host.CleanupCallback mutate) { Host.animateHeightChange(el, mutate); }
 }

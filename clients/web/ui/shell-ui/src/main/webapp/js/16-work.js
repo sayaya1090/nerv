@@ -901,6 +901,12 @@
     }
     const keepSections = new Set();
     const desiredSections = [];
+    const motion = typeof NervSectionMotion !== "undefined" ? NervSectionMotion : null;
+    const prevWrapH = motion && typeof curWrap.getBoundingClientRect === "function"
+      ? curWrap.getBoundingClientRect().height
+      : 0;
+    let listReconciled = false;
+    let nonListMutated = false;
     for (const nch of Array.from(nextWrap.children)) {
       const k = sectionKey(nch);
       if (k === "header" && curHeader) {
@@ -914,22 +920,31 @@
         desiredSections.push(existing);
       } else if (k === "list" && existing) {
         reconcileWorkChildList(existing, nch);
+        listReconciled = true;
         keepSections.add(existing);
         desiredSections.push(existing);
       } else if (existing && existing.outerHTML === nch.outerHTML) {
         keepSections.add(existing);
         desiredSections.push(existing);
       } else {
+        nonListMutated = true;
         desiredSections.push(nch);
       }
     }
     for (const ch of Array.from(curWrap.children)) {
-      if (!keepSections.has(ch)) ch.remove();
+      if (!keepSections.has(ch)) {
+        nonListMutated = true;
+        ch.remove();
+      }
     }
     for (let i = 0; i < desiredSections.length; i++) {
       const node = desiredSections[i];
       const curAt = curWrap.children[i] || null;
       if (curAt !== node) curWrap.insertBefore(node, curAt);
+    }
+    if (motion && nonListMutated && !listReconciled && prevWrapH > 0) {
+      const nextWrapH = typeof curWrap.getBoundingClientRect === "function" ? curWrap.getBoundingClientRect().height : 0;
+      if (nextWrapH > 0) motion.animateHeight(curWrap, prevWrapH, nextWrapH);
     }
   }
 
@@ -1958,26 +1973,40 @@
           }
         }
         expandBtn.onclick = () => {
-          const nowExpanded = !expandedSet.has(itemKey);
-          if (nowExpanded) expandedSet.add(itemKey);
-          else expandedSet.delete(itemKey);
-          persistWorkExpandedSet(scopeKey, expandedSet);
-          expandBtn.setAttribute("aria-expanded", nowExpanded ? "true" : "false");
-          const nextLabel = nowExpanded ? text("collapseRuns") : text("expandRuns");
-          expandLabelSpan.textContent = nextLabel;
-          expandBtn.setAttribute("aria-label", (title || key) + " · " + nextLabel);
-          runsPanel.hidden = !nowExpanded;
-          if (nowExpanded) {
-            card.dataset.runsExpanded = "true";
-            const ck = workItemRunsCacheKey(scopeKey, itemKey);
-            const cur = workItemRunsState.get(ck);
-            if (!cur || cur.status === "error") {
-              fetchWorkItemRuns({scopeKey, itemKey, type, id: key, workspaceId, append: false, onUpdate: renderInlineRunsPanel, fallbackRuns: runs});
+          const motion = typeof NervSectionMotion !== "undefined" ? NervSectionMotion : null;
+          const toggleRuns = () => {
+            const nowExpanded = !expandedSet.has(itemKey);
+            if (nowExpanded) expandedSet.add(itemKey);
+            else expandedSet.delete(itemKey);
+            persistWorkExpandedSet(scopeKey, expandedSet);
+            expandBtn.setAttribute("aria-expanded", nowExpanded ? "true" : "false");
+            const nextLabel = nowExpanded ? text("collapseRuns") : text("expandRuns");
+            expandLabelSpan.textContent = nextLabel;
+            expandBtn.setAttribute("aria-label", (title || key) + " · " + nextLabel);
+            runsPanel.hidden = !nowExpanded;
+            if (nowExpanded) {
+              card.dataset.runsExpanded = "true";
+              const ck = workItemRunsCacheKey(scopeKey, itemKey);
+              const cur = workItemRunsState.get(ck);
+              if (!cur || cur.status === "error") {
+                fetchWorkItemRuns({scopeKey, itemKey, type, id: key, workspaceId, append: false, onUpdate: () => {
+                  if (motion && typeof motion.animateHeightChange === "function" && card.isConnected) {
+                    motion.animateHeightChange(card, renderInlineRunsPanel, { durationMs: 220, allowDuringFormEdit: true });
+                  } else {
+                    renderInlineRunsPanel();
+                  }
+                }, fallbackRuns: runs});
+              } else {
+                renderInlineRunsPanel();
+              }
             } else {
-              renderInlineRunsPanel();
+              delete card.dataset.runsExpanded;
             }
+          };
+          if (motion && typeof motion.animateHeightChange === "function" && card.isConnected) {
+            motion.animateHeightChange(card, toggleRuns, { durationMs: 220, allowDuringFormEdit: true });
           } else {
-            delete card.dataset.runsExpanded;
+            toggleRuns();
           }
         };
         continue;

@@ -47,4 +47,7 @@ public interface CasesGateway {
     void triageIssues(String bodyJson);
     void updateCaseReleaseOptions(String caseId, String targetReleaseId, boolean autoMergeOnVerify);
     void updateCaseSteps(String caseId, String stepsJson, Host.JsonCallback onResult);
+    default void animateHeightChange(elemental2.dom.HTMLElement el, Host.CleanupCallback mutate) {
+        if (mutate != null) mutate.run();
+    }
 }

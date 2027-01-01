@@ -1010,10 +1010,12 @@
     editRetry = new AbortController();
     livePanelMotion = panels.size > 0 && !isReducedMotion();
     panelPrevRects = new Map();
+    panelPrevHeights = new Map();
     panelEntering = new Set();
     panelUpdated = new Set();
     panelMoved = new Set();
     if (livePanelMotion) {
+      captureSectionHeights($("nerv-view"), panelPrevHeights);
       for (const [key, panel] of panels) {
         const el = primaryPanelElement(panel.nodes);
         if (el && isAnimatableCard(el) && el.isConnected) {
