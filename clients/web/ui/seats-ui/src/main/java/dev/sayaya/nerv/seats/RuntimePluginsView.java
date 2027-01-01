@@ -299,7 +299,7 @@ final class RuntimePluginsView {
             }
         }
 
-        host.root().appendChild(panel);
+        root().appendChild(panel);
     }
 
     static void renderInlineRuntimeStatus(HTMLElement container, JSONObject payload, String delegate) {

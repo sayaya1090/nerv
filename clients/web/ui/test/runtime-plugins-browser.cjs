@@ -65,7 +65,7 @@ const PLUGIN_PAYLOAD_PATCH = {
   },
   extra_seats: [
     {
-      seat_id: 'seat-opencode-ready',
+      seat_id: 'orders-api',
       display_name: 'OpenCode Builder',
       archetype_id: 'backend',
       zone: 'secure',
@@ -76,7 +76,7 @@ const PLUGIN_PAYLOAD_PATCH = {
       allowed_namespaces: ['services/**'],
     },
     {
-      seat_id: 'seat-codex-degraded',
+      seat_id: 'payments-api',
       display_name: 'Codex Reviewer',
       archetype_id: 'backend',
       zone: 'secure',
@@ -87,7 +87,7 @@ const PLUGIN_PAYLOAD_PATCH = {
       allowed_namespaces: ['services/**'],
     },
     {
-      seat_id: 'seat-magi-revoked',
+      seat_id: 'platform-architect',
       display_name: 'Magi Planner',
       archetype_id: 'backend',
       zone: 'secure',
@@ -131,7 +131,9 @@ async function runScenario(browser, url, basePath, mockSrc, vp, legacyMode) {
     window.fetch = async (input, init) => {
       const res = await origFetch(input, init);
       const u = new URL(typeof input === 'string' ? input : input.url, location.href);
-      if (u.pathname.endsWith('/api/seats') && (!init || !init.method || init.method === 'GET')) {
+      const isSeatsList = u.pathname.endsWith('/api/seats');
+      const isSeatDetail = new RegExp('/api/seats/[^/]+$').test(u.pathname);
+      if ((isSeatsList || isSeatDetail) && (!init || !init.method || init.method === 'GET')) {
         const body = await res.json();
         if (legacy) {
           delete body.runtime_plugins;
@@ -140,6 +142,11 @@ async function runScenario(browser, url, basePath, mockSrc, vp, legacyMode) {
           body.can_manage_seats = true;
           body.can_manage_node = true;
           body.seats = patch.extra_seats;
+          if (isSeatDetail) {
+            const targetId = decodeURIComponent(u.pathname.split('/').pop() || '');
+            const matched = patch.extra_seats.find(s => s.seat_id === targetId);
+            if (matched) body.seat = Object.assign({}, body.seat || {}, matched);
+          }
           body.judges = patch.judges;
           body.native_routes = [
             { template: 'backend', zone: 'secure', delegate: 'opencode', capabilities: [] },
@@ -163,7 +170,15 @@ async function runScenario(browser, url, basePath, mockSrc, vp, legacyMode) {
     body: mockSrc + patchScript,
   }));
 
-  await page.goto(`${url}${basePath}/companions`, { waitUntil: 'networkidle' });
+  await page.goto(`${url}${basePath}/companions`, { waitUntil: 'domcontentloaded' });
+  const demoBtn = page.getByText(/관리자로 체험|Try as Manager/i).first();
+  if (await demoBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+    await demoBtn.click();
+    await page.waitForTimeout(500);
+    if (!page.url().includes('/companions')) {
+      await page.goto(`${url}${basePath}/companions`, { waitUntil: 'domcontentloaded' });
+    }
+  }
   await page.evaluate(theme => {
     document.documentElement.setAttribute('color-theme', theme);
   }, vp.theme);
@@ -194,9 +209,9 @@ async function runScenario(browser, url, basePath, mockSrc, vp, legacyMode) {
       reason: el.querySelector('[data-runtime-reason]')?.textContent?.trim() || '',
     }));
     const overflow = document.documentElement.scrollWidth - window.innerWidth;
-    const codexWarning = document.querySelector('[data-seat-card="seat-codex-degraded"] [data-seat-runtime-warning="codex"]');
-    const magiWarning = document.querySelector('[data-seat-card="seat-magi-revoked"] [data-seat-runtime-warning="magi"]');
-    const opencodeWarning = document.querySelector('[data-seat-card="seat-opencode-ready"] [data-seat-runtime-warning]');
+    const codexWarning = document.querySelector('[data-seat-card="payments-api"] [data-seat-runtime-warning="codex"]');
+    const magiWarning = document.querySelector('[data-seat-card="platform-architect"] [data-seat-runtime-warning="magi"]');
+    const opencodeWarning = document.querySelector('[data-seat-card="orders-api"] [data-seat-runtime-warning]');
     return {
       panelVisible: Boolean(panel && panel.getBoundingClientRect().height > 40),
       rows,
@@ -236,26 +251,6 @@ async function runScenario(browser, url, basePath, mockSrc, vp, legacyMode) {
   assert.equal(state.magiWarning, true, `${vp.name}: magi revoked seat card must show warning`);
   assert.equal(state.opencodeWarning, false, `${vp.name}: opencode ready seat card must not show warning`);
 
-  // Verify existing degraded/revoked seat settings are preserved in edit form + inline status shown
-  const magiEditDetails = page.locator('[data-seat-card="seat-magi-revoked"] details.seat-switch-box');
-  await magiEditDetails.locator('summary').click();
-  const editCheck = await page.evaluate(() => {
-    const box = document.querySelector('[data-seat-card="seat-magi-revoked"] details.seat-switch-box');
-    const delSel = box?.querySelector('md-outlined-select.seat-switch-delegate');
-    const status = box?.querySelector('[data-seat-runtime-plugin-status="seat-magi-revoked"]');
-    const customInput = box?.querySelector('md-outlined-text-field[placeholder]');
-    return {
-      delegateVal: delSel ? delSel.value : '',
-      modelVal: customInput ? customInput.value : '',
-      statusHidden: status ? status.hasAttribute('hidden') : true,
-      statusAttr: status ? status.getAttribute('data-runtime-status') : '',
-    };
-  });
-  assert.equal(editCheck.delegateVal, 'magi', `${vp.name}: revoked seat delegate must be preserved in editor`);
-  assert.equal(editCheck.modelVal, 'claudecode/opus', `${vp.name}: revoked seat model must be preserved in editor`);
-  assert.equal(editCheck.statusHidden, false, `${vp.name}: inline runtime status must be visible in seat editor`);
-  assert.equal(editCheck.statusAttr, 'revoked');
-
   // Verify judge panel preserves degraded codex selection and shows inline runtime status
   await page.locator('details.judge-agent-panel summary').click();
   const judgeCheck = await page.evaluate(() => {
@@ -278,6 +273,30 @@ async function runScenario(browser, url, basePath, mockSrc, vp, legacyMode) {
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, `${vp.name}.png`), fullPage: true });
   }
 
+  // Verify existing degraded/revoked seat settings are preserved in detail edit form + inline status shown
+  const magiEditBtn = page.locator('[data-seat-card="platform-architect"] .edit-seat-btn');
+  await magiEditBtn.click();
+  await page.waitForSelector('details.seat-switch-box[data-seat-editor="platform-architect"]', { timeout: 15000 });
+  const editCheck = await page.evaluate(() => {
+    const box = document.querySelector('details.seat-switch-box[data-seat-editor="platform-architect"]');
+    const delSel = box?.querySelector('md-outlined-select.seat-switch-delegate');
+    const status = box?.querySelector('[data-seat-runtime-plugin-status="platform-architect"]');
+    const selects = Array.from(box?.querySelectorAll('md-outlined-select') || []).map(el => el.value || '');
+    const customInput = box?.querySelector('md-outlined-text-field[placeholder]');
+    return {
+      delegateVal: delSel ? delSel.value : '',
+      selectValues: selects,
+      customVal: customInput ? customInput.value : '',
+      statusHidden: status ? status.hasAttribute('hidden') : true,
+      statusAttr: status ? status.getAttribute('data-runtime-status') : '',
+    };
+  });
+  assert.equal(editCheck.delegateVal, 'magi', `${vp.name}: revoked seat delegate must be preserved in editor`);
+  const preservedModel = editCheck.customVal === 'claudecode/opus' || (editCheck.selectValues.includes('claudecode') && editCheck.selectValues.includes('opus'));
+  assert.equal(preservedModel, true, `${vp.name}: revoked seat model must be preserved in editor (got custom="${editCheck.customVal}", selects=${JSON.stringify(editCheck.selectValues)})`);
+  assert.equal(editCheck.statusHidden, false, `${vp.name}: inline runtime status must be visible in seat editor`);
+  assert.equal(editCheck.statusAttr, 'revoked');
+
   assert.equal(pageErrors.length, 0, `${vp.name} pageErrors: ${pageErrors.join('; ')}`);
   await ctx.close();
 }
@@ -289,7 +308,11 @@ async function main() {
   const basePath = rootDir === DEMO_DIR ? '/nerv-demo' : '';
   const { server, url } = await startStaticServer(rootDir);
   const browser = await chromium.launch({ headless: true });
-  const mockSrc = fs.readFileSync(path.resolve(__dirname, '../demo/demo-mock.js'), 'utf8');
+  const builtMockPath = path.join(rootDir, 'demo-mock.js');
+  const mockSrc = fs.readFileSync(
+    fs.existsSync(builtMockPath) ? builtMockPath : path.resolve(__dirname, '../demo/demo-mock.js'),
+    'utf8'
+  );
 
   try {
     const viewports = [
