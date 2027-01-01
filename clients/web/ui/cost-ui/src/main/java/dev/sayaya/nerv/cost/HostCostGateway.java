@@ -25,4 +25,9 @@ public final class HostCostGateway implements CostGateway {
     public String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) {
         return Host.sortCompanionIds(zone, workspaceId, seatIdsJson);
     }
+
+    @Override
+    public void animateHeightChange(elemental2.dom.HTMLElement el, Host.CleanupCallback mutate) {
+        Host.animateHeightChange(el, mutate);
+    }
 }
