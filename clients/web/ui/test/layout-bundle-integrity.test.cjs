@@ -5,27 +5,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const os = require('node:os');
-const { spawn } = require('node:child_process');
+const { findChrome, withPage } = require('./drill-chromium.cjs');
 
 const uiRoot = path.resolve(__dirname, '..');
 const webappDir = path.join(uiRoot, 'shell-ui/src/main/webapp');
 const cssDir = path.join(webappDir, 'css');
 const pkgDir = path.join(webappDir, 'packages');
-
-function findChrome() {
-  const candidates = [
-    process.env.CHROME_BIN,
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    '/usr/bin/chromium',
-    '/usr/bin/google-chrome',
-  ].filter(Boolean);
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-  return null;
-}
 
 test('CASE-NERV-1395: shared .form-grid & MD3 field bounds live in core console.css, and release milestone/stage CSS lives in releases bundle', () => {
   const consoleCss = fs.readFileSync(path.join(webappDir, 'console.css'), 'utf8');
@@ -162,76 +147,19 @@ test('CASE-NERV-1395 (Browser): cold-load .form-grid, release milestone fields, 
     res.end();
   });
 
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const port = server.address().port;
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nerv-1395-'));
-  const chrome = spawn(
-    chromeBin,
-    [
-      '--headless=new',
-      '--no-sandbox',
-      '--disable-gpu',
-      '--disable-crash-reporter',
-      '--remote-debugging-port=0',
-      '--remote-allow-origins=*',
-      `--user-data-dir=${userDataDir}`,
-      'about:blank',
-    ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
-  );
-
-  const wsUrl = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Chrome DevTools timeout')), 12000);
-    chrome.stderr.on('data', (chunk) => {
-      const m = String(chunk).match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) { clearTimeout(timer); resolve(m[1]); }
-    });
-  });
-
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener('open', resolve, { once: true });
-    ws.addEventListener('error', reject, { once: true });
-  });
-  let seq = 0;
-  const pend = new Map();
-  ws.addEventListener('message', (ev) => {
-    const m = JSON.parse(String(ev.data));
-    if (m.id && pend.has(m.id)) {
-      const p = pend.get(m.id);
-      pend.delete(m.id);
-      m.error ? p.reject(new Error(m.error.message)) : p.resolve(m.result);
-    }
-  });
-  const send = (method, params = {}, sessionId) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      pend.set(id, { resolve, reject });
-      ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params }));
-    });
-  const evalJs = async (sessionId, expression) => {
-    const r = await send('Runtime.evaluate', { returnByValue: true, awaitPromise: true, expression }, sessionId);
-    if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || 'eval error');
-    return r.result.value;
-  };
-  const waitReady = async (sessionId) => {
-    for (let i = 0; i < 40; i++) {
-      const ok = await evalJs(sessionId, `document.readyState === 'complete' && document.styleSheets.length >= 2`);
-      if (ok) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-  };
-
-  try {
+  await withPage(chromeBin, server, async (send, base, navigate) => {
+    const evalJs = async (expression) => {
+      const r = await send('Runtime.evaluate', { returnByValue: true, awaitPromise: true, expression });
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.text || 'eval error');
+      return r.result.value;
+    };
     // 1. Cold-load releases page (Desktop 1440px & Mobile 390px)
-    const { targetId } = await send('Target.createTarget', { url: `http://127.0.0.1:${port}/cold-releases.html` });
-    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
-    await send('Page.enable', {}, sessionId);
-    await send('Runtime.enable', {}, sessionId);
-    await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
-    await waitReady(sessionId);
+    await send('Page.enable', {});
+    await send('Runtime.enable', {});
+    await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await navigate(base + '/cold-releases.html', 'document.styleSheets.length >= 2 && document.getElementById("shared-fg")');
 
-    const deskRel = await evalJs(sessionId, `(() => {
+    const deskRel = await evalJs(`(() => {
       const fg = getComputedStyle(document.getElementById('shared-fg'));
       const pf = getComputedStyle(document.getElementById('stage-fg'));
       const ownerRect = document.getElementById('ms-owner').getBoundingClientRect();
@@ -252,15 +180,14 @@ test('CASE-NERV-1395 (Browser): cold-load .form-grid, release milestone fields, 
     assert.equal(deskRel.toggleH, 44, 'inbox drawer toggle matches 44px toolbar control height');
 
     // Mobile 390px lineage bar overflow check
-    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await new Promise((r) => setTimeout(r, 120));
-    const mobRel = await evalJs(sessionId, `({ overflow: document.documentElement.scrollWidth - window.innerWidth })`);
+    const mobRel = await evalJs(`({ overflow: document.documentElement.scrollWidth - window.innerWidth })`);
     assert.ok(mobRel.overflow <= 1, `mobile cold-releases horizontal overflow <= 1px (got ${mobRel.overflow})`);
 
     // 2. Cold-load settings page on Mobile 390px
-    await send('Page.navigate', { url: `http://127.0.0.1:${port}/cold-settings.html` }, sessionId);
-    await waitReady(sessionId);
-    const mobSet = await evalJs(sessionId, `(() => {
+    await navigate(base + '/cold-settings.html', 'document.styleSheets.length >= 2 && document.getElementById("cap-card")');
+    const mobSet = await evalJs(`(() => {
       const card = document.getElementById('cap-card').getBoundingClientRect();
       const sw = document.getElementById('cap-switch').getBoundingClientRect();
       const sel = document.getElementById('cap-sel').getBoundingClientRect();
@@ -275,13 +202,7 @@ test('CASE-NERV-1395 (Browser): cold-load .form-grid, release milestone fields, 
     assert.ok(mobSet.cardRight <= 390, `settings card stays within 390px viewport (got ${mobSet.cardRight})`);
     assert.ok(mobSet.swRight <= 390, `md-switch toggle stays visible within 390px viewport (got ${mobSet.swRight})`);
     assert.ok(mobSet.selRight <= 390, `provider md-outlined-select stays within 390px viewport (got ${mobSet.selRight})`);
-  } finally {
-    ws.close();
-    chrome.kill('SIGKILL');
-    await new Promise((r) => chrome.once('exit', r));
-    server.close();
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
-  }
+  });
 });
 
 test('CASE-NERV-1395: 5 lazy feature packages cross-reference audit & console-wide MD3 initial value binding guards', () => {
