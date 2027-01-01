@@ -2693,11 +2693,13 @@
   const workspacePackages = (() => {
     let generation = 0;
     let guideSeq = 0;
+    let lastSyncedKey = "";
     const cleanups = [];
     const VALID_GUIDE_STATUS = new Set(["success", "missing", "duplicate", "forbidden", "disabled", "cancelled", "timeout", "mismatch", "dirty", "hidden", "partial"]);
     const guideRegistrations = new Map(); // featureId -> { workspaceId, version, route, guideEnabled, instance, waiters: Set }
     function clear() {
       generation++;
+      lastSyncedKey = "";
       for (const reg of guideRegistrations.values()) {
         for (const w of reg.waiters) w(null);
         reg.waiters.clear();
@@ -2714,24 +2716,35 @@
       return /^\/api\/packages\/[a-z][a-z0-9_.-]*\/[a-z0-9._/-]+$/i.test(val);
     }
     async function sync() {
-      clear();
-      if (zone !== "secure" || (!workspaceID && !nodeAdmin)) return;
-      const current = generation;
+      if (zone !== "secure" || (!workspaceID && !nodeAdmin)) {
+        clear();
+        return;
+      }
       const ws = workspaceID;
-      const live = () => current === generation && zone === "secure" && workspaceID === ws;
       const scope = "?zone=secure" + (ws ? "&workspace_id=" + encodeURIComponent(ws) : "");
       let catalog;
       try {
         catalog = await request((ws ? "/api/capabilities" : "/api/package-management") + scope, {skipEtag:true});
       } catch (_) { return; }
-      if (!live() || catalog?.contract_version !== 1 || catalog.workspace_id !== ws ||
-          catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;
+      if (zone !== "secure" || workspaceID !== ws || catalog?.contract_version !== 1 ||
+          catalog.workspace_id !== ws || catalog.zone !== zone || !catalog.revision || !Array.isArray(catalog.features)) return;
+      const nextKey = JSON.stringify([
+        zone,
+        ws,
+        catalog.revision,
+        catalog.features.map(f => [f.id, f.version || "", f.effective_state || "", f.package?.ui_mode || "", f.package?.frame_path || ""])
+      ]);
+      if (nextKey === lastSyncedKey) return;
+      clear();
+      lastSyncedKey = nextKey;
+      const current = generation;
+      const live = () => current === generation && zone === "secure" && workspaceID === ws;
       const query = scope + "&v=" + encodeURIComponent(catalog.revision);
       await Promise.all(catalog.features.map(async feature => {
         const spec = feature.package;
         if (!spec || feature.effective_state !== "enabled" || !/^[a-z][a-z0-9_.-]*$/.test(feature.id)) return;
         const prefix = "/api/packages/" + feature.id + "/";
-        const isExternal = feature.kind === "external" || spec.kind === "external" || spec.isolation === "iframe";
+        const isExternal = feature.kind === "external" || spec.kind === "external" || spec.isolation === "iframe" || spec.isolation === "host_data";
         const registry = NervExtensionRegistry;
         const owned = [];
         const localCleanups = [];
@@ -2756,10 +2769,78 @@
           owned.splice(0).forEach(id => registry.unregisterPlugin(id));
         };
 
-        // #1313: Isolated external plugin execution boundary (sandbox="allow-scripts" + MessageChannel)
+        // #1313 / #1552: External plugin execution boundary (none / host_data / design_system / isolated_iframe)
         if (isExternal) {
           const framePath = spec.frame_path || spec.iframe_path || spec.bundle_path;
+          const uiMode = String(spec.ui_mode || (spec.isolation === "host_data" ? "host_data" : (framePath ? "isolated_iframe" : "none")));
           const extId = Array.isArray(feature.ui_extension_ids) && feature.ui_extension_ids.length ? feature.ui_extension_ids[0] : "";
+          const labelText = feature.title || feature.name || feature.id;
+          const activeVersion = String(feature.version || spec.version || "");
+
+          if (uiMode === "none") {
+            return;
+          }
+          if (uiMode !== "host_data" && uiMode !== "design_system" && uiMode !== "isolated_iframe") {
+            rollback();
+            return;
+          }
+          if (uiMode === "host_data") {
+            if (!extId || spec.api_path !== prefix + "read" || !registry.isSafeSameOriginPath(spec.route) ||
+                typeof NervHostPluginRenderer === "undefined") {
+              rollback();
+              return;
+            }
+            const callHostPackage = async (isCmd, body) => {
+              const reqPath = isCmd ? spec.command_path : spec.api_path;
+              if (!reqPath || !/^\/api\/[a-z0-9._/-]+$/.test(reqPath) || reqPath.includes("..")) {
+                throw Object.assign(new Error("Undeclared package operation"), { status: 403 });
+              }
+              const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+              if (ctrl) activeControllers.add(ctrl);
+              try {
+                const opts = { skipEtag: true };
+                if (ctrl) opts.signal = ctrl.signal;
+                if (isCmd) {
+                  opts.method = "POST";
+                  opts.headers = { "Content-Type": "application/json" };
+                  opts.body = typeof body === "string" ? body : JSON.stringify(body ?? {});
+                }
+                const data = await request(reqPath + (isCmd ? scope : query), opts);
+                if (!live()) throw Object.assign(new Error("disposed"), { status: 403 });
+                return data;
+              } catch (err) {
+                if (live() && [401, 403, 404, 503].includes(err.status)) {
+                  rollback();
+                  if (typeof render === "function") render({ silent: true });
+                }
+                throw err;
+              } finally {
+                if (ctrl) activeControllers.delete(ctrl);
+              }
+            };
+            const mountHostData = (hostEl) => {
+              if (retired || !live() || !hostEl) return;
+              disposeView();
+              const stop = NervHostPluginRenderer.mount(hostEl, {
+                pluginId: feature.id,
+                lang,
+                canCommand: Boolean(spec.command_path),
+                read: () => callHostPackage(false),
+                command: (body) => callHostPackage(true, body)
+              });
+              if (typeof stop === "function") localCleanups.push(stop);
+            };
+            const desc = {
+              id: extId,
+              route: { path: spec.route, render: mountHostData },
+              menu: { id: extId, path: spec.route, title: labelText, railGroup: "scope", injectIfMissing: true }
+            };
+            registry.registerPlugin(desc);
+            owned.push(extId);
+            cleanups.push(() => rollback());
+            return;
+          }
+
           if (!extId || !isSafePackageAsset(prefix, framePath) || spec.api_path !== prefix + "read" ||
               !registry.isSafeSameOriginPath(spec.route)) {
             rollback();
@@ -2768,8 +2849,6 @@
           try {
             if (token) await request(prefix + "module-session" + query, {credentials:"same-origin", skipEtag:true});
             if (!live()) return;
-            const labelText = feature.title || feature.name || feature.id;
-            const activeVersion = String(feature.version || spec.version || "");
             const guideReg = {
               featureId: feature.id,
               workspaceId: ws,
@@ -2802,8 +2881,10 @@
               frame.setAttribute("title", labelText);
               frame.dataset.packageId = feature.id;
               frame.dataset.packageKind = "external";
+              frame.dataset.packageUiMode = uiMode;
               const instanceId = "inst-" + feature.id + "-" + (++guideSeq) + "-" + Math.random().toString(36).slice(2, 8);
               let channel = null;
+              let themeObserver = null;
               let disposed = false;
               const pendingGuides = new Map();
               const instHandle = {
@@ -2868,6 +2949,10 @@
                 disposed = true;
                 instHandle.cancelAll("cancelled");
                 if (guideReg.instance === instHandle) guideReg.instance = null;
+                if (themeObserver) {
+                  try { themeObserver.disconnect(); } catch (_) {}
+                  themeObserver = null;
+                }
                 if (channel) {
                   try { channel.port1.onmessage = null; channel.port1.close(); } catch (_) {}
                   channel = null;
@@ -2948,7 +3033,7 @@
                   }
                 };
                 try {
-                  frame.contentWindow.postMessage({
+                  const initMsg = {
                     type: "nerv:init",
                     featureId: feature.id,
                     workspaceId: ws,
@@ -2956,8 +3041,27 @@
                     revision: catalog.revision,
                     version: activeVersion,
                     instanceId,
+                    uiMode,
                     guideEnabled: guideReg.guideEnabled
-                  }, "*", [channel.port2]);
+                  };
+                  if (uiMode === "design_system" && typeof NervHostPluginRenderer !== "undefined") {
+                    initMsg.theme = NervHostPluginRenderer.currentTheme();
+                    initMsg.designTokens = NervHostPluginRenderer.collectDesignTokens();
+                    if (typeof MutationObserver !== "undefined" && document?.documentElement) {
+                      themeObserver = new MutationObserver(() => {
+                        if (disposed || !live() || !channel) return;
+                        try {
+                          channel.port1.postMessage({
+                            type: "nerv:theme",
+                            theme: NervHostPluginRenderer.currentTheme(),
+                            designTokens: NervHostPluginRenderer.collectDesignTokens()
+                          });
+                        } catch (_) {}
+                      });
+                      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["color-theme"] });
+                    }
+                  }
+                  frame.contentWindow.postMessage(initMsg, "*", [channel.port2]);
                   guideReg.instance = instHandle;
                   for (const w of Array.from(guideReg.waiters)) {
                     guideReg.waiters.delete(w);
@@ -3091,6 +3195,448 @@
     }
     return {sync, clear, reload, executePluginGuide, cancelPluginGuide};
   })();
+  // ============================================================================
+  // CASE-NERV-1552: Host Data Renderer (table / chart / form) & Design System Tokens
+  // Renders strictly typed, versioned JSON data (schema: "nerv.host-ui.v1", version: 1)
+  // without executing any guest scripts or injecting raw HTML.
+  // ============================================================================
+  const NervHostPluginRenderer = (() => {
+    const SCHEMA = "nerv.host-ui.v1";
+    const SCHEMA_VERSION = 1;
+    const ALLOWED_BLOCKS = new Set(["table", "chart", "form"]);
+    const ALLOWED_FIELD_TYPES = new Set(["text", "number", "select", "checkbox", "textarea"]);
+    const ALLOWED_TONES = new Set(["done", "active", "warn", "error", "neutral"]);
+    const DESIGN_TOKEN_VARS = [
+      "--bg", "--bg-elevated", "--surface", "--surface-2",
+      "--text", "--muted", "--accent", "--border",
+      "--ok", "--warn", "--danger", "--radius", "--font"
+    ];
+
+    function tr(key, fallback, params) {
+      let out = typeof t === "function" ? t(key, fallback, params) : fallback;
+      if (params && typeof out === "string") {
+        for (const [k, v] of Object.entries(params)) {
+          out = out.replace(new RegExp("\\{" + k + "\\}", "g"), String(v ?? ""));
+        }
+      }
+      return out;
+    }
+
+    function currentTheme() {
+      if (typeof document === "undefined" || !document.documentElement) return "dark";
+      return document.documentElement.getAttribute("color-theme") === "light" ? "light" : "dark";
+    }
+
+    function collectDesignTokens() {
+      const tokens = {};
+      if (typeof document === "undefined" || typeof getComputedStyle !== "function" || !document.documentElement) {
+        return tokens;
+      }
+      const cs = getComputedStyle(document.documentElement);
+      for (const name of DESIGN_TOKEN_VARS) {
+        const val = String(cs.getPropertyValue(name) || "").trim();
+        if (val && !/[;{}<>]/.test(val)) tokens[name] = val;
+      }
+      return tokens;
+    }
+
+    function validatePayload(payload) {
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+        return { ok: false, code: "invalid_host_ui_payload" };
+      }
+      if (payload.schema !== SCHEMA || payload.version !== SCHEMA_VERSION) {
+        return { ok: false, code: "unsupported_host_ui_schema" };
+      }
+      if (!Array.isArray(payload.blocks)) {
+        return { ok: false, code: "missing_host_ui_blocks" };
+      }
+      for (const blk of payload.blocks) {
+        if (!blk || typeof blk !== "object" || !ALLOWED_BLOCKS.has(blk.type)) {
+          return { ok: false, code: "unsupported_host_ui_block" };
+        }
+      }
+      return { ok: true };
+    }
+
+    function validateFormField(field, rawValue, lang) {
+      const name = String(field.name || "").trim();
+      const label = String(field.label || name);
+      const ftype = ALLOWED_FIELD_TYPES.has(field.type) ? field.type : "text";
+      if (ftype === "checkbox") {
+        const checked = Boolean(rawValue);
+        if (field.required && !checked) {
+          return { ok: false, error: tr("plugin.hostUi.errChecked", "{label} must be checked.", { label }) };
+        }
+        return { ok: true, value: checked };
+      }
+      const strVal = String(rawValue ?? "").trim();
+      if (field.required && !strVal) {
+        return { ok: false, error: tr("plugin.hostUi.errRequired", "{label} is required.", { label }) };
+      }
+      if (!strVal) return { ok: true, value: ftype === "number" ? null : "" };
+      if (field.max_length && Number(field.max_length) > 0 && strVal.length > Number(field.max_length)) {
+        return { ok: false, error: tr("plugin.hostUi.errMaxLength", "{label} must be at most {max} characters.", { label, max: field.max_length }) };
+      }
+      if (ftype === "number") {
+        const num = Number(strVal);
+        if (!Number.isFinite(num)) {
+          return { ok: false, error: tr("plugin.hostUi.errNumber", "{label} must be a valid number.", { label }) };
+        }
+        if (field.min !== undefined && field.min !== null && num < Number(field.min)) {
+          return { ok: false, error: tr("plugin.hostUi.errMin", "{label} must be >= {min}.", { label, min: field.min }) };
+        }
+        if (field.max !== undefined && field.max !== null && num > Number(field.max)) {
+          return { ok: false, error: tr("plugin.hostUi.errMax", "{label} must be <= {max}.", { label, max: field.max }) };
+        }
+        return { ok: true, value: num };
+      }
+      if (ftype === "select") {
+        const opts = Array.isArray(field.options) ? field.options.map(o => String(o?.value ?? "")) : [];
+        if (opts.length && !opts.includes(strVal)) {
+          return { ok: false, error: tr("plugin.hostUi.errSelect", "Invalid selection for {label}.", { label }) };
+        }
+      }
+      if (field.pattern) {
+        try {
+          const rx = new RegExp(String(field.pattern));
+          if (!rx.test(strVal)) {
+            return { ok: false, error: tr("plugin.hostUi.errPattern", "{label} format is invalid.", { label }) };
+          }
+        } catch (_) { /* ignore malformed guest regex */ }
+      }
+      return { ok: true, value: strVal };
+    }
+
+    function createEl(doc, tag, className, text) {
+      const el = doc.createElement(tag);
+      if (className) el.className = className;
+      if (text !== undefined && text !== null) el.textContent = String(text);
+      return el;
+    }
+
+    function renderTableBlock(doc, block, lang) {
+      const card = createEl(doc, "section", "flow-panel");
+      card.setAttribute("data-host-ui-block", "table");
+      if (block.id) card.setAttribute("data-host-ui-id", String(block.id));
+      if (block.title) card.append(createEl(doc, "h3", "", block.title));
+      const cols = Array.isArray(block.columns) ? block.columns : [];
+      const rows = Array.isArray(block.rows) ? block.rows : [];
+      if (!cols.length || !rows.length) {
+        card.append(createEl(doc, "p", "panel-sub", block.empty_text || tr("plugin.hostUi.emptyTable", "No rows to display.")));
+        return card;
+      }
+      const wrap = createEl(doc, "div", "");
+      wrap.style.overflowX = "auto";
+      const table = createEl(doc, "table", "");
+      table.style.width = "100%";
+      table.style.borderCollapse = "collapse";
+      const thead = doc.createElement("thead");
+      const headRow = doc.createElement("tr");
+      for (const col of cols) {
+        const th = createEl(doc, "th", "", col?.label || col?.key || "");
+        th.setAttribute("scope", "col");
+        th.style.textAlign = "left";
+        th.style.padding = "8px 10px";
+        th.style.borderBottom = "1px solid var(--border, currentColor)";
+        headRow.append(th);
+      }
+      thead.append(headRow);
+      table.append(thead);
+      const tbody = doc.createElement("tbody");
+      for (const row of rows) {
+        const tr = doc.createElement("tr");
+        for (const col of cols) {
+          const td = createEl(doc, "td", "", row && typeof row === "object" ? (row[col.key] ?? "") : "");
+          td.style.padding = "8px 10px";
+          td.style.borderBottom = "1px solid var(--border, rgba(128,128,128,0.2))";
+          tr.append(td);
+        }
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      wrap.append(table);
+      card.append(wrap);
+      return card;
+    }
+
+    function renderChartBlock(doc, block, lang) {
+      const card = createEl(doc, "section", "flow-panel");
+      card.setAttribute("data-host-ui-block", "chart");
+      if (block.id) card.setAttribute("data-host-ui-id", String(block.id));
+      if (block.title) card.append(createEl(doc, "h3", "", block.title));
+      const series = Array.isArray(block.series) ? block.series : [];
+      if (!series.length) {
+        card.append(createEl(doc, "p", "panel-sub", tr("plugin.hostUi.emptyChart", "No chart data.")));
+        return card;
+      }
+      const maxVal = Math.max(1, ...series.map(s => {
+        const m = Number(s?.max);
+        const v = Number(s?.value);
+        return Math.max(Number.isFinite(m) ? m : 0, Number.isFinite(v) ? v : 0);
+      }));
+      const list = createEl(doc, "div", "ci-checks-list");
+      list.setAttribute("role", "img");
+      list.setAttribute("aria-label", String(block.title || tr("plugin.hostUi.chartAria", "Data chart")));
+      const unit = block.unit ? String(block.unit) : "";
+      for (const item of series) {
+        const val = Number.isFinite(Number(item?.value)) ? Number(item.value) : 0;
+        const pct = Math.max(0, Math.min(100, Math.round((val / maxVal) * 100)));
+        const tone = ALLOWED_TONES.has(item?.tone) ? item.tone : "active";
+        const row = createEl(doc, "div", "ci-check-row");
+        row.setAttribute("data-host-ui-chart-item", String(item?.label || ""));
+        const meta = createEl(doc, "div", "ci-check-main");
+        meta.append(createEl(doc, "strong", "", item?.label || ""));
+        meta.append(createEl(doc, "span", "badge " + tone, `${val}${unit}`));
+        const track = createEl(doc, "div", "");
+        track.style.width = "100%";
+        track.style.height = "8px";
+        track.style.borderRadius = "4px";
+        track.style.background = "var(--surface-2, rgba(128,128,128,0.2))";
+        track.style.overflow = "hidden";
+        const fill = createEl(doc, "div", "");
+        fill.setAttribute("data-host-ui-bar-pct", String(pct));
+        fill.style.width = pct + "%";
+        fill.style.height = "100%";
+        fill.style.background = tone === "error" ? "var(--danger, #e5484d)" : (tone === "warn" ? "var(--warn, #f5a623)" : "var(--accent, #ff6b00)");
+        track.append(fill);
+        row.append(meta, track);
+        list.append(row);
+      }
+      card.append(list);
+      return card;
+    }
+
+    function renderFormBlock(doc, block, opts, addListener) {
+      const { lang, canCommand, onSubmit } = opts;
+      const card = createEl(doc, "section", "flow-panel");
+      card.setAttribute("data-host-ui-block", "form");
+      if (block.id) card.setAttribute("data-host-ui-id", String(block.id));
+      if (block.title) card.append(createEl(doc, "h3", "", block.title));
+      if (block.description) card.append(createEl(doc, "p", "panel-sub", block.description));
+
+      const form = doc.createElement("form");
+      form.setAttribute("novalidate", "");
+      const grid = createEl(doc, "div", "form-grid");
+      const fields = Array.isArray(block.fields) ? block.fields : [];
+      const controls = new Map();
+
+      for (const f of fields) {
+        if (!f || typeof f !== "object" || !String(f.name || "").trim()) continue;
+        const fname = String(f.name).trim();
+        const ftype = ALLOWED_FIELD_TYPES.has(f.type) ? f.type : "text";
+        const wrap = createEl(doc, "label", "field");
+        wrap.style.display = "flex";
+        wrap.style.flexDirection = "column";
+        wrap.style.gap = "4px";
+        wrap.append(createEl(doc, "span", "field-label", f.label || fname));
+
+        let input;
+        if (ftype === "select") {
+          input = doc.createElement("select");
+          for (const o of (Array.isArray(f.options) ? f.options : [])) {
+            const opt = createEl(doc, "option", "", o?.label ?? o?.value ?? "");
+            opt.value = String(o?.value ?? "");
+            if (String(f.value ?? "") === opt.value) opt.selected = true;
+            input.append(opt);
+          }
+        } else if (ftype === "textarea") {
+          input = doc.createElement("textarea");
+          input.rows = 3;
+          input.value = String(f.value ?? "");
+        } else {
+          input = doc.createElement("input");
+          input.type = ftype;
+          if (ftype === "checkbox") input.checked = Boolean(f.value);
+          else input.value = String(f.value ?? "");
+        }
+        input.name = fname;
+        input.setAttribute("data-host-ui-field", fname);
+        if (f.placeholder && ftype !== "select" && ftype !== "checkbox") {
+          input.placeholder = String(f.placeholder);
+        }
+        if (!canCommand) input.disabled = true;
+        wrap.append(input);
+        grid.append(wrap);
+        controls.set(fname, { spec: f, el: input, type: ftype });
+      }
+      form.append(grid);
+
+      const feedback = createEl(doc, "p", "panel-sub", "");
+      feedback.setAttribute("role", "status");
+      feedback.setAttribute("aria-live", "polite");
+      feedback.setAttribute("data-host-ui-form-status", block.action_id || block.id || "form");
+      if (!canCommand) {
+        feedback.setAttribute("data-tone", "warn");
+        feedback.textContent = tr("plugin.hostUi.commandDenied", "Command permission (api.command / plugin.data.write) is not declared; submission is disabled.");
+      }
+
+      const submitBtn = createEl(doc, "button", "badge active", block.submit_label || tr("plugin.hostUi.submit", "Submit"));
+      submitBtn.type = "submit";
+      submitBtn.setAttribute("data-host-ui-submit", block.action_id || block.id || "submit");
+      if (!canCommand) submitBtn.disabled = true;
+
+      const actions = createEl(doc, "div", "form-actions");
+      actions.append(submitBtn);
+      form.append(actions, feedback);
+
+      const handleSubmit = async (ev) => {
+        ev.preventDefault();
+        if (!canCommand) return;
+        const values = {};
+        for (const [fname, entry] of controls.entries()) {
+          const rawVal = entry.type === "checkbox" ? entry.el.checked : entry.el.value;
+          const res = validateFormField(entry.spec, rawVal, lang);
+          if (!res.ok) {
+            feedback.setAttribute("role", "alert");
+            feedback.setAttribute("data-tone", "error");
+            feedback.textContent = res.error;
+            return;
+          }
+          values[fname] = res.value;
+        }
+        submitBtn.disabled = true;
+        feedback.setAttribute("role", "status");
+        feedback.removeAttribute("data-tone");
+        feedback.textContent = tr("plugin.hostUi.submitting", "Submitting...");
+        try {
+          const out = await onSubmit({ action_id: String(block.action_id || block.id || "submit"), values });
+          feedback.setAttribute("data-tone", "done");
+          feedback.textContent = (out && typeof out.message === "string" && out.message.trim())
+            ? out.message.trim()
+            : tr("plugin.hostUi.commandDone", "Command completed.");
+        } catch (err) {
+          feedback.setAttribute("role", "alert");
+          feedback.setAttribute("data-tone", "error");
+          const code = err?.status === 401 || err?.status === 403
+            ? tr("plugin.hostUi.permissionRevoked", "Permission denied or revoked.")
+            : (err?.message || tr("plugin.hostUi.commandFailed", "Command failed."));
+          feedback.textContent = code;
+        } finally {
+          if (canCommand && form.isConnected) submitBtn.disabled = false;
+        }
+      };
+      addListener(form, "submit", handleSubmit);
+      card.append(form);
+      return card;
+    }
+
+    function renderView(hostEl, payload, opts = {}) {
+      const doc = hostEl.ownerDocument;
+      const lang = opts.lang || "ko";
+      const listeners = [];
+      const addListener = (el, type, fn) => {
+        el.addEventListener(type, fn);
+        listeners.push(() => el.removeEventListener(type, fn));
+      };
+      const cleanup = () => {
+        for (const off of listeners.splice(0)) {
+          try { off(); } catch (_) {}
+        }
+      };
+
+      hostEl.replaceChildren();
+      const root = createEl(doc, "div", "host-plugin-view");
+      root.style.gridColumn = "1 / -1";
+      root.style.display = "flex";
+      root.style.flexDirection = "column";
+      root.style.gap = "16px";
+      root.style.width = "100%";
+      root.style.paddingBottom = "96px";
+      root.setAttribute("data-host-plugin-id", String(opts.pluginId || ""));
+      root.setAttribute("data-host-ui-mode", "host_data");
+      root.setAttribute("data-host-ui-schema", SCHEMA);
+
+      const check = validatePayload(payload);
+      if (!check.ok) {
+        const errPanel = createEl(doc, "section", "flow-panel");
+        errPanel.setAttribute("role", "alert");
+        errPanel.setAttribute("data-host-ui-error", check.code);
+        errPanel.append(createEl(doc, "strong", "", tr("plugin.hostUi.unsupportedSchema", "Unsupported host UI payload")));
+        errPanel.append(createEl(doc, "p", "panel-sub", `${check.code} (expected ${SCHEMA} v${SCHEMA_VERSION})`));
+        root.append(errPanel);
+        hostEl.append(root);
+        return cleanup;
+      }
+
+      if (payload.title || payload.subtitle) {
+        const head = createEl(doc, "section", "flow-panel");
+        if (payload.title) head.append(createEl(doc, "h2", "", payload.title));
+        if (payload.subtitle) head.append(createEl(doc, "p", "panel-sub", payload.subtitle));
+        root.append(head);
+      }
+
+      for (const block of payload.blocks) {
+        if (block.type === "table") root.append(renderTableBlock(doc, block, lang));
+        else if (block.type === "chart") root.append(renderChartBlock(doc, block, lang));
+        else if (block.type === "form") root.append(renderFormBlock(doc, block, opts, addListener));
+      }
+
+      hostEl.append(root);
+      return cleanup;
+    }
+
+    function mount(hostEl, ctx) {
+      let disposed = false;
+      let viewCleanup = null;
+      const lang = ctx.lang || "ko";
+      const dispose = () => {
+        if (disposed) return;
+        disposed = true;
+        if (viewCleanup) {
+          try { viewCleanup(); } catch (_) {}
+          viewCleanup = null;
+        }
+        try { hostEl.replaceChildren(); } catch (_) {}
+      };
+      const load = async () => {
+        if (disposed) return;
+        try {
+          const data = await ctx.read();
+          if (disposed) return;
+          if (viewCleanup) { viewCleanup(); viewCleanup = null; }
+          viewCleanup = renderView(hostEl, data, {
+            pluginId: ctx.pluginId,
+            lang,
+            canCommand: Boolean(ctx.canCommand),
+            onSubmit: async (body) => {
+              const res = await ctx.command(body);
+              if (!disposed && res && res.refresh === true) {
+                await load();
+              }
+              return res;
+            }
+          });
+        } catch (err) {
+          if (disposed) return;
+          const doc = hostEl.ownerDocument;
+          hostEl.replaceChildren();
+          const box = createEl(doc, "section", "flow-panel");
+          box.setAttribute("role", "alert");
+          box.setAttribute("data-host-ui-error", err?.status === 401 || err?.status === 403 ? "permission_denied" : "read_failed");
+          box.append(createEl(doc, "strong", "", err?.status === 401 || err?.status === 403
+            ? tr("plugin.hostUi.accessDenied", "Plugin access denied.")
+            : tr("plugin.hostUi.loadFailed", "Failed to load plugin data.")));
+          hostEl.append(box);
+        }
+      };
+      load();
+      return dispose;
+    }
+
+    return Object.freeze({
+      SCHEMA,
+      SCHEMA_VERSION,
+      currentTheme,
+      collectDesignTokens,
+      validatePayload,
+      validateFormField,
+      renderView,
+      mount
+    });
+  })();
+  if (typeof window !== "undefined") {
+    window.NervHostPluginRenderer = NervHostPluginRenderer;
+  }
   const pageCleanups = [];
   let cleanupScope = pageCleanups;
   let mountedRoute = "", mountedWorkspace = "", lastBody = "";
@@ -5374,6 +5920,13 @@
       ? NervExtensionRegistry.getPlugin(menu.pluginId || menu.id)
       : null;
     if (customPlugin && !customPlugin.builtin && (customPlugin.route?.render || customPlugin.package?.bundle_path)) {
+      const customRouteKey = JSON.stringify([zone, lang, workspaceID, customPlugin.id, curHeadingDetail]);
+      const existingView = $("nerv-view");
+      if (silent && mountedRoute === customRouteKey && existingView && existingView.childElementCount > 0) {
+        hideProgress();
+        navInFlight = false;
+        return;
+      }
       hideProgress();
       runPageCleanups();
       mountedOutput = undefined;
@@ -5395,7 +5948,8 @@
           navigate: p => go(p)
         });
       }
-      mountedRoute = JSON.stringify([zone, lang, customPlugin.id, curHeadingDetail]);
+      mountedRoute = customRouteKey;
+      mountedWorkspace = workspaceID;
       lastMenuId = menu.id;
       lastDetail = curHeadingDetail;
       navInFlight = false;

@@ -21,6 +21,7 @@ var packageRoute = regexp.MustCompile(`^/plugins/[a-z][a-z0-9-]*$`)
 
 type PackageInfo struct {
 	Kind                 string             `json:"kind,omitempty"`
+	UIMode               string             `json:"ui_mode,omitempty"`
 	Isolation            string             `json:"isolation,omitempty"`
 	FramePath            string             `json:"frame_path,omitempty"`
 	CommandPath          string             `json:"command_path,omitempty"`
