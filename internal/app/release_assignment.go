@@ -162,7 +162,7 @@ func (s *Service) checkTransferredPR(ctx context.Context, release string, pr del
 	if c.TargetReleaseID != "" && c.TargetReleaseID != release {
 		return assignmentConflict(c.ID, c.TargetReleaseID, release)
 	}
-	var prior string
+	var prior, candidate string
 	var moved, verified, linked bool
 	for _, ev := range evs {
 		if id, ok := assignmentEvent(ev); ok && id != "" {
@@ -171,24 +171,62 @@ func (s *Service) checkTransferredPR(ctx context.Context, release string, pr del
 			}
 			prior = id
 		}
-		if !moved {
-			continue
-		}
 		switch ev.Type {
 		case ledger.HillMoved:
 			var step hillMovedPayload
-			if json.Unmarshal(ev.Data, &step) == nil && step.To == caseflow.Verified {
-				verified = true
+			if linked && json.Unmarshal(ev.Data, &step) == nil {
+				verified = step.To == caseflow.Verified || verified && step.To == caseflow.Closed
 			}
 		case ledger.CasePRLinked:
-			var link caseflow.CasePullRequest
+			var link postMergeLink
 			if json.Unmarshal(ev.Data, &link) == nil && link.Number == pr.Number && strings.EqualFold(link.Repo, pr.Repo) {
-				linked = link.BaseBranch == pr.BaseBranch && link.HeadSHA != "" && link.HeadSHA == pr.HeadSHA
+				moved = moved || link.Resynced
+				// A new head or a resync cannot inherit an earlier verification.
+				verified = false
+				candidate = link.CandidateSHA
+				linked = moved && link.Connector == pr.Connector && link.HeadBranch != "" && link.HeadBranch == pr.HeadBranch && link.BaseBranch == pr.BaseBranch && link.HeadSHA != "" && link.HeadSHA == pr.HeadSHA
 			}
 		}
 	}
-	if moved && !(verified && linked) {
+	if !moved {
+		return nil
+	}
+	if c.Aborted || c.TargetReleaseID != release || !(verified && linked) || !isHexCommitSHA(candidate) {
 		return fmt.Errorf("case %s moved to %s: PR #%d requires fresh verification and matching head", c.ID, release, pr.Number)
+	}
+	snap, err := s.loadReleaseGlobalSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	r, err := s.assignmentOwner(c, snap.releases, "")
+	if err != nil {
+		return err
+	}
+	if r.ReleaseID != release || r.EffectiveReleaseBranch() != pr.BaseBranch || r.Deployment.CandidateSHA != candidate {
+		return errors.New("transferred PR requires current candidate verification")
+	}
+	conn, _, ok := s.resolveGitHubOpsConnector(r, pr.Connector, pr.Repo)
+	if !ok || !s.caseConnectorAllowed(c, conn) {
+		return delivery.ErrPROutOfScope
+	}
+	link := caseflow.CasePullRequest{Repo: pr.Repo, Number: pr.Number, HeadBranch: pr.HeadBranch, BaseBranch: pr.BaseBranch, HeadSHA: pr.HeadSHA}
+	if err := confirmPRRefs(ctx, conn, link, candidate); err != nil {
+		return err
+	}
+	// A verification or assignment can be superseded during the live reads.
+	_, latest, err := s.LoadCaseWithEvents(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	if len(latest) != len(evs) {
+		return port.ErrLedgerSeqConflict
+	}
+	current, err := s.loadReleaseGlobalSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	if current.seqByZone[c.Zone] != snap.seqByZone[c.Zone] {
+		return port.ErrLedgerSeqConflict
 	}
 	return nil
 }
