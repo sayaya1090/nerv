@@ -52,5 +52,7 @@
   "cost.pagePrev": "이전",
   "cost.pageNext": "다음",
   "cost.pageInfo": "{0} / {1} 페이지 (총 {2}건)",
-  "cost.pageSizeLabel": "표시"
+  "cost.pageSizeLabel": "표시",
+  "cost.noRunsBadge": "기록 없음",
+  "cost.activeSeatsEmpty": "현재 사용 중인 컴패니언이 없습니다."
 }
