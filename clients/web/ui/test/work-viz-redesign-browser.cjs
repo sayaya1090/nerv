@@ -114,14 +114,18 @@ async function main() {
       const demoBtn = page.getByText('관리자로 체험', { exact: true });
       if (await demoBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
         await demoBtn.click();
+        await page.locator('#nerv-view').waitFor({ timeout: 10000 });
+        await page.waitForTimeout(300);
+        if (!new URL(page.url()).pathname.endsWith('/work')) {
+          await page.evaluate(() => window.NervConsole?.go?.('/work'));
+        }
       }
-      await page.locator('.work-viz-compact .work-status-viz .work-ratio-bar').waitFor({ timeout: 12000 });
+      await page.locator('.work-viz-compact .work-status-viz .work-ratio-bar').waitFor({ state: 'visible', timeout: 12000 });
       await page.waitForFunction(() => {
         const bar = document.querySelector('.work-status-viz .work-ratio-bar');
         const rows = Array.from(document.querySelectorAll('.work-workload-viz .work-owner-row'));
         return bar && bar.getBoundingClientRect().width > 100 && rows.length === 3 && rows[0].dataset.seatId === 'payments-api' && rows[1].dataset.seatId === 'orders-api';
       }, null, { timeout: 10000 });
-      await page.waitForTimeout(250);
 
       // 1. Verify status ratio bar & legend percentages (4 active=40%, 2 warning=20%, 1 error=10%, 3 success=30%)
       const statusMetrics = await page.evaluate(() => {
