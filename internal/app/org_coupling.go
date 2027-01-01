@@ -278,7 +278,7 @@ func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, do
 		scopedRepos = append(scopedRepos, rid)
 	}
 	slices.Sort(scopedRepos)
-	if !domainsOnly {
+	if wsScoped {
 		_, ok := wsCopy[wsID]
 		if !ok {
 			return OrgCouplingSnapshot{}, ErrCapabilityDenied
@@ -412,7 +412,7 @@ func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, do
 	s.cfgMu.RLock()
 	connsCopy := make(map[string]port.ExternalConnector, len(s.connectors))
 	for k, v := range s.connectors {
-		if domainsOnly || slices.Contains(wsCopy[wsID].Connectors, k) {
+		if slices.Contains(wsCopy[wsID].Connectors, k) {
 			connsCopy[k] = v
 		}
 	}
@@ -469,6 +469,9 @@ func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, do
 	var watermark time.Time
 
 	for _, cid := range caseIDs {
+		if ctx.Err() != nil {
+			return OrgCouplingSnapshot{}, ErrCapabilityDenied
+		}
 		c, evs, loadErr := s.LoadCaseWithEvents(ctx, cid)
 		if loadErr != nil {
 			if !domainsOnly {
@@ -476,7 +479,7 @@ func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, do
 			}
 			continue
 		}
-		if (!domainsOnly || q.Zone == zone.Open) && c.Zone != q.Zone {
+		if c.Zone != q.Zone {
 			continue
 		}
 		if wsID != "" && strings.TrimSpace(c.WorkspaceID) != wsID {
@@ -774,7 +777,7 @@ func (s *Service) computeOrgCoupling(ctx context.Context, q OrgCouplingQuery, do
 
 		resolvePRFiles := func(connectorName, repoHint string, prNum int, mergeSHA string) (int, bool) {
 			rid := resolveCaseRepoID(repoHint, caseRepos, reposCopy)
-			if !domainsOnly && (rid == "" || repoHint != "" && repoHint != rid && !strings.HasSuffix(repoHint, "/"+rid)) {
+			if rid == "" || repoHint != "" && repoHint != rid && !strings.HasSuffix(repoHint, "/"+rid) {
 				return 0, false
 			}
 			repoPath := ""

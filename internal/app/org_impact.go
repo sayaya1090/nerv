@@ -75,7 +75,7 @@ type OrgImpactMetrics struct {
 type OrgImpactDelta = org.OrgImpactDelta
 type OrgImpactConfounder = org.OrgImpactConfounder
 
-// OrgImpactReport is the deterministic, 0-LLM output of GET /api/telemetry/org-impact.
+// OrgImpactReport binds a provider result to host-side evidence.
 type OrgImpactReport struct {
 	Version                   string                        `json:"version"`
 	Zone                      zone.Zone                     `json:"zone"`
@@ -89,8 +89,8 @@ type OrgImpactReport struct {
 	After                     *OrgImpactMetrics             `json:"after,omitempty"`
 	Delta                     *OrgImpactDelta               `json:"delta,omitempty"`
 	Confounders               []OrgImpactConfounder         `json:"confounders"`
-	Verdict                   string                        `json:"verdict"`        // improved | inconclusive | degraded | no_provision
-	Recommendation            string                        `json:"recommendation"` // keep_current | review_keep_or_reassign | no_action
+	Verdict                   string                        `json:"verdict"`        // empty without a completed provision
+	Recommendation            string                        `json:"recommendation"` // assigned by the analysis provider
 	RecommendationSummary     string                        `json:"recommendation_summary"`
 	ReaderAdvice              string                        `json:"reader_advice,omitempty"`
 	SpecializedStatsSupported bool                          `json:"specialized_session_stats_supported"`
@@ -114,6 +114,9 @@ type provisionCompletedEventData struct {
 func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (OrgImpactReport, error) {
 	if !req.Zone.Valid() {
 		return OrgImpactReport{}, zone.ErrInvalidZone
+	}
+	if req.Analysis == nil || req.Zone != zone.Secure || strings.TrimSpace(req.WorkspaceID) == "" {
+		return OrgImpactReport{}, ErrCapabilityDenied
 	}
 	now := req.Now.UTC()
 	if now.IsZero() {
@@ -141,36 +144,19 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 		LLMCalls:            0,
 		Provisions:          []OrgImpactProvisionSummary{},
 		Confounders:         []OrgImpactConfounder{},
-		Verdict:             "no_provision",
-		Recommendation:      "no_action",
 		SpecializedSessions: []port.SpecializedSessionStat{},
 	}
 
-	// Strictly scope workspace repositories & seats when wsID is specified.
-	var allowedSeats map[string]bool
-	var allowedRepos map[string]bool
-	var wsSeatList []string
-	if wsID != "" {
-		ws, ok := s.Workspace(wsID)
-		allowedSeats = map[string]bool{}
-		allowedRepos = map[string]bool{}
-		if ok {
-			for _, sid := range ws.Seats {
-				if clean := strings.TrimSpace(sid); clean != "" {
-					allowedSeats[clean] = true
-					wsSeatList = append(wsSeatList, clean)
-				}
-			}
-			for _, rid := range ws.Repositories {
-				if clean := strings.TrimSpace(rid); clean != "" {
-					allowedRepos[clean] = true
-				}
-			}
-		}
+	ws, ok := s.Workspace(wsID)
+	if !ok || ctx.Err() != nil {
+		return OrgImpactReport{}, ErrCapabilityDenied
 	}
 
 	// 1. Discover completed provisioning anchors from the global ledger.
-	provisions := s.loadCompletedOrgProvisions(ctx, req.Zone, wsID)
+	provisions, err := s.loadCompletedOrgProvisions(ctx, req.Zone, wsID)
+	if err != nil {
+		return OrgImpactReport{}, err
+	}
 	report.Provisions = provisions
 
 	var target *OrgImpactProvisionSummary
@@ -197,7 +183,11 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 	if target != nil && strings.TrimSpace(target.SeatID) != "" {
 		statsSeats = append(statsSeats, target.SeatID)
 	}
-	for _, sid := range wsSeatList {
+	for _, id := range ws.Seats {
+		sid := strings.TrimSpace(id)
+		if sid == "" {
+			continue
+		}
 		if !slices.Contains(statsSeats, sid) {
 			statsSeats = append(statsSeats, sid)
 		}
@@ -207,7 +197,6 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 	report.SpecializedSessions = specStats
 
 	if target == nil {
-		report.RecommendationSummary = "완료된 에이전트 구성 변경(프로비저닝) 이력이 아직 없어 전후 효과를 비교할 수 없습니다."
 		return report, nil
 	}
 	report.TargetProvision = target
@@ -279,11 +268,14 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 		return OrgImpactReport{}, err
 	}
 	for _, cid := range caseIDs {
+		if ctx.Err() != nil {
+			return OrgImpactReport{}, ErrCapabilityDenied
+		}
 		c, err := s.LoadCase(ctx, cid)
 		if err != nil || c == nil || c.IsDismissedProposal() {
 			continue
 		}
-		if req.Zone == zone.Open && c.Zone != zone.Open {
+		if c.Zone != req.Zone || strings.TrimSpace(c.WorkspaceID) != wsID {
 			continue
 		}
 		events, err := s.store.ReadCase(ctx, cid, 0)
@@ -291,11 +283,6 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 			continue
 		}
 		obs := observeCaseForImpact(c, events, repoBoundaries)
-		if wsID != "" {
-			if !caseBelongsToWorkspaceStrict(c, obs.repoIDs, wsID, allowedSeats, allowedRepos) {
-				continue
-			}
-		}
 		if !caseMatchesImpactTarget(target, c, obs, confirmedCaseRepos[cid], confirmedCaseAreas[cid]) {
 			continue
 		}
@@ -309,9 +296,6 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 		}
 	}
 
-	if req.Analysis == nil || req.Zone != zone.Secure || wsID == "" {
-		return OrgImpactReport{}, ErrCapabilityDenied
-	}
 	var recent []port.SpecializedSessionStat
 	if !afterStart.Before(statsSince) && afterEnd.Equal(statsUntil) && target.SeatID != "" {
 		_, recent = s.collectSpecializedSessionStats(ctx, req.Zone, wsID, []string{target.SeatID}, afterStart, afterEnd)
@@ -331,57 +315,51 @@ func (s *Service) EvaluateOrgImpact(ctx context.Context, req OrgImpactRequest) (
 	return report, nil
 }
 
-func (s *Service) loadCompletedOrgProvisions(ctx context.Context, readerZone zone.Zone, wsID string) []OrgImpactProvisionSummary {
-	zonesToRead := []zone.Zone{zone.Open}
-	if readerZone == zone.Secure {
-		zonesToRead = []zone.Zone{zone.Secure, zone.Open}
-	}
+func (s *Service) loadCompletedOrgProvisions(ctx context.Context, readerZone zone.Zone, wsID string) ([]OrgImpactProvisionSummary, error) {
 	byID := map[string]OrgImpactProvisionSummary{}
-	for _, z := range zonesToRead {
-		evs, err := s.store.ReadGlobal(ctx, z, readerZone, 0)
-		if err != nil {
+	evs, err := s.store.ReadGlobal(ctx, readerZone, readerZone, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, ev := range evs {
+		if string(ev.Type) != orgProvisionCompletedEventType {
 			continue
 		}
-		for _, ev := range evs {
-			if string(ev.Type) != orgProvisionCompletedEventType {
-				continue
-			}
-			var d provisionCompletedEventData
-			if err := json.Unmarshal(ev.Data, &d); err != nil {
-				continue
-			}
-			pid := strings.TrimSpace(d.ProvisionID)
-			if pid == "" {
-				pid = fmt.Sprintf("orgprov_%d", ev.Seq)
-			}
-			wsList := make([]string, 0, len(d.WorkspaceIDs)+1)
-			if clean := strings.TrimSpace(d.WorkspaceID); clean != "" {
+		var d provisionCompletedEventData
+		if err := json.Unmarshal(ev.Data, &d); err != nil {
+			continue
+		}
+		pid := strings.TrimSpace(d.ProvisionID)
+		if pid == "" {
+			pid = fmt.Sprintf("orgprov_%d", ev.Seq)
+		}
+		wsList := make([]string, 0, len(d.WorkspaceIDs)+1)
+		if clean := strings.TrimSpace(d.WorkspaceID); clean != "" {
+			wsList = append(wsList, clean)
+		}
+		for _, w := range d.WorkspaceIDs {
+			if clean := strings.TrimSpace(w); clean != "" && !slices.Contains(wsList, clean) {
 				wsList = append(wsList, clean)
 			}
-			for _, w := range d.WorkspaceIDs {
-				if clean := strings.TrimSpace(w); clean != "" && !slices.Contains(wsList, clean) {
-					wsList = append(wsList, clean)
-				}
-			}
-			if wsID != "" && !slices.Contains(wsList, wsID) {
-				continue
-			}
-			appliedAt := d.AppliedAt.UTC()
-			if appliedAt.IsZero() {
-				appliedAt = d.CompletedAt.UTC()
-			}
-			if appliedAt.IsZero() {
-				appliedAt = ev.TS.UTC()
-			}
-			byID[pid] = OrgImpactProvisionSummary{
-				ProvisionID:  pid,
-				ProposalID:   strings.TrimSpace(d.ProposalID),
-				SeatID:       strings.TrimSpace(d.SeatID),
-				WorkspaceIDs: wsList,
-				RepoID:       strings.TrimSpace(d.RepoID),
-				AreaKey:      strings.TrimSpace(d.AreaKey),
-				AppliedAt:    appliedAt,
-			}
+		}
+		if wsID != "" && !slices.Contains(wsList, wsID) {
+			continue
+		}
+		appliedAt := d.AppliedAt.UTC()
+		if appliedAt.IsZero() {
+			appliedAt = d.CompletedAt.UTC()
+		}
+		if appliedAt.IsZero() {
+			appliedAt = ev.TS.UTC()
+		}
+		byID[pid] = OrgImpactProvisionSummary{
+			ProvisionID:  pid,
+			ProposalID:   strings.TrimSpace(d.ProposalID),
+			SeatID:       strings.TrimSpace(d.SeatID),
+			WorkspaceIDs: wsList,
+			RepoID:       strings.TrimSpace(d.RepoID),
+			AreaKey:      strings.TrimSpace(d.AreaKey),
+			AppliedAt:    appliedAt,
 		}
 	}
 	out := make([]OrgImpactProvisionSummary, 0, len(byID))
@@ -397,7 +375,7 @@ func (s *Service) loadCompletedOrgProvisions(ctx context.Context, readerZone zon
 		}
 		return strings.Compare(a.ProvisionID, b.ProvisionID)
 	})
-	return out
+	return out, nil
 }
 
 func (s *Service) collectSpecializedSessionStats(ctx context.Context, z zone.Zone, wsID string, seatIDs []string, since, until time.Time) (bool, []port.SpecializedSessionStat) {
@@ -469,21 +447,6 @@ func (s *Service) collectSpecializedSessionStats(ctx context.Context, z zone.Zon
 		return strings.Compare(a.Topic, b.Topic)
 	})
 	return supported, out
-}
-
-func caseBelongsToWorkspaceStrict(c *caseflow.Case, repoIDs []string, wsID string, allowedSeats, allowedRepos map[string]bool) bool {
-	if strings.TrimSpace(c.WorkspaceID) != "" {
-		return strings.TrimSpace(c.WorkspaceID) == wsID
-	}
-	for _, rid := range repoIDs {
-		if allowedRepos[rid] {
-			return true
-		}
-	}
-	if sid := strings.TrimSpace(c.AssignedSeat); sid != "" && allowedSeats[sid] {
-		return true
-	}
-	return false
 }
 
 type caseImpactObs struct {

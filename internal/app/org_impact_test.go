@@ -129,6 +129,10 @@ func TestEvaluateOrgImpact_BeforeAfterImprovementAndSpecializedStats(t *testing.
 	now := appliedAt.Add(15 * 24 * time.Hour)
 	appendProvisionCompleted(t, store, zone.Secure, "orgprov_001", "seat-ide", "ws-nerv", "nerv", appliedAt)
 
+	// Shared seats and repositories do not grant access to unscoped or foreign cases.
+	for i, space := range []string{"", "other"} {
+		appendImpactTestCase(t, store, "CASE-foreign-"+string(rune('0'+i)), zone.Secure, space, "nerv", "seat-core", appliedAt.Add(-time.Hour), 99999, 4000, floatPtr(20), "foreign", "foreign", false, 0, 0, true)
+	}
 	// Before: 3 completed cases with higher wait, cost, rework, handoffs, interventions.
 	for i := 1; i <= 3; i++ {
 		appendImpactTestCase(t, store, "CASE-B"+string(rune('0'+i)), zone.Secure, "ws-nerv", "nerv", "seat-core",
@@ -251,5 +255,29 @@ func TestEvaluateOrgImpact_ConfoundersDegradedAndNilPreserving(t *testing.T) {
 		if !kinds[want] {
 			t.Fatalf("expected confounder %q, got %+v", want, rep.Confounders)
 		}
+	}
+}
+
+func TestOrgImpactNoFallback(t *testing.T) {
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(store, nil)
+	svc.WithWorkspaces(map[string]workspace.Workspace{"one": {ID: "one"}})
+	fn := analysisFixture(t, "unexpected")
+	for _, req := range []OrgImpactRequest{
+		{Zone: zone.Secure, WorkspaceID: "one"},
+		{Zone: zone.Secure, WorkspaceID: "other", Analysis: fn},
+		{Zone: zone.Secure, Analysis: fn},
+		{Zone: zone.Open, WorkspaceID: "one", Analysis: fn},
+	} {
+		if _, err := svc.EvaluateOrgImpact(t.Context(), req); err != ErrCapabilityDenied {
+			t.Fatalf("expected denial: %v", err)
+		}
+	}
+	rep, err := svc.EvaluateOrgImpact(t.Context(), OrgImpactRequest{Zone: zone.Secure, WorkspaceID: "one", Analysis: fn})
+	if err != nil || rep.Verdict != "" || rep.Recommendation != "" || rep.Before != nil || rep.After != nil {
+		t.Fatalf("empty report: %+v %v", rep, err)
 	}
 }

@@ -28,7 +28,7 @@ type stubOrgJudge struct {
 }
 
 func (j *stubOrgJudge) Judge(context.Context, string, any) (port.Judgment, error) {
-	return j.resp, j.err
+	panic("organization analysis must not call a host judge")
 }
 
 func TestOrgProposals_LifecycleGuardsAndJudgeOptionality(t *testing.T) {
@@ -63,18 +63,18 @@ func TestOrgProposals_LifecycleGuardsAndJudgeOptionality(t *testing.T) {
 		t.Fatalf("unexpected no-judge diagnosis: %+v", diagNoJudge)
 	}
 
-	// 2. Diagnose WITH failing Judge -> degrades gracefully
+	// 2. An offline judge has no role in provider execution.
 	svc.WithJudges(map[zone.Zone]port.JudgmentProvider{
 		zone.Secure: &stubOrgJudge{err: errors.New("judge offline")},
 	})
 	diagFailJudge, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "offline"), Analyze: emptyPairFixture, WorkspaceID: "team",
 		NodeID: "node-1", Zone: zone.Secure, Now: baseTS,
 	})
-	if err != nil || diagFailJudge.JudgeUsed || diagFailJudge.JudgeWarning == "" {
-		t.Fatalf("expected graceful fallback on failing judge: res=%+v err=%v", diagFailJudge, err)
+	if err != nil || diagFailJudge.JudgeUsed || diagFailJudge.JudgeWarning != "" || diagFailJudge.RecommendedAction != OrgActionKeep {
+		t.Fatalf("expected unchanged plugin result: res=%+v err=%v", diagFailJudge, err)
 	}
 
-	// 3. Diagnose WITH working Judge -> enriches draft
+	// 3. Even a configured judge cannot override the signed diagnosis.
 	svc.WithJudges(map[zone.Zone]port.JudgmentProvider{
 		zone.Secure: &stubOrgJudge{resp: port.Judgment{
 			Verdict: "provision_seat",
@@ -85,8 +85,8 @@ func TestOrgProposals_LifecycleGuardsAndJudgeOptionality(t *testing.T) {
 	diagWithJudge, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "judge"), Analyze: emptyPairFixture, WorkspaceID: "team",
 		NodeID: "node-1", Zone: zone.Secure, Now: baseTS,
 	})
-	if err != nil || !diagWithJudge.JudgeUsed || diagWithJudge.DraftProposal == nil {
-		t.Fatalf("expected judge-enriched diagnosis: res=%+v err=%v", diagWithJudge, err)
+	if err != nil || diagWithJudge.JudgeUsed || diagWithJudge.DraftProposal == nil || diagWithJudge.RecommendedAction != OrgActionKeep {
+		t.Fatalf("judge must not replace provider verdict: res=%+v err=%v", diagWithJudge, err)
 	}
 	// Verify drafting did NOT mutate seats
 	seatsAfterDiag, _ := svc.ListSeats(ctx, zone.Secure)
@@ -369,9 +369,9 @@ func TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession(t *testing.T)
 		t.Fatalf("expected DeferUntil=nil when defer_cooldown_days=0, got %v", deferredZero.DeferUntil)
 	}
 
-	// Verify Judge multi_session verdict is preserved as OrgActionMultiSession (NOT collapsed to keep)
+	// Verify provider multi_session verdict is preserved as OrgActionMultiSession (NOT collapsed to keep)
 	svc.WithJudges(map[zone.Zone]port.JudgmentProvider{
-		zone.Secure: &stubOrgJudge{resp: port.Judgment{Verdict: "multi_session", Reason: "Use parallel sessions"}},
+		zone.Secure: &stubOrgJudge{resp: port.Judgment{Verdict: "keep", Reason: "Must be ignored"}},
 	})
 	resMS, err := svc.DiagnoseOrgOptimization(ctx, OrgDiagnosisRequest{Analysis: analysisFixture(t, "parallel"), Analyze: emptyPairFixture, WorkspaceID: "team", NodeID: "node-1", Zone: zone.Secure, Now: baseTS.Add(time.Hour)})
 	if err != nil || resMS.RecommendedAction != OrgActionMultiSession {
