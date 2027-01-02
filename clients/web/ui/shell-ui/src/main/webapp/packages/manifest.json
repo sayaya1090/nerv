@@ -1,18 +1,38 @@
 {
   "contract_version": 1,
   "packages": {
+    "dashboard": {
+      "css_path": "/packages/dashboard/bundle.css",
+      "css_hash": "ea139bd8eb02",
+      "css_bytes": 66317
+    },
     "releases": {
       "css_path": "/packages/releases/bundle.css",
-      "css_hash": "485f0fe0d4d6",
-      "css_bytes": 54928,
+      "css_hash": "7b96f79db2a8",
+      "css_bytes": 67716,
       "esm_path": "/packages/releases/bundle.mjs",
       "esm_hash": "693eaf2f2402",
       "esm_bytes": 10450
     },
     "cases": {
       "css_path": "/packages/cases/bundle.css",
-      "css_hash": "c29fda1a0fa2",
-      "css_bytes": 114854
+      "css_hash": "79c88b6149a0",
+      "css_bytes": 127642
+    },
+    "seats": {
+      "css_path": "/packages/seats/bundle.css",
+      "css_hash": "7fe3db4cea07",
+      "css_bytes": 36725
+    },
+    "agents": {
+      "css_path": "/packages/agents/bundle.css",
+      "css_hash": "7fe3db4cea07",
+      "css_bytes": 36725
+    },
+    "cost": {
+      "css_path": "/packages/cost/bundle.css",
+      "css_hash": "d58887de5c56",
+      "css_bytes": 738
     },
     "settings": {
       "css_path": "/packages/settings/bundle.css",

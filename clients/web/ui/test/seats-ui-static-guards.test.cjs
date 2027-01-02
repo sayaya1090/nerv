@@ -100,7 +100,7 @@ test('CASE-NERV-298: Seats.java organizes seat edit into 4 sections with Markdow
   assert.match(seatsJava, /seat-switch-cancel-btn/);
 
   const baseCss = read('shell-ui/src/main/webapp/css/01-shell-layout.css') + '\n' + read('shell-ui/src/main/webapp/css/01b-base-controls.css');
-  const deckCss = ['20-settings-core.css', '22-mobile-deck-responsive.css', '25-settings-peers-and-routines.css'].map(f => read('shell-ui/src/main/webapp/css/' + f)).join('\n');
+  const deckCss = ['20-settings-core.css', '22-mobile-deck-responsive.css', '25-settings-peers-and-routines.css', '26-companions-workloads.css'].map(f => read('shell-ui/src/main/webapp/css/' + f)).join('\n');
   assert.match(deckCss, /\.seat-detail-aside\.is-editing[\s\S]*grid-column:\s*1\s*\/\s*-1/);
   assert.match(deckCss, /\.seat-detail-aside:has\(details\.seat-switch-box\[open\]\)/);
   assert.match(deckCss, /order:\s*-1/);
@@ -111,7 +111,7 @@ test('CASE-NERV-298: Seats.java organizes seat edit into 4 sections with Markdow
 
 test('CASE-223: Seats.java clamps long instructions on list cards, keeps detail markdown, and places delete icon in card header', () => {
   const seatsJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java');
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = read('shell-ui/src/main/webapp/console.css') + '\n' + read('shell-ui/src/main/webapp/packages/seats/bundle.css');
 
   assert.match(
     seatsJava,
@@ -157,7 +157,7 @@ test('CASE-215 / CASE-NERV-297: Seats forms expose mutually exclusive repo vs lo
   assert.match(shellJs, /cleanFolder\s*\?\s*""\s*:\s*cleanRepo/);
   assert.match(shellJs, /cleanStartDir\s*\?\s*\{start_dir:\s*cleanStartDir\}/);
 
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = read('shell-ui/src/main/webapp/console.css') + '\n' + read('shell-ui/src/main/webapp/packages/seats/bundle.css');
   assert.match(css, /\.seat-location-mode\s*\{/);
   assert.match(css, /\.seat-location-group\[hidden\]/);
 });

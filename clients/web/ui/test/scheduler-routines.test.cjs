@@ -53,7 +53,7 @@ test('Unified scheduler routines UI: /work/routines canonical editor + /agents c
 
 test('CASE-NERV-508: #routine-editor-form aligns MD3 checkboxes on left and cancel/save actions on right in a single footer row', () => {
   const workJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-work.js'), 'utf8');
-  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/26-companions-workloads.css'), 'utf8');
 
   assert.match(workJs, /const footer = add\(form,\s*"div",\s*"",\s*"routine-form-footer"\)/, '16-work.js should wrap checks and actions in .routine-form-footer');
   assert.match(workJs, /const checks = add\(footer,\s*"div",\s*"",\s*"routine-form-checks"\)/, '.routine-form-checks should be inside .routine-form-footer');
@@ -126,7 +126,7 @@ test('CASE-NERV-533: system background scheduler lives in /settings diagnostics 
 
 test('CASE-NERV-1074: /agents collapses empty warn/down fleet lanes into compact pills and updates companion tab label', () => {
   const agentsJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/Agents.java'), 'utf8');
-  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/26-companions-workloads.css'), 'utf8');
   const shellKo = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const shellEn = JSON.parse(fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/i18n/language.en.json'), 'utf8'));
   const agentsKo = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.ko.json'), 'utf8'));

@@ -423,7 +423,7 @@ test('CASE-NERV-1575: dashboard unifies semantic status colors (--dash-info/succ
   const tokensCss = fs.readFileSync(path.join(cssDir, '00-tokens.css'), 'utf8');
   const dashCss = fs.readFileSync(path.join(cssDir, '23-dashboard.css'), 'utf8');
   const graphCss = fs.readFileSync(path.join(cssDir, '10-graphs-and-matrix.css'), 'utf8');
-  const workloadCss = fs.readFileSync(path.join(cssDir, '25-settings-peers-and-routines.css'), 'utf8');
+  const workloadCss = fs.readFileSync(path.join(cssDir, '26-companions-workloads.css'), 'utf8');
 
   // CASE-NERV-1578: Single Source of Truth in 00-tokens.css; --dash-* delegates to --nerv-status-*
   assert.match(tokensCss, /--nerv-status-info-accent:\s*#1565c0;/);

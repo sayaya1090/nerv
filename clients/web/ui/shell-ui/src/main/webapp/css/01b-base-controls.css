@@ -417,3 +417,31 @@ md-filled-select::part(menu) { min-width: max(var(--__menu-min-width, 100%), min
   .nerv-stagger-in { animation: none !important; }
 }
 }
+@layer components {
+/* CASE-NERV-1596: Shared section skeleton rules kept in core for work/panel-engine */
+.dash-section-skeleton {
+display: flex;
+flex-direction: column;
+gap: 10px;
+padding: 6px 0;
+}
+.dash-skeleton-row {
+height: 18px;
+border-radius: var(--md-sys-shape-corner-extra-small, 4px);
+background: linear-gradient(90deg, var(--md-sys-color-surface-container-high) 25%, var(--md-sys-color-surface-container-highest) 50%, var(--md-sys-color-surface-container-high) 75%);
+background-size: 200% 100%;
+animation: dashSkeletonPulse 1.4s ease-in-out infinite;
+}
+.dash-skeleton-row:nth-child(2) { width: 82%; }
+.dash-skeleton-row:nth-child(3) { width: 64%; }
+@keyframes dashSkeletonPulse {
+0% { background-position: 200% 0; }
+100% { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+.dash-skeleton-row {
+animation: none;
+background: var(--md-sys-color-surface-container-high);
+}
+}
+}
