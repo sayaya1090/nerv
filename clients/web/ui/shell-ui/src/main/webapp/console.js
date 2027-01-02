@@ -2920,8 +2920,8 @@
     let generation = 0;
     let guideSeq = 0;
     let lastSyncedKey = "";
-    let deniedScopeKey = "";
-    const deniedFeatures = new Set();
+    let deniedFrameScopeKey = "";
+    const deniedFrameFeatures = new Set();
     const cleanups = [];
     const VALID_GUIDE_STATUS = new Set(["success", "missing", "duplicate", "forbidden", "disabled", "cancelled", "timeout", "mismatch", "dirty", "hidden", "partial"]);
     const guideRegistrations = new Map(); // featureId -> { workspaceId, version, route, guideEnabled, instance, waiters: Set }
@@ -2945,8 +2945,8 @@
     }
     async function sync() {
       if (zone !== "secure" || (!workspaceID && !nodeAdmin)) {
-        deniedScopeKey = "";
-        deniedFeatures.clear();
+        deniedFrameScopeKey = "";
+        deniedFrameFeatures.clear();
         clear();
         return;
       }
@@ -2964,9 +2964,9 @@
           .flatMap(f => f.permissions.map(p => String(p || "").trim()).filter(Boolean))
       )).sort();
       const scopeKey = JSON.stringify([zone, ws, catalog.revision]);
-      if (scopeKey !== deniedScopeKey) {
-        deniedFeatures.clear();
-        deniedScopeKey = scopeKey;
+      if (scopeKey !== deniedFrameScopeKey) {
+        deniedFrameFeatures.clear();
+        deniedFrameScopeKey = scopeKey;
       }
       const nextKey = JSON.stringify([
         zone,
@@ -2991,7 +2991,6 @@
       await Promise.all(catalog.features.map(async feature => {
         const spec = feature.package;
         if (!spec || feature.effective_state !== "enabled" || !/^[a-z][a-z0-9_.-]*$/.test(feature.id)) return;
-        if (deniedFeatures.has(feature.id)) return;
         const prefix = "/api/packages/" + feature.id + "/";
         const isExternal = feature.kind === "external" || spec.kind === "external" || spec.isolation === "iframe" || spec.isolation === "host_data";
         const registry = NervExtensionRegistry;
@@ -3064,7 +3063,6 @@
                   reload();
                 } else if (live() && [401, 403, 404, 503].includes(err.status)) {
                   if (err.status === 503) lastSyncedKey = "";
-                  else if (deniedScopeKey === scopeKey) deniedFeatures.add(feature.id);
                   rollback();
                   if (typeof render === "function") render({ silent: true });
                 }
@@ -3096,6 +3094,7 @@
             return;
           }
 
+          if (deniedFrameFeatures.has(feature.id)) return;
           if (!extId || !isSafePackageAsset(prefix, framePath) || spec.api_path !== prefix + "read" ||
               !registry.isSafeSameOriginPath(spec.route)) {
             rollback();
@@ -3288,7 +3287,7 @@
                         reload();
                       } else if ([401, 403, 404, 503].includes(err.status)) {
                         if (err.status === 503) lastSyncedKey = "";
-                        else if (deniedScopeKey === scopeKey) deniedFeatures.add(feature.id);
+                        else if (deniedFrameScopeKey === scopeKey) deniedFrameFeatures.add(feature.id);
                         rollback();
                         if (typeof render === "function") render({ silent: true });
                       }
