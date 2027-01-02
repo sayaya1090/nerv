@@ -438,7 +438,18 @@ final class InboxDecisionCard {
             }
         }
 
-        final boolean isEditableCaseProposal = kindEnum.isCaseProposal() && !alreadyResolved;
+        boolean hasApproveDefectOption = false;
+        if (obj(row, "defect") != null) {
+            for (JSONValue item : values(row, "options")) {
+                JSONObject o = item == null ? null : item.isObject();
+                if (o != null && "approve_defect".equals(str(o, "option_id"))) {
+                    hasApproveDefectOption = true;
+                    break;
+                }
+            }
+        }
+        final boolean isDefectProposal = hasApproveDefectOption;
+        final boolean isEditableCaseProposal = (kindEnum.isCaseProposal() || isDefectProposal) && !alreadyResolved;
         final InboxProposalEditor.ProposalBaseline proposalBaseline = isEditableCaseProposal
                 ? proposalEditor.render(c, payload, row, id, caseId, cardKey)
                 : new InboxProposalEditor.ProposalBaseline();
@@ -534,7 +545,20 @@ final class InboxDecisionCard {
                 gatedApprovalButtons.add(btn);
             }
             boolean quickConfirm = (kindEnum.isCaseProposal() && ("admit_case".equals(key) || key.startsWith("merge_case:")))
+                    || (isDefectProposal && "approve_defect".equals(key))
                     || (kindEnum == DecisionKind.AGENT_CLARIFY && ("resume_autonomous".equals(key) || "complete_without_changes".equals(key)));
+            if (isEditableCaseProposal && ("admit_case".equals(key) || "approve_defect".equals(key))) {
+                HTMLElement editBeforeAcceptBtn = add(actionCol, "md-outlined-button", Labels.t("inbox.caseProp.editAndAccept", "편집 후 수락"));
+                editBeforeAcceptBtn.className = "inbox-edit-before-accept-btn";
+                Icons.slot(editBeforeAcceptBtn, "icon", Icons.FILE_LINES);
+                editBeforeAcceptBtn.addEventListener("click", evt -> {
+                    if (proposalBaseline.editDetails != null) {
+                        proposalBaseline.editDetails.open = true;
+                        host.expandedProposalEdits.add(cardKey);
+                        if (proposalBaseline.firstInput != null) proposalBaseline.firstInput.focus();
+                    }
+                });
+            }
             btn.addEventListener("click", evt -> {
                 String snapshot = host.currentSnapshotToken();
                 if (highRisk && isApproval && !alreadyResolved) {
@@ -550,7 +574,15 @@ final class InboxDecisionCard {
                     return;
                 }
                 if (quickConfirm) {
-                    if (isEditableCaseProposal && "admit_case".equals(key)) {
+                    if (isEditableCaseProposal && ("admit_case".equals(key) || "approve_defect".equals(key))) {
+                        if (proposalEditor.hasEdits(cardKey, proposalBaseline) && proposalBaseline.triggerApproveEdited != null) {
+                            proposalBaseline.triggerApproveEdited.run();
+                            return;
+                        }
+                        if (isDefectProposal && proposalBaseline.triggerApproveOriginal != null) {
+                            proposalBaseline.triggerApproveOriginal.run();
+                            return;
+                        }
                         JSONObject ov = proposalEditor.buildAdmitOverrides(cardKey, proposalBaseline);
                         if (!ov.keySet().isEmpty()) {
                             Inbox.currentGateway.resolveCaseProposal(caseId, id, key, snapshot, ov.toString());
