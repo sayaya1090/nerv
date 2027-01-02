@@ -17,6 +17,32 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+// verifyReleasePRCaseCompleted re-loads the case right before manual merge execution so that
+// incomplete, aborted, or unknown-state cases are never merged even if state changed after inspection.
+func (s *Service) verifyReleasePRCaseCompleted(ctx context.Context, rel delivery.Release, caseID string) (bool, string) {
+	cid := strings.TrimSpace(caseID)
+	if cid == "" {
+		return false, "unknown"
+	}
+	c, err := s.LoadCase(ctx, cid)
+	if err != nil || c == nil {
+		return false, "unknown"
+	}
+	if (rel.Zone == zone.Open && c.Zone != zone.Open) || (rel.WorkspaceID != "" && c.WorkspaceID != rel.WorkspaceID) {
+		return false, "unknown"
+	}
+	if !isReleasePRCaseCompleted(c) {
+		if c.Aborted {
+			return false, "aborted"
+		}
+		if strings.TrimSpace(string(c.State)) == "" {
+			return false, "unknown"
+		}
+		return false, string(c.State)
+	}
+	return true, string(c.State)
+}
+
 // MergeReleasePRs merges one or all open Pull Requests linked to a Release's included cases
 // via NERV's governed GitHub connector, records audit events, and updates candidate_sha to the
 // latest merge commit SHA on the target branch.
@@ -74,6 +100,11 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			}
 			continue
 		}
+		if !req.automatic && !pr.Merged {
+			if completed, _ := s.verifyReleasePRCaseCompleted(ctx, rel, pr.CaseID); !completed {
+				continue
+			}
+		}
 		if pr.Error != "" {
 			return MergeReleasePRsResult{}, fmt.Errorf("%s#%d: %s", pr.Repo, pr.Number, pr.Error)
 		}
@@ -114,6 +145,11 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}
 		if pr.Merged {
 			continue
+		}
+		if !req.automatic {
+			if completed, stateLabel := s.verifyReleasePRCaseCompleted(ctx, rel, pr.CaseID); !completed {
+				return MergeReleasePRsResult{}, fmt.Errorf("%w: PR #%d (%s) 케이스가 아직 완료되지 않았습니다 (%s)", delivery.ErrPRCaseIncomplete, pr.Number, pr.CaseID, stateLabel)
+			}
 		}
 		if len(rel.PinnedPRs) > 0 {
 			pinned, hasPinned := rel.PinnedPRFor(pr.Repo, pr.Number)
@@ -260,6 +296,15 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			continue
 		}
 		if preConflicted[idx] {
+			if !req.automatic {
+				if completed, stateLabel := s.verifyReleasePRCaseCompleted(ctx, rel, pr.CaseID); !completed {
+					if req.PRNumber > 0 {
+						return MergeReleasePRsResult{}, fmt.Errorf("%w: PR #%d (%s) 케이스가 실행 직전 미완료 상태입니다 (%s)", delivery.ErrPRCaseIncomplete, pr.Number, pr.CaseID, stateLabel)
+					}
+					doneSteps++
+					continue
+				}
+			}
 			cr, canRetryNow := triggerConflictResolve(pr)
 			if !canRetryNow {
 				if cr.Status == ConflictResolveLimitReached || cr.Status == ConflictResolveFailed {
@@ -273,6 +318,11 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}
 		reportProgress(doneSteps, fmt.Sprintf("PR #%d (%s) Merge 중…", pr.Number, pr.CaseID))
 		merge := func() (port.GitHubPRMergeResult, error) {
+			if !req.automatic {
+				if completed, stateLabel := s.verifyReleasePRCaseCompleted(ctx, rel, pr.CaseID); !completed {
+					return port.GitHubPRMergeResult{}, fmt.Errorf("%w: PR #%d (%s) 케이스가 실행 직전 미완료 상태입니다 (%s)", delivery.ErrPRCaseIncomplete, pr.Number, pr.CaseID, stateLabel)
+				}
+			}
 			reader, hasLive := ops.(interface {
 				GetLivePullRequestSummary(context.Context, int) (port.GitHubPRDetail, error)
 			})
@@ -310,10 +360,33 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			return out, err
 		}
 		mRes, mErr := merge()
+		if errors.Is(mErr, delivery.ErrPRCaseIncomplete) {
+			if req.PRNumber > 0 {
+				return MergeReleasePRsResult{}, mErr
+			}
+			doneSteps++
+			continue
+		}
 		if mErr != nil && autoResolve && isPRConflictError(mErr) && !preConflicted[idx] {
+			if !req.automatic {
+				if completed, stateLabel := s.verifyReleasePRCaseCompleted(ctx, rel, pr.CaseID); !completed {
+					if req.PRNumber > 0 {
+						return MergeReleasePRsResult{}, fmt.Errorf("%w: PR #%d (%s) 케이스가 실행 직전 미완료 상태입니다 (%s)", delivery.ErrPRCaseIncomplete, pr.Number, pr.CaseID, stateLabel)
+					}
+					doneSteps++
+					continue
+				}
+			}
 			cr, canRetryNow := triggerConflictResolve(pr)
 			if canRetryNow {
 				mRes, mErr = merge()
+				if errors.Is(mErr, delivery.ErrPRCaseIncomplete) {
+					if req.PRNumber > 0 {
+						return MergeReleasePRsResult{}, mErr
+					}
+					doneSteps++
+					continue
+				}
 			} else {
 				if cr.Status == ConflictResolveDelegated {
 					doneSteps++

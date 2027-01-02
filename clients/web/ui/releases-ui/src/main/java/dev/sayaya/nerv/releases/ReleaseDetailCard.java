@@ -528,6 +528,20 @@ final class ReleaseDetailCard {
         JSONObject gitopsReport = obj(row, "gitops_report");
         JSONObject canaryReport = obj(row, "canary_report");
         List<JSONValue> pubDocs = values(row, "published_docs");
+        StringBuilder prCaseStatesSig = new StringBuilder();
+        if (prReport != null && cases != null) {
+            Set<String> prCaseIds = new java.util.LinkedHashSet<>();
+            for (JSONObject pr : Releases.objects(prReport, "pull_requests")) {
+                String cid = str(pr, "case_id").trim();
+                if (!cid.isEmpty()) prCaseIds.add(cid);
+            }
+            for (JSONObject caseRow : cases) {
+                String cid = str(caseRow, "case_id").trim();
+                if (prCaseIds.contains(cid)) {
+                    prCaseStatesSig.append(cid).append(':').append(str(caseRow, "state")).append(':').append(bool(caseRow, "aborted")).append(';');
+                }
+            }
+        }
 
         panelAt(reportsSlot, "rel-reports", () -> {
             if (!filteredLinks.isEmpty()) {
@@ -581,7 +595,7 @@ final class ReleaseDetailCard {
                 }
             }
 
-            prAndCIPanel.renderReleasePRGate(root(), relId, state, canManage, prReport);
+            prAndCIPanel.renderReleasePRGate(root(), relId, state, canManage, prReport, cases);
             renderCIReport(root(), stageCIReport);
             renderGitOpsReport(root(), gitopsReport);
             if (!rolloutErr.isEmpty()) {
@@ -592,6 +606,7 @@ final class ReleaseDetailCard {
             renderPublishedDocs(root(), pubDocs);
         }, relId, state, canManage, filteredLinks.toString(), blockerTexts.toString(),
                 Releases.stripVolatileTimestamps(prReport),
+                prCaseStatesSig.toString(),
                 Releases.stripVolatileTimestamps(stageCIReport),
                 Releases.stripVolatileTimestamps(gitopsReport),
                 rolloutErr,

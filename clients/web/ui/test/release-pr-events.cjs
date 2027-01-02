@@ -44,7 +44,8 @@ async function verify(browser, size) {
         const closed = phase === 'closed';
         const prs = Array.from({length: count}, (_, i) => ({
           repo:'acme/app', case_id:'CASE-PR-' + i, number:i+1, state:'open',
-          head_branch:'nerv/other', base_branch:'release/test', mergeable:true
+          head_branch:'nerv/other', base_branch:'release/test', mergeable:true,
+          case_state:'verified', case_completed:true
         }));
         if (phase === 'initial') prs.shift();
         else Object.assign(prs[0], {head_branch:'nerv/' + phase, merged,

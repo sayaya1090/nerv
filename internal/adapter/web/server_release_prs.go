@@ -380,7 +380,8 @@ func (s *Server) handleMergeReleasePRs(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, app.ErrReleaseFinalized),
 			errors.Is(err, app.ErrInvalidReleaseState),
 			errors.Is(err, delivery.ErrPRHeadSHAMismatch),
-			errors.Is(err, delivery.ErrPROutOfScope):
+			errors.Is(err, delivery.ErrPROutOfScope),
+			errors.Is(err, delivery.ErrPRCaseIncomplete):
 			status = http.StatusConflict
 		case strings.Contains(err.Error(), "not found"):
 			status = http.StatusNotFound
