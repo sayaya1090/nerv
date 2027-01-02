@@ -10416,6 +10416,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }
   }
+  function listOpenCodex(onDone) {
+    return apiRequest("GET", "/api/settings/open-codex", null, onDone, {
+      requireSecureManager: true,
+      preserveDirty: true,
+      refresh: false
+    });
+  }
   function manageOpenCodex(bodyJson, onDone) {
     return apiRequest("POST", "/api/settings/open-codex", String(bodyJson || "{}"), onDone, {
       requireSecureManager: true,
@@ -34354,7 +34361,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     proposeRelease, planRelease, updateReleasePlan, loadReleaseRetrospective, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, changeSeatMemory, dreamSeat, restartSeat,
-    runSchedulerJob, refreshAgentQuota, apiRequest, manageOpenCodex, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
+    runSchedulerJob, refreshAgentQuota, apiRequest, listOpenCodex, manageOpenCodex, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     reloadWorkspacePackages: () => workspacePackages.reload(),
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,

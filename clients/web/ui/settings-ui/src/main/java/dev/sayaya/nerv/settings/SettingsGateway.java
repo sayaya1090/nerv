@@ -22,6 +22,7 @@ public interface SettingsGateway {
     void configureOIDC();
     void manageUsers();
     void saveSettings(String settingsJson);
+    void listOpenCodex(Host.JsonCallback onDone);
     void manageOpenCodex(String bodyJson, Host.JsonCallback onDone);
     void runDoctor(Host.JsonCallback onResult);
     void runSchedulerJob(String job);

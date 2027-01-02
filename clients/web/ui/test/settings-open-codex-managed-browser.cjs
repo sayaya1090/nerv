@@ -47,12 +47,21 @@ function startStaticServer(rootDir) {
 const SEED_JS = `
 ;(function seed1449OpenCodex() {
   window.__openCodexReqs = [];
+  window.__openCodexGetCalls = [];
+  window.__openCodexConnections = [];
   window.__settingsPosts = [];
   window.__openCodexNextError = '';
   const origFetch = window.fetch;
   window.fetch = async (input, init) => {
     const u = new URL(typeof input === 'string' ? input : input.url, location.href);
     const method = ((init && init.method) || (typeof input !== 'string' && input.method) || 'GET').toUpperCase();
+    if (method === 'GET' && u.pathname.endsWith('/api/settings/open-codex')) {
+      window.__openCodexGetCalls.push(u.pathname + u.search);
+      return new Response(JSON.stringify({ connections: window.__openCodexConnections || [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }
+      });
+    }
     if (method === 'POST' && u.pathname.endsWith('/api/settings')) {
       window.__settingsPosts.push(JSON.parse(String(init.body)));
       return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -318,6 +327,7 @@ async function main() {
       }
 
       for (const [code, hint] of [
+        ['codex_account_unavailable', 'codex_account_unavailable'],
         ['codex_model_unsupported', sc.lang === 'ko' ? '동일하게' : 'same available model'],
         ['codex_auth_unsupported', 'Responses'],
         ['codex_domain_denied', 'chatgpt.com']
@@ -328,6 +338,43 @@ async function main() {
         assert.ok((await page.locator('#open-codex-status').textContent()).includes(hint), sc.name + ' ' + code);
         assert.equal(await page.locator('#open-codex-approve-btn').evaluate(el => el.hasAttribute('disabled')), true);
       }
+
+      // CASE-NERV-1583: GET /api/settings/open-codex (no query params) multi-connection no-arbitrary-selection,
+      // timeout explicit test re-check, field-change approve blocking, and no device code persistence
+      const getCalls = await page.evaluate(() => window.__openCodexGetCalls);
+      assert.ok(getCalls.length >= 1, `${sc.name}: must call GET /api/settings/open-codex on mount`);
+      for (const gc of getCalls) {
+        assert.ok(!gc.includes('?'), `${sc.name}: GET /api/settings/open-codex must have no query params, got ${gc}`);
+      }
+      await page.evaluate(() => {
+        window.__openCodexConnections = [
+          { workspace_id: 'ws-a', seat_id: 'seat-a', profile: 'prof-a', model: 'gpt-5-codex', status: 'timeout' },
+          { workspace_id: 'ws-b', seat_id: 'seat-b', profile: 'prof-b', model: 'gpt-5-codex', status: 'pending' }
+        ];
+      });
+      await page.locator('#open-codex-refresh-btn').click();
+      await page.waitForFunction(() => document.querySelectorAll('.open-codex-conn-chip').length === 2);
+      // Multiple connections without exact match must NOT arbitrarily select either one
+      assert.equal(await page.locator('.open-codex-conn-chip.is-selected').count(), 0, `${sc.name}: must not arbitrarily select among multiple connections`);
+      assert.equal(await page.locator('#open-codex-approve-btn').evaluate(el => el.hasAttribute('disabled')), true);
+
+      // Explicitly select timeout connection -> Approve blocked, Test enabled -> explicit test transitions to ready
+      await page.locator('.open-codex-conn-chip[data-conn-key="ws-a|seat-a|prof-a"]').click();
+      await page.waitForFunction(() => (document.querySelector('#open-codex-status').textContent || '').includes('timeout'));
+      assert.equal(await page.locator('#open-codex-approve-btn').evaluate(el => el.hasAttribute('disabled')), true);
+      assert.equal(await page.locator('#open-codex-test-btn').evaluate(el => el.hasAttribute('disabled')), false);
+      await page.locator('#open-codex-test-btn').click();
+      await page.waitForFunction(() => (document.querySelector('#open-codex-status').textContent || '').includes('ready'));
+      assert.equal(await page.locator('#open-codex-approve-btn').evaluate(el => el.hasAttribute('disabled')), false);
+
+      // Changing a field after ready must immediately block Approve
+      await page.locator('#open-codex-model input').fill('gpt-5.3-codex');
+      assert.equal(await page.locator('#open-codex-approve-btn').evaluate(el => el.hasAttribute('disabled')), true);
+
+      // Selecting persisted pending connection must NOT re-expose any device code
+      await page.locator('.open-codex-conn-chip[data-conn-key="ws-b|seat-b|prof-b"]').click();
+      await page.waitForFunction(() => (document.querySelector('#open-codex-status').textContent || '').includes('pending'));
+      assert.equal(await page.locator('#open-codex-device-box').isHidden(), true, `${sc.name}: persisted pending must never re-expose device code`);
 
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
       assert.equal(overflow, false, `${sc.name}: must have 0 horizontal overflow`);
