@@ -1,9 +1,14 @@
 """Keep full release coverage and select only explicitly classified PR extras."""
+import concurrent.futures
+import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
+import threading
 import time
 
 # Anything unlisted is required on every UI PR, including newly added checks.
@@ -35,18 +40,62 @@ def select(command, areas):
     return selected or None
 
 
+# Runners on the same Mac share fixed test ports. Hold a script lock
+# before claiming a browser slot so a duplicate never occupies a slot.
+MAX_WORKERS = 5
+LONG = {"e2e-uncovered-screens.cjs", "e2e-console-regressions.cjs",
+        "semantic-palette-browser.cjs", "routine-run-history-browser.cjs", "work-navigation.cjs"}
+
+
+@contextlib.contextmanager
+def slot(directory, name):
+    with (directory / name).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        while True:
+            for i in range(MAX_WORKERS):
+                with (directory / f"slot-{i}").open("a") as token:
+                    try:
+                        fcntl.flock(token, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        continue
+                    yield
+                    return
+            time.sleep(0.2)
+
+
+def run_suites(names, workers, directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    output = threading.Lock()
+
+    def run(name):
+        with slot(directory, name), tempfile.TemporaryFile() as log:
+            started = time.monotonic()
+            result = subprocess.run(["node", name], stdout=log, stderr=subprocess.STDOUT)
+            elapsed = time.monotonic() - started
+            log.seek(0)
+            with output:
+                print(f"::group::{name} ({elapsed:.2f}s, exit {result.returncode})",
+                  log.read().decode(errors="replace"), "::endgroup::", sep="\n", flush=True)
+            return name, result.returncode
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        ordered = sorted(names, key=lambda n: n not in LONG)
+        failures = [name for name, code in pool.map(run, ordered) if code]
+    if failures:
+        raise SystemExit("Failed browser suites: " + ", ".join(failures))
+
+
 if __name__ == "__main__":
     areas = set(os.environ.get("UI_AREAS", "").split())
     command = json.loads(Path("package.json").read_text())["scripts"]["test:e2e"]
-    selected = select(command, areas)
-    if not areas or "all" in areas or not selected:
+    full = not areas or "all" in areas
+    selected = select(command, set(EXTRAS) if full else areas)
+    if not selected:
         subprocess.run(["npm", "run", "test:e2e"], check=True)
     else:
-        print("UI areas:", sorted(areas), flush=True)
-        for name in selected:
-            started = time.monotonic()
-            print("Running", name, flush=True)
-            try:
-                subprocess.run(["node", name], check=True)
-            finally:
-                print(f"{name} {time.monotonic() - started:.2f}s", flush=True)
+        workers = int(os.environ.get("NERV_E2E_WORKERS", MAX_WORKERS))
+        if not 1 <= workers <= MAX_WORKERS:
+            raise SystemExit("NERV_E2E_WORKERS must be in 1..5")
+        print(f"Running {len(selected)} browser suites with {workers} workers", flush=True)
+        run_suites(selected, workers, Path.home() / ".cache/nerv-ci/browser-locks")
