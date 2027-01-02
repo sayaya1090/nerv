@@ -472,6 +472,14 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 				}
 			}
 		}
+	case ledger.CaseSplitLinked:
+		var link caseflow.CaseSplit
+		if err := json.Unmarshal(ev.Data, &link); err != nil {
+			return nil, err
+		}
+		if c != nil && ev.Actor.Kind == "manager" {
+			c.Split = &link
+		}
 	case ledger.CaseScopeExpanded:
 		var change defectExpansion
 		if err := json.Unmarshal(ev.Data, &change); err != nil {
@@ -516,6 +524,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		var p decisionResolvedPayload
 		if err := json.Unmarshal(ev.Data, &p); err != nil {
 			return nil, err
+		}
+		if p.Action == "approve_split" && p.Split != nil && ev.Actor.Kind == "manager" && c.Decisions[p.DecisionID].Kind == caseflow.KindCaseSplit {
+			c.Split = p.Split
 		}
 		if p.Action == "admit_case" && p.ProposalOverride != nil {
 			if g := strings.TrimSpace(p.ProposalOverride.Goal); g != "" {
@@ -663,6 +674,7 @@ func cloneCase(src *caseflow.Case) *caseflow.Case {
 		return nil
 	}
 	cp := *src
+	cp.Split = src.Split.Clone()
 	if src.SeatRecommendation != nil {
 		a := *src.SeatRecommendation
 		a.Candidates = append([]caseflow.SeatCandidate(nil), a.Candidates...)
@@ -701,6 +713,7 @@ func cloneCase(src *caseflow.Case) *caseflow.Case {
 }
 
 func cloneDecisionItem(d caseflow.DecisionItem) caseflow.DecisionItem {
+	d.Split = d.Split.Clone()
 	if d.Defect != nil {
 		copy := *d.Defect
 		d.Defect = &copy

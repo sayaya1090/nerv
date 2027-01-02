@@ -47,6 +47,11 @@ func (g *peerGroup) assignment(ctx context.Context) (any, error) {
 		"protected_paths_pending": c.HasPendingProtectedPathsRequest(),
 		"steering":                g.svc.FormatCaseSteeringPromptForSession(c.ID, c.Zone, g.owner.SeatID, g.session),
 	}
+	if part := c.SplitPart(); part != nil {
+		result["approved_split"] = c.Split
+		result["goal"] = part.Goal
+		result["details"] = splitInstructions(c)
+	}
 	if g.cell.RepoBacked && strings.TrimSpace(g.cell.Path) != "" {
 		result["worktree"] = g.cell.Path
 		if r := g.cell.ReleaseCheckout; r != nil {
@@ -324,9 +329,12 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 		}
 		for _, old := range AssignmentResults(evs) {
 			if old.ID == id {
-				if fresh.ApprovedDefects != "" {
+				if fresh.ApprovedDefects != "" || fresh.Split != nil {
 					turn := completionTurn{g.owner.SeatID, g.session, g.step, g.cell}
 					current := g.svc.completionBinding(ctx, fresh, turn, g.svc.operatorAnswers(fresh, evs, turn))
+					if fresh.Split != nil && old.TodoID == "" && current.Scope != "" {
+						current.Scope = splitHash([]string{current.Scope, fresh.Split.ApprovedVersion})
+					}
 					if old.Binding == nil || old.Binding.Scope != current.Scope {
 						return nil, errors.New("scope changed: reverify and submit with a new key")
 					}
@@ -361,6 +369,9 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 		}
 		turn := completionTurn{g.owner.SeatID, g.session, g.step, g.cell}
 		binding := g.svc.completionBinding(ctx, fresh, turn, g.svc.operatorAnswers(fresh, evs, turn))
+		if fresh.Split != nil && a.TodoID == "" && binding.Scope != "" {
+			binding.Scope = splitHash([]string{binding.Scope, fresh.Split.ApprovedVersion})
+		}
 		binding.Criterion = criterionHash(g.svc.ListCaseSteps(g.c.ID, g.c.Zone, g.c.Zone), g.step, a.TodoID)
 		if g.cell.ReleaseCheckout != nil && binding.Revision == "" {
 			return nil, errors.New("cannot bind result to release tree")

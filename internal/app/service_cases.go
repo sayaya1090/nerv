@@ -150,17 +150,18 @@ func (s *Service) ExtendCaseBudget(ctx context.Context, caseID string, addMinute
 
 // CaseProposalOverride carries optional operator edits applied right before admitting a `case_propose` card.
 type CaseProposalOverride struct {
-	Goal                 string `json:"goal,omitempty"`
-	Details              string `json:"details,omitempty"`
-	AssignedSeat         string `json:"assigned_seat,omitempty"`
-	MaxMinutes           int    `json:"max_minutes,omitempty"`
-	WorkspaceID          string `json:"workspace_id,omitempty"`
-	TargetBranch         string `json:"target_branch,omitempty"`
-	TargetReleaseID      string `json:"target_release_id,omitempty"`
-	AutoMergeOnVerify    bool   `json:"auto_merge_on_verify,omitempty"`
-	ProjectID            string `json:"project_id,omitempty"`
-	TargetReleaseIDSet   bool   `json:"target_release_id_set,omitempty"`
-	AutoMergeOnVerifySet bool   `json:"auto_merge_on_verify_set,omitempty"`
+	Split                *caseflow.CaseSplit `json:"split,omitempty"`
+	Goal                 string              `json:"goal,omitempty"`
+	Details              string              `json:"details,omitempty"`
+	AssignedSeat         string              `json:"assigned_seat,omitempty"`
+	MaxMinutes           int                 `json:"max_minutes,omitempty"`
+	WorkspaceID          string              `json:"workspace_id,omitempty"`
+	TargetBranch         string              `json:"target_branch,omitempty"`
+	TargetReleaseID      string              `json:"target_release_id,omitempty"`
+	AutoMergeOnVerify    bool                `json:"auto_merge_on_verify,omitempty"`
+	ProjectID            string              `json:"project_id,omitempty"`
+	TargetReleaseIDSet   bool                `json:"target_release_id_set,omitempty"`
+	AutoMergeOnVerifySet bool                `json:"auto_merge_on_verify_set,omitempty"`
 }
 
 // UnmarshalJSON tracks explicit presence of target_release_id (including "") and
@@ -190,6 +191,7 @@ func (o *CaseProposalOverride) Normalized() *CaseProposalOverride {
 		return nil
 	}
 	n := &CaseProposalOverride{
+		Split:                o.Split,
 		Goal:                 strings.TrimSpace(o.Goal),
 		Details:              strings.TrimSpace(o.Details),
 		AssignedSeat:         strings.TrimSpace(o.AssignedSeat),
@@ -202,7 +204,7 @@ func (o *CaseProposalOverride) Normalized() *CaseProposalOverride {
 		TargetReleaseIDSet:   o.TargetReleaseIDSet || strings.TrimSpace(o.TargetReleaseID) != "",
 		AutoMergeOnVerifySet: o.AutoMergeOnVerifySet || o.AutoMergeOnVerify,
 	}
-	if n.Goal == "" && n.Details == "" && n.AssignedSeat == "" && n.MaxMinutes == 0 &&
+	if n.Split == nil && n.Goal == "" && n.Details == "" && n.AssignedSeat == "" && n.MaxMinutes == 0 &&
 		n.WorkspaceID == "" && n.TargetBranch == "" && n.TargetReleaseID == "" &&
 		!n.AutoMergeOnVerify && n.ProjectID == "" && !n.TargetReleaseIDSet && !n.AutoMergeOnVerifySet {
 		return nil
@@ -211,6 +213,7 @@ func (o *CaseProposalOverride) Normalized() *CaseProposalOverride {
 }
 
 type decisionResolvedPayload struct {
+	Split                *caseflow.CaseSplit   `json:"split,omitempty"`
 	DecisionID           string                `json:"decision_id"`
 	Action               string                `json:"action"`
 	ExtendMinutes        int                   `json:"extend_minutes,omitempty"`

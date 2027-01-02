@@ -160,6 +160,9 @@ type releaseState struct {
 	releaseCloseMu      sync.Mutex
 	hubPublishMu        sync.Mutex
 	proposalMu          sync.Mutex
+	splitMu             sync.Mutex
+	splitResume         sync.Once
+	splitPending        sync.Map // source ID -> pending durable decision
 	defectMu            sync.Mutex
 	issueProposalMu     sync.Mutex // serialize connector writes with proposal commit and admission
 	conflictRetryMu     sync.Mutex

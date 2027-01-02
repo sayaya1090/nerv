@@ -1,6 +1,7 @@
 package dev.sayaya.nerv.inbox;
 
 import dev.sayaya.nerv.components.EntityLinks;
+import dev.sayaya.nerv.components.SplitReview;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.RxBindings;
@@ -438,6 +439,19 @@ final class InboxDecisionCard {
             }
         }
 
+        // A poll may rebuild this card while a manager edits another decision.
+        // Only reuse the same version on the same surface.
+        JSONObject splitData = obj(row, "split");
+        if (splitData != null && !alreadyResolved) {
+            Map<String, JSONObject> drafts = compactDrawer ? host.drawerSplitDrafts : host.pageSplitDrafts;
+            JSONObject draft = drafts.get(cardKey);
+            if (draft == null || !str(draft, "version").equals(str(splitData, "version"))) {
+                draft = parse(splitData.toString());
+                drafts.put(cardKey, draft);
+            }
+            splitData = draft;
+        }
+        final SplitReview split = splitData == null ? null : new SplitReview(c, splitData, payload, !alreadyResolved);
         final boolean isEditableCaseProposal = kindEnum.isCaseProposal() && !alreadyResolved;
         final InboxProposalEditor.ProposalBaseline proposalBaseline = isEditableCaseProposal
                 ? proposalEditor.render(c, payload, row, id, caseId, cardKey)
@@ -547,6 +561,10 @@ final class InboxDecisionCard {
                         return;
                     }
                     openConfirm.run();
+                    return;
+                }
+                if (split != null && "approve_split".equals(key) && !alreadyResolved) {
+                    Inbox.currentGateway.resolveCaseProposal(caseId, id, key, snapshot, split.overrideJson());
                     return;
                 }
                 if (quickConfirm) {

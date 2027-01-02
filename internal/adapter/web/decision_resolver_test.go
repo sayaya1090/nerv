@@ -12,6 +12,8 @@ func TestDecisionResolveDispatch(t *testing.T) {
 		ref, option string
 		want        bool
 	}{
+		{caseflow.KindCaseSplit, "", "approve_split", true},
+		{caseflow.KindCaseSplit, "", "reject_split", true},
 		{caseflow.KindCasePropose, "", "admit_case", true},
 		{caseflow.KindCasePropose, "", "defer", false},
 		{caseflow.KindRetriesExhausted, "", "retry_autonomous", true},

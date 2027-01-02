@@ -6,6 +6,7 @@ import com.google.gwt.json.client.JSONValue;
 import dev.sayaya.nerv.bridge.Host;
 import dev.sayaya.nerv.components.Labels;
 import dev.sayaya.nerv.components.EntityLinks;
+import dev.sayaya.nerv.components.SplitReview;
 import dev.sayaya.nerv.components.Icons;
 import dev.sayaya.nerv.components.RxBindings;
 import dev.sayaya.nerv.components.SubscriptionBag;
@@ -26,6 +27,7 @@ final class CaseDetailOverviewTab {
     private CaseDetailOverviewTab() {}
 
     static void renderOverviewMetrics(Cases host, JSONObject payload, JSONObject row) {
+        if (obj(row, "split") != null) new SplitReview(root(), obj(row, "split"), payload, false);
         String caseDetails = str(row, "details").trim();
         if (!caseDetails.isEmpty()) {
             HTMLElement detailsBox = add(root(), "div", "");

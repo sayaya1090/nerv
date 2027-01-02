@@ -211,6 +211,9 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			continue
 		}
 		cCopy := *c
+		if c.Split != nil {
+			cCopy.Split = s.svc.SplitProgress(r.Context(), c)
+		}
 		cCopy.Decisions = make(map[string]caseflow.DecisionItem, len(c.Decisions))
 		for decID, decision := range c.Decisions {
 			if z == zone.Open {

@@ -17,6 +17,9 @@ type decisionResolveHandler struct {
 }
 
 var decisionResolveHandlers = map[caseflow.DecisionKind]decisionResolveHandler{
+	caseflow.KindCaseSplit: {dispatch: func(_ *Server, card *caseflow.DecisionItem, option string) bool {
+		return !card.Resolved && (option == "approve_split" || option == "reject_split")
+	}},
 	caseflow.KindCasePropose:      {dispatch: dispatchOnOption("admit_case")},
 	caseflow.KindRetriesExhausted: {dispatch: dispatchOnOption("retry_autonomous")},
 	caseflow.KindBudgetTripped: {dispatch: func(_ *Server, card *caseflow.DecisionItem, option string) bool {

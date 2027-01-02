@@ -147,6 +147,7 @@ type IssueComment struct {
 }
 
 type Issue struct {
+	OriginalBody       string            `json:"-"` // First ledger body, for immutable review context.
 	HandlingOverride   IssueHandling     `json:"handling_override,omitempty"`
 	SourceConnector    string            `json:"source_connector,omitempty"`
 	SourceRepo         string            `json:"source_repo,omitempty"`

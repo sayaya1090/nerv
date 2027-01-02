@@ -307,6 +307,11 @@ func (s *Service) syncZoneIssueCache(ctx context.Context, readerZone, targetZone
 			if err := json.Unmarshal(ev.Data, &iss); err != nil {
 				return nil, nil, err
 			}
+			if prev, ok := cache.rawIssues[iss.IssueID]; ok {
+				iss.OriginalBody = prev.OriginalBody
+			} else {
+				iss.OriginalBody = iss.Body
+			}
 			iss.HandlingOverride = cache.rawIssues[iss.IssueID].HandlingOverride
 			cache.rawIssues[iss.IssueID] = iss
 		case ledger.ReleasePlanned, ledger.ReleaseTestUpdated, ledger.ReleaseDeployed, ledger.ReleaseRolledBack:

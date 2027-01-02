@@ -172,6 +172,9 @@ func (s *Service) ResolveDecisionVerifiedWithOverride(ctx context.Context, caseI
 	if c == nil {
 		return s.resolveGlobalDecision(ctx, decItem, option, evMode, tokenHash)
 	}
+	if decItem.Kind == caseflow.KindCaseSplit {
+		return s.resolveSplit(ctx, c, decisionID, option, channel, override)
+	}
 	return s.resolveDecisionWithProvenance(ctx, c, canonicalCaseID, decisionID, option, evMode, tokenHash, override)
 }
 
@@ -380,6 +383,9 @@ func (s *Service) HasLiveQuestion(decisionID string) bool {
 
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, override *CaseProposalOverride, nativeText ...string) error {
 	decItem := c.Decisions[decisionID]
+	if decItem.Kind == caseflow.KindCaseSplit {
+		return errors.New("case split requires authenticated manager review")
+	}
 	if decItem.Defect != nil {
 		return s.resolveDefect(ctx, caseID, decisionID, option, evVerification, tokenSHA)
 	}

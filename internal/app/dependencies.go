@@ -152,6 +152,9 @@ var ErrDependencyScope = errors.New("case_unavailable")
 var ErrDependencyConflict = errors.New("revision_conflict")
 
 func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, roots []string, edit *DependencyEdit) (DependencyGraph, error) {
+	return s.caseDependencies(ctx, false, z, ws, id, roots, edit)
+}
+func (s *Service) caseDependencies(ctx context.Context, approvedSplit bool, z zone.Zone, ws, id string, roots []string, edit *DependencyEdit) (DependencyGraph, error) {
 	g := DependencyGraph{ID: id, Parents: []string{}, Nodes: []DependencyNode{}, Edges: []DependencyEdge{}, Affected: []string{}, History: []DependencyChange{}, Paths: []DependencyPath{}}
 	l, err := s.dependencyLog(ctx, z)
 	if err != nil {
@@ -182,10 +185,19 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 			if edit.Revision != rev {
 				return g, ErrDependencyConflict
 			}
-			switch c.State {
-			case caseflow.Investigating, caseflow.Coordinating, caseflow.Triage, caseflow.AtRisk, caseflow.PactDrafted, caseflow.BlockedOnDecision:
-			default:
-				return g, errors.New("case_not_editable")
+			if part := c.SplitPart(); part != nil {
+				for _, required := range part.DependsOn {
+					if !slices.Contains(edit.Prerequisites, required) {
+						return g, errors.New("approved split dependency required")
+					}
+				}
+			}
+			if !approvedSplit {
+				switch c.State {
+				case caseflow.Investigating, caseflow.Coordinating, caseflow.Triage, caseflow.AtRisk, caseflow.PactDrafted, caseflow.BlockedOnDecision:
+				default:
+					return g, errors.New("case_not_editable")
+				}
 			}
 			if edit.Prerequisites == nil {
 				return g, errors.New("missing_prerequisites")

@@ -802,7 +802,12 @@
         err = Object.assign(new Error(waiverNotice(key)), {status: err.status});
       }
       bgOpErrMsg = String(err?.message || err || "");
-      if (current===epoch && (err.status===409 || (err.status===400 && /snapshot_token/i.test(err.message))) && action.kind==="decision") {
+      if (current===epoch && action.kind==="decision" && action.body.option==="approve_split" && (err.status===400 || err.status===409)) {
+        invalidateInboxRead();
+        await refresh();
+        if (current===epoch) showNotice(err.message || inboxConflictNotice(action.body.option), true, false);
+      }
+      else if (current===epoch && (err.status===409 || (err.status===400 && /snapshot_token/i.test(err.message))) && action.kind==="decision") {
         invalidateInboxRead();
         await refresh();
         if (current===epoch) showNotice(inboxConflictNotice(action.body.option), true, true);

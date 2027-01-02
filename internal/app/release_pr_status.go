@@ -351,6 +351,9 @@ func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, p
 			}
 			continue
 		}
+		if c.Split != nil && s.DependencyRemaining(ctx, c) > 0 {
+			blockers = append(blockers, c.ID+" 분할 동기화 또는 필수 선행 조건 미충족")
+		}
 		prs := s.collectCasePullRequests(c)
 		if rel.Zone == zone.Secure && (c.State == caseflow.Verified || c.State == caseflow.Closed) && s.store != nil {
 			if cp, _, err := s.pendingCaseCheckpoint(ctx, cid); err != nil {
