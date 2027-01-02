@@ -26,7 +26,7 @@ type defectExpansion struct {
 
 func (x defectExpansion) details() string {
 	d := x.Request
-	return fmt.Sprintf("## 승인된 수정 범위 · %s → %s · %s\n결함 %s · 경로 %s\n완료 기준 %s\n필수 검증 %s\n권한·운영·릴리즈 편입·검증 면제는 별도 승인 대상입니다.", x.Source, d.Target, x.Decision, d.Key, d.Paths, d.Criteria, d.Checks)
+	return fmt.Sprintf("## 승인된 수정 범위 · %s → %s · %s\n결함 %s · 경로 %s\n완료 기준 %s\n필수 검증 %s\n권한·운영·릴리즈 편입·검증 면제는 별도 승인 대상입니다.", x.Source, d.Target, x.Decision, d.Key, d.Paths, d.Criteria, d.Checks) + x.observations()
 }
 
 // Serialize the workspace-wide lookup and registration, including across CLI and web.
@@ -74,13 +74,12 @@ type defectReport struct {
 	Blocking                                   *bool
 }
 
-// A new route or changed target can be reviewed after rejection. A pending
-// or approved finding is shared across sessions regardless of proposed route.
+// Retries are idempotent within a source. Other sources need their own decision.
 func duplicateFinding(rows []DashboardRow, c, target *caseflow.Case, f defectReport) *caseflow.DecisionItem {
 	var rejected *caseflow.DecisionItem
 	for _, row := range rows {
 		other := row.Case
-		if other.Zone != c.Zone || other.WorkspaceID != c.WorkspaceID {
+		if other.ID != c.ID || other.Zone != c.Zone || other.WorkspaceID != c.WorkspaceID {
 			continue
 		}
 		for _, old := range other.Decisions {
@@ -88,7 +87,21 @@ func duplicateFinding(rows []DashboardRow, c, target *caseflow.Case, f defectRep
 			if d == nil || d.Key != f.Key || d.Workspace != c.WorkspaceID {
 				continue
 			}
-			if !old.Resolved || old.SelectedOption == acceptDefect {
+			if d.Class != f.Class || old.BlockingCase != *f.Blocking || d.Actual != "" && (symptom(d.Actual) != symptom(f.Actual) || pathSet(d.Paths) != pathSet(f.Paths) || symptom(d.Checks) != symptom(f.Checks) || symptom(d.Expected) != symptom(f.Expected) || symptom(d.Reproduction) != symptom(f.Reproduction)) {
+				continue
+			}
+			if approvedFinding(old) && d.Target != c.ID {
+				finished := false
+				for _, r := range rows {
+					if r.Case.ID == d.Target && (r.Case.State == caseflow.Verified || r.Case.State == caseflow.Closed) {
+						finished = true
+					}
+				}
+				if finished {
+					continue
+				}
+			}
+			if !old.Resolved || approvedFinding(old) {
 				return &old
 			}
 			if other.ID == c.ID && d.Class == f.Class && ((d.Create && f.Target == "new" && d.Snapshot == defectBudget(c)) || (target != nil && d.Target == target.ID && d.Snapshot == defectSnapshot(target))) {
@@ -181,7 +194,7 @@ func (g *peerGroup) reportDefect(ctx context.Context, args json.RawMessage) (any
 		}
 		sort.Strings(matches)
 		id := "dec_defect_" + rand.Text()
-		d := &caseflow.DefectRequest{Key: f.Key, Class: f.Class, Workspace: c.WorkspaceID, Paths: f.Paths, Checks: f.Checks, Criteria: f.Criteria}
+		d := &caseflow.DefectRequest{Key: f.Key, Class: f.Class, Workspace: c.WorkspaceID, Paths: f.Paths, Checks: f.Checks, Criteria: f.Criteria, Reproduction: f.Reproduction, Expected: f.Expected, Actual: f.Actual, Comparison: f.Comparison, Reason: f.Reason, Impact: f.Impact}
 		action := "판단 보류 · 근거 보완"
 		if f.Class == "regression" {
 			action = "원 작업 회귀 수정"
@@ -209,7 +222,18 @@ func (g *peerGroup) reportDefect(ctx context.Context, args json.RawMessage) (any
 				}
 			}
 		}
+		if f.Class == "existing" {
+			if label := s.groupFinding(rows, c, d, *f.Blocking); label != "" {
+				action = label
+			}
+		}
 		obs := f.evidence(c, target, matches)
+		if d.Group != "" {
+			obs = append(obs, d.Group, structureReview)
+			if d.RelatedDecision != "" {
+				obs = append(obs, "재사용 대상 "+d.Target+" · 최초 보고 "+d.RelatedSource+" · "+d.RelatedDecision)
+			}
+		}
 		for i, line := range obs {
 			obs[i] = s.redactObservabilityText(line)
 		}
@@ -219,6 +243,16 @@ func (g *peerGroup) reportDefect(ctx context.Context, args json.RawMessage) (any
 			Headline:         fmt.Sprintf("%s · %s → %s · %s", action, c.ID, d.Target, d.Key),
 			TriedAndEvidence: obs, BlockingImpact: fmt.Sprintf("원 작업 차단 %t · %s", *f.Blocking, f.Actual),
 			SystemActions: []string{"defer"},
+		}
+		if d.Group != "" {
+			card.BlockingImpact = d.Group + " · " + card.BlockingImpact
+			if d.RelatedDecision != "" {
+				card.BlockingImpact += " · 재사용 대상 " + d.Target
+				// The inbox also uses this option for batch approvals. Never opt into priority.
+				if d.Snapshot != "" {
+					card.Recommendation = acceptDefect
+				}
+			}
 		}
 		result = map[string]any{"matches": matches, "blocking": *f.Blocking, "target": d.Target}
 		typ := ledger.DecisionRequested
@@ -241,6 +275,14 @@ func (g *peerGroup) reportDefect(ctx context.Context, args json.RawMessage) (any
 			if f.Class == "existing" {
 				card.Options = append(card.Options, caseflow.DecisionOption{OptionID: acceptDefect, Label: action, ExpectedOutcome: d.Target + " · " + d.Criteria})
 				card.ApproveOptions = []string{acceptDefect}
+				if *f.Blocking && (d.Create || d.RelatedDecision != "") {
+					card.Options = append(card.Options, caseflow.DecisionOption{OptionID: priorityDefect, Label: action + " · 우선 배정", ExpectedOutcome: d.Target + " · 중복 실행 없이 담당 대기열 우선 등록, 릴리즈 편입 별도"})
+					card.ApproveOptions = append(card.ApproveOptions, priorityDefect)
+				}
+				if d.SeparateID != "" {
+					card.Options = append(card.Options, caseflow.DecisionOption{OptionID: separateDefect, Label: "별도 결함으로 분리", ExpectedOutcome: fmt.Sprintf("%s 신규 생성 · %d분, 비용 상한 %.2f, 릴리즈 미지정", d.SeparateID, c.Appetite.MaxMinutes, c.Appetite.MaxCostUSD)})
+					card.ApproveOptions = append(card.ApproveOptions, separateDefect)
+				}
 			}
 			card.Options = append(card.Options, caseflow.DecisionOption{OptionID: rejectDefect, Label: "범위 추가 반려", ExpectedOutcome: "기존 범위 유지 · 검증 면제 없음"})
 			if e := caseflow.ValidateDecision(card); e != nil {
@@ -282,8 +324,33 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 			}
 			return errors.New("already decided")
 		}
-		if option != "defer" && option != rejectDefect && (option != acceptDefect || !hasDecisionOption(card, option)) {
+		approve := option == acceptDefect || option == priorityDefect || option == separateDefect
+		if option != "defer" && option != rejectDefect && (!approve || !hasDecisionOption(card, option)) {
 			return errors.New("invalid defect decision")
+		}
+		if d.SeparateID != "" {
+			other := d.SeparateID
+			if option == separateDefect {
+				other = d.Target
+				copy := *d
+				copy.Target, copy.Create, copy.Snapshot = d.SeparateID, true, d.SeparateBudget
+				d = &copy
+			}
+			if prior, log, err := s.LoadCaseWithEvents(ctx, other); err == nil {
+				if other == card.Defect.SeparateID || hasExpansion(log, id) {
+					return errors.New("scope already applied to " + prior.ID)
+				}
+			}
+			if approve && option != separateDefect {
+				origin, err := s.LoadCase(ctx, d.RelatedSource)
+				if err != nil || origin.Zone != c.Zone || origin.WorkspaceID != c.WorkspaceID {
+					return ErrDependencyScope
+				}
+				first := origin.Decisions[d.RelatedDecision]
+				if !approvedFinding(first) || first.Defect == nil || first.Defect.Target != d.Target {
+					return errors.New("최초 수정 건 승인 후 연결하거나 별도 분리하세요")
+				}
+			}
 		}
 		x := defectExpansion{Source: source, Decision: id, Request: *d}
 		var target *caseflow.Case
@@ -291,7 +358,7 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 		applied := false
 		if d.Target != "" {
 			target, history, e = s.LoadCaseWithEvents(ctx, d.Target)
-			if e != nil && !d.Create {
+			if e != nil && !d.Create && (approve || d.SeparateID == "") {
 				return e
 			}
 			if target != nil {
@@ -312,14 +379,14 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 				}
 			}
 		}
-		if applied && option != acceptDefect {
+		if applied && !approve {
 			return errors.New("scope already applied, retry approval to repair the source link")
 		}
-		if option == acceptDefect {
+		if approve {
 			if _, publishing := s.casePRPublishing.Load(d.Target); publishing {
 				return errors.New("PR publication in progress")
 			}
-			if c.Aborted || d.Target == source && (c.State == caseflow.Closed || c.State == caseflow.Verified || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived) {
+			if c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
 				return errors.New("source case unavailable")
 			}
 			if !applied {
@@ -335,8 +402,13 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 					if d.Target == source && card.BlockingCase && target.State == caseflow.BlockedOnDecision {
 						target.State = target.ResumeTarget
 					}
-					if !s.defectEligible(target, c) || defectSnapshot(target) != d.Snapshot {
+					if !s.defectEligible(target, c) || (d.Snapshot != "" || d.RelatedDecision == "") && defectSnapshot(target) != d.Snapshot {
 						return errors.New("target changed, reject and review the updated case")
+					}
+					if card.BlockingCase && target.ID != source {
+						if err := s.defectEdge(ctx, c, target.ID, true); err != nil {
+							return err
+						}
 					}
 					raw, _ := json.Marshal(x)
 					if e = s.appendCaseIfSeq(ctx, d.Target, history[len(history)-1].Seq, ledger.Event{Type: ledger.CaseScopeExpanded, CaseID: d.Target, Zone: c.Zone, Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: raw}); e != nil {
@@ -351,7 +423,7 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 						return plan
 					}
 				}
-				return append(plan, CaseStep{StepID: stepID, Title: "승인 수정 · " + d.Criteria, Detail: "검증 · " + d.Checks, Status: CaseStepPending})
+				return append(plan, CaseStep{StepID: stepID, Title: "승인 수정 · " + d.Criteria, Detail: "검증 · " + d.Checks + x.observations(), Status: CaseStepPending})
 			})
 			if e != nil {
 				return e
@@ -368,7 +440,16 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 		}
 		raw, _ := json.Marshal(decisionResolvedPayload{DecisionID: id, Action: option, SourceZone: c.Zone, EvidenceVerification: verification, EvidenceTokenSHA256: token})
 		events := []ledger.Event{{Type: ledger.DecisionResolved, CaseID: source, Zone: c.Zone, Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: raw}}
-		if card.BlockingCase && option != "defer" && (option == rejectDefect || d.Target != source) {
+		if card.BlockingCase && approve && d.Target != source {
+			wait, err := s.linkDefect(ctx, c, d.Target, id, option == priorityDefect)
+			if err != nil {
+				return err
+			}
+			if c.State == caseflow.CellRunning {
+				events = append(events, hillMoveEvent(c, c.State, caseflow.Investigating, 0, c.AssignedSeat, c.AssignedSession, "승인된 장애 수정 후 재검증 대기"))
+			}
+			events = append(events, dispatchEvent(c, wait))
+		} else if card.BlockingCase && option != "defer" && (option == rejectDefect || d.Target != source) {
 			// No automatic retry while the external failure still blocks the original.
 			hold := caseflow.DecisionItem{DecisionID: "dec_recheck_" + id, CaseID: c.ID, Zone: c.Zone, Kind: caseflow.KindAgentClarify, BlockingCase: true, RefID: c.AssignedSeat, Headline: "차단 사유 해소 확인 · " + d.Key, BlockingImpact: card.BlockingImpact, TriedAndEvidence: card.TriedAndEvidence, Options: []caseflow.DecisionOption{{OptionID: "retry_after_fix", Label: "차단 해소 후 원 작업 재검증", ExpectedOutcome: "검증 면제 없이 재실행"}}, SystemActions: []string{"defer", "abort_case"}}
 			raw, _ = json.Marshal(hold)

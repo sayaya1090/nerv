@@ -255,7 +255,11 @@ func (s *Service) completionHistory(ctx context.Context, c *caseflow.Case, t com
 		}
 		d := c.Decisions[request.DecisionID]
 		if d.Defect != nil && !(d.SelectedOption == acceptDefect && d.Defect.Target == c.ID) {
-			excluded = append(excluded, d.DecisionID+" · "+d.Defect.Key+" · "+d.Defect.Paths)
+			line := d.DecisionID + " · " + d.Defect.Key + " · " + d.Defect.Paths
+			if approvedFinding(d) && d.BlockingCase {
+				line += " · " + d.Defect.Target + " 수정 포함 후 최신 후보에서 필수 재검증 · " + d.Defect.Checks
+			}
+			excluded = append(excluded, line)
 		}
 	}
 	if len(results) == 0 && len(answers) == 0 && len(excluded) == 0 {

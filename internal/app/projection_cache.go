@@ -472,6 +472,13 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 				}
 			}
 		}
+	case ledger.CaseDispatch:
+		var d CaseDispatch
+		if c != nil && json.Unmarshal(ev.Data, &d) == nil && d.Phase == "dependency_wait" && d.DefectSource == c.ID && c.ID != "" {
+			clear(passedTasks)
+			c.GatesPassed = 0
+			c.EvidenceSecured = false
+		}
 	case ledger.CaseScopeExpanded:
 		var change defectExpansion
 		if err := json.Unmarshal(ev.Data, &change); err != nil {

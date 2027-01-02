@@ -33,6 +33,9 @@ type DependencyPR struct {
 }
 
 func (s *Service) dependencyNode(ctx context.Context, c *caseflow.Case) DependencyNode {
+	return s.dependencyFor(ctx, c, nil)
+}
+func (s *Service) dependencyFor(ctx context.Context, c, source *caseflow.Case) DependencyNode {
 	n := DependencyNode{ID: c.ID, Title: c.Goal, State: c.State, PRs: []DependencyPR{}}
 	_, ev, err := s.LoadCaseWithEvents(ctx, c.ID)
 	switch {
@@ -48,6 +51,10 @@ func (s *Service) dependencyNode(ctx context.Context, c *caseflow.Case) Dependen
 	prs := s.collectCasePullRequests(c)
 	if len(prs) < len(c.PullRequests) || len(prs) == 0 && (len(c.ExternalPRRefs) > 0 || len(c.ExternalPRURLs) > 0) {
 		n.Reason = "merge_unknown"
+		return n
+	}
+	if len(prs) == 0 && source != nil {
+		n.Reason = "pr_required"
 		return n
 	}
 	if len(prs) == 0 {
@@ -119,6 +126,9 @@ func (s *Service) dependencyNode(ctx context.Context, c *caseflow.Case) Dependen
 				reason = "merge_unknown"
 			} else {
 				pr.Merged = true
+				if source != nil && !s.defectIncluded(ctx, source, conn, live.MergeSHA) {
+					reason = "fix_not_in_candidate"
+				}
 			}
 		}
 		if n.Reason == "" {
@@ -181,10 +191,19 @@ func (s *Service) countDependencyBlocks(ctx context.Context, c *caseflow.Case, p
 	d := projection.all
 	status := projection.status[c.ID]
 	remaining := status.pending()
+	for _, card := range c.Decisions {
+		if card.Defect != nil && defectParent(c, card.Defect.Target) && !slices.Contains(d[c.ID], card.Defect.Target) {
+			remaining++
+		}
+	}
 	for id := range d.walk(d[c.ID]) {
+		var source *caseflow.Case
+		if defectParent(c, id) {
+			source = c
+		}
 		remaining += projection.status[id].pending()
 		p := s.scopedDependency(ctx, c.Zone, c.WorkspaceID, id)
-		if p == nil || p.State != caseflow.Verified || !s.dependencyNode(ctx, p).Satisfied {
+		if p == nil || p.State != caseflow.Verified || !s.dependencyFor(ctx, p, source).Satisfied {
 			remaining++
 		}
 	}
@@ -228,7 +247,7 @@ func dependencyWait(events []ledger.Event) int64 {
 }
 
 func (s *Service) resumableDependency(ctx context.Context, c *caseflow.Case, events []ledger.Event) bool {
-	if pendingPostMerge(events) != nil {
+	if pendingPostMerge(events) != nil || !s.safeDefectResume(ctx, c, events) {
 		return false
 	}
 	for _, p := range CasePeerWork(events) {
@@ -281,6 +300,9 @@ func (s *Service) VisitDependencyResumes(ctx context.Context, visit func(*casefl
 		}
 		for _, v := range l.changes {
 			ids[v.ID] = true
+			for _, p := range v.Parents {
+				ids[p] = true
+			}
 		}
 	}
 	for id := range ids {

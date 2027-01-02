@@ -32,6 +32,9 @@ type CaseProgress struct {
 }
 
 type CaseDispatch struct {
+	Priority      bool   `json:"priority,omitempty"`
+	DefectSource  string `json:"defect_source,omitempty"`
+	Authority     string `json:"authority,omitempty"`
 	DependencySeq int64  `json:"dependency_seq,omitempty"`
 	Request       string `json:"request_id"`
 	Source        string `json:"source"`

@@ -161,6 +161,7 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 	projection := s.projectDependencies(ctx, l, z, ws, manual)
 	d := projection.all
 	g.Revision = rev
+	var source *caseflow.Case
 	lookup := func(k string) *caseflow.Case {
 		if authorizeWork(ctx, ws, k) != nil {
 			return nil
@@ -173,6 +174,7 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 			return g, ErrDependencyScope
 		}
 		roots = []string{id}
+		source = c
 		if edit != nil {
 			for _, old := range manual[id] {
 				if lookup(old) == nil {
@@ -189,6 +191,11 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 			}
 			if edit.Prerequisites == nil {
 				return g, errors.New("missing_prerequisites")
+			}
+			for _, card := range c.Decisions {
+				if card.Defect != nil && defectParent(c, card.Defect.Target) && !slices.Contains(edit.Prerequisites, card.Defect.Target) {
+					return g, ErrDependenciesPending
+				}
 			}
 			seen := map[string]bool{}
 			for _, p := range edit.Prerequisites {
@@ -254,7 +261,11 @@ func (s *Service) Dependencies(ctx context.Context, z zone.Zone, ws, id string, 
 			continue
 		}
 		visible[k] = true
-		node := s.dependencyNode(ctx, c)
+		var dependent *caseflow.Case
+		if source != nil && defectParent(source, k) {
+			dependent = source
+		}
+		node := s.dependencyFor(ctx, c, dependent)
 		node.DependencyStatus = projection.status[k]
 		node.InRelease = id == "" && slices.Contains(roots, k)
 		g.Nodes = append(g.Nodes, node)

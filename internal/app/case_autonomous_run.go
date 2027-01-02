@@ -372,6 +372,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("작업공간 생성 실패 (대상 브랜치 %q): %v", targetBranch, err))
 	}
 	defer func() { release() }()
+	if req.Dispatch.DependencySeq != 0 && workCell.ReleaseCheckout != nil && len(workCell.ReleaseCheckout.Conflicts) > 0 {
+		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("체크포인트 충돌 · 자동 재개 중지 %q", workCell.ReleaseCheckout.Conflicts))
+	}
 	if c.Repair != nil && (!workCell.RepoBacked || workCell.RepoID != c.Repair.RepoID) {
 		return AutonomousSolveResult{}, errors.New("승인된 저장소의 Git 작업트리를 확인하세요")
 	}
