@@ -637,5 +637,19 @@
   "releases.vs.colGates": "Stages & Gate Pipeline",
   "releases.vs.emptyGates": "No gates configured.",
   "releases.predecessorGapWarning": "{2} commit(s) from released predecessor {0} ({1}) are missing in current release branch ({3}); production deploy is blocked.",
-  "releases.mergePredecessorAction": "Merge predecessor ({0})"
+  "releases.mergePredecessorAction": "Merge predecessor ({0})",
+  "releases.archive.progress.archiveTitle": "Archive pending",
+  "releases.archive.progress.restoreTitle": "Restore pending",
+  "releases.archive.progress.count": "{0}/{1} processed · {2} pending",
+  "releases.archive.progress.archiveGuide": "Retry archiving after the pending items below are resolved.",
+  "releases.archive.progress.restoreGuide": "Retry restoring after the pending items below are resolved.",
+  "releases.archive.retryArchive": "Retry archive",
+  "releases.archive.retryRestore": "Retry restore",
+  "releases.archive.kind.case": "Case",
+  "releases.archive.kind.issue": "Issue",
+  "releases.archive.kind.feedback": "Feedback",
+  "releases.archive.reason.running": "Running",
+  "releases.archive.reason.state": "State blocked",
+  "releases.archive.reason.write_failed": "Write failed",
+  "releases.archive.reason.peer_pending": "Peer handoff pending"
 }

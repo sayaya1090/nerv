@@ -1887,3 +1887,86 @@ md-filter-chip.ms-label-chip.tone-teal {
   }
 }
 }
+@layer components {
+/* CASE-NERV-1580: Persistent partial archive/restore progress banner */
+.rel-archive-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--nerv-amber) 55%, var(--md-sys-color-outline-variant));
+  border-inline-start: 3px solid var(--nerv-amber);
+  background: color-mix(in srgb, var(--nerv-amber) 10%, var(--md-sys-color-surface-container-low));
+  border-radius: var(--md-sys-shape-corner-small, 4px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rel-archive-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.rel-archive-progress-title {
+  font-size: var(--md-sys-typescale-title-small-size);
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
+}
+.rel-archive-progress-count {
+  font-family: var(--nerv-font-mono);
+  font-size: var(--md-sys-typescale-label-small-size);
+  font-weight: 600;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--nerv-amber) 45%, transparent);
+  background: color-mix(in srgb, var(--nerv-amber) 14%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font-variant-numeric: tabular-nums;
+}
+.rel-archive-progress-guide {
+  margin: 0;
+  font-size: var(--md-sys-typescale-body-small-size);
+  color: var(--md-sys-color-on-surface-variant);
+  line-height: 1.4;
+}
+.rel-archive-pending-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rel-archive-pending-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container);
+  font-size: var(--md-sys-typescale-body-small-size);
+  min-width: 0;
+}
+.rel-archive-pending-id {
+  font-family: var(--nerv-font-mono);
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
+}
+.rel-archive-pending-kind {
+  font-size: var(--md-sys-typescale-label-small-size);
+  padding: 1px 6px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.rel-archive-pending-reason {
+  color: var(--nerv-amber);
+  font-weight: 600;
+}
+.rel-archive-progress-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+}

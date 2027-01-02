@@ -637,5 +637,19 @@
   "releases.vs.colGates": "스테이지 · 관문 파이프라인",
   "releases.vs.emptyGates": "등록된 관문이 없습니다.",
   "releases.predecessorGapWarning": "선행 배포본 {0}({1})의 커밋 {2}건이 현재 릴리즈 브랜치({3})에 포함되지 않아 운영 배포가 차단됩니다.",
-  "releases.mergePredecessorAction": "선행 배포본({0}) 병합"
+  "releases.mergePredecessorAction": "선행 배포본({0}) 병합",
+  "releases.archive.progress.archiveTitle": "아카이브 보류",
+  "releases.archive.progress.restoreTitle": "복원 보류",
+  "releases.archive.progress.count": "{0}/{1} 처리 · 보류 {2}건",
+  "releases.archive.progress.archiveGuide": "아래 보류 항목의 사유가 해소된 뒤 아카이브를 다시 시도하세요.",
+  "releases.archive.progress.restoreGuide": "아래 보류 항목의 사유가 해소된 뒤 복원을 다시 시도하세요.",
+  "releases.archive.retryArchive": "아카이브 재시도",
+  "releases.archive.retryRestore": "복원 재시도",
+  "releases.archive.kind.case": "케이스",
+  "releases.archive.kind.issue": "이슈",
+  "releases.archive.kind.feedback": "피드백",
+  "releases.archive.reason.running": "실행 중",
+  "releases.archive.reason.state": "상태 변경 불가",
+  "releases.archive.reason.write_failed": "저장 실패",
+  "releases.archive.reason.peer_pending": "협업 작업 진행 중"
 }

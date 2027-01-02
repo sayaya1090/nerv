@@ -237,22 +237,9 @@ public class Releases implements EntryPoint {
     void setReleaseArchived(String relId, boolean archived) {
         if (relId == null || relId.trim().isEmpty()) return;
         String clean = relId.trim();
-        Set<String> cur = loadArchivedReleases();
-        if (archived) {
-            cur.add(clean);
-            serverArchivedReleases.add(clean);
-            if (clean.equals(selectedGraphReleaseId)) selectGraphRelease("");
-            showArchivedReleases = false;
-        } else {
-            cur.remove(clean);
-            serverArchivedReleases.remove(clean);
-        }
-        try {
-            Storage store = Storage.getLocalStorageIfSupported();
-            if (store != null) store.setItem("nerv.archivedReleases", String.join(",", cur));
-        } catch (Exception ignored) {}
+        // CASE-NERV-1580: Do not optimistically hide/mark as archived in localStorage before server confirms;
+        // partial archive returns archived:false with archive_progress.pending and must stay visible.
         Releases.currentGateway.archiveRelease(clean, archived);
-        if (!lastSource.isEmpty()) render(lastSource, lastDetail);
     }
 
     void archiveReleasesBatch(List<String> relIdsToArchive) {
@@ -432,14 +419,44 @@ public class Releases implements EntryPoint {
 
         soakReports.clear();
         serverArchivedReleases.clear();
+        Set<String> serverUnarchivedReleases = new LinkedHashSet<>();
         for (JSONObject row : releases) {
             JSONObject r = obj(row, "release");
             JSONObject soak = obj(row, "soak");
             if (r != null && soak != null) soakReports.put(str(r, "release_id"), soak);
-            if (r != null && bool(row, "archived")) {
+            if (r != null) {
                 String rid = str(r, "release_id").trim();
-                if (!rid.isEmpty()) serverArchivedReleases.add(rid);
+                if (!rid.isEmpty()) {
+                    if (bool(row, "archived")) {
+                        serverArchivedReleases.add(rid);
+                    } else {
+                        serverUnarchivedReleases.add(rid);
+                    }
+                }
             }
+        }
+        // Reconcile localStorage cache against authoritative server archived:false rows (CASE-NERV-1580)
+        if (!serverUnarchivedReleases.isEmpty()) {
+            try {
+                Storage store = Storage.getLocalStorageIfSupported();
+                String raw = store == null ? null : store.getItem("nerv.archivedReleases");
+                if (raw != null && !raw.trim().isEmpty()) {
+                    Set<String> kept = new LinkedHashSet<>();
+                    boolean changed = false;
+                    for (String s : raw.split(",")) {
+                        String t = s.trim();
+                        if (t.isEmpty()) continue;
+                        if (serverUnarchivedReleases.contains(t)) {
+                            changed = true;
+                        } else {
+                            kept.add(t);
+                        }
+                    }
+                    if (changed && store != null) {
+                        store.setItem("nerv.archivedReleases", String.join(",", kept));
+                    }
+                }
+            } catch (Exception ignored) {}
         }
         boolean canManageTargets = Releases.currentGateway.canManage() || bool(payload, "can_manage_workspace_targets");
         boolean canPlan = Releases.currentGateway.canManage() || bool(payload, "can_plan_workspace_release");

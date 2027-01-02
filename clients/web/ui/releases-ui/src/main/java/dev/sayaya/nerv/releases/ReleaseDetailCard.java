@@ -191,7 +191,7 @@ final class ReleaseDetailCard {
             HTMLElement card = cardIn(root(), relId + " / " + str(r, "version"),
                     str(r, "title"), cardBadge, tone);
             card.classList.add("rel-detail-card");
-            for (String slotName : new String[]{"lineage", "pred-gap", "cta", "summary", "backmerge", "meta", "retro", "reports"}) {
+            for (String slotName : new String[]{"lineage", "pred-gap", "cta", "archive-progress", "summary", "backmerge", "meta", "retro", "reports"}) {
                 HTMLElement slot = add(card, "div", "");
                 slot.className = "rel-detail-slot";
                 slot.setAttribute("data-rel-slot", slotName);
@@ -220,6 +220,7 @@ final class ReleaseDetailCard {
         HTMLElement lineageSlot = (HTMLElement) c.querySelector(":scope > [data-rel-slot='lineage']");
         HTMLElement predGapSlot = (HTMLElement) c.querySelector(":scope > [data-rel-slot='pred-gap']");
         HTMLElement ctaSlot = (HTMLElement) c.querySelector(":scope > [data-rel-slot='cta']");
+        HTMLElement archiveProgressSlot = (HTMLElement) c.querySelector(":scope > [data-rel-slot='archive-progress']");
         HTMLElement summarySlot = (HTMLElement) c.querySelector(":scope > [data-rel-slot='summary']");
         HTMLElement metaSlot = (HTMLElement) c.querySelector(":scope > [data-rel-slot='meta']");
         HTMLElement retroSlot = (HTMLElement) c.querySelector(":scope > [data-rel-slot='retro']");
@@ -404,6 +405,12 @@ final class ReleaseDetailCard {
                 }
             }
         }, relId, cardStage, relLabel, canEdit, canDeploy, canRollback, canVault, canWiki, canManage, isArchived, isFinalized, inFlight, showProdCue, needsProdApprovalRequest, awaitingProdApproval, stageDone, blockedUps.isEmpty(), defSha);
+
+        // 1b. CASE-NERV-1580: Persistent partial archive/restore progress banner with pending items & retry
+        JSONObject archiveProgress = obj(row, "archive_progress");
+        panelAt(archiveProgressSlot, "rel-archive-progress", () -> {
+            renderArchiveProgressBanner(root(), relId, archiveProgress, canManage);
+        }, relId, archiveProgress == null ? "" : archiveProgress.toString(), canManage);
 
         // 2. Single-row compact summary metric strip (repo · branch · SHA · milestones + mini bar · date)
         JSONObject dep = obj(r, "deployment");
@@ -806,5 +813,79 @@ final class ReleaseDetailCard {
         }));
         redrawList.run();
         root().appendChild(panel);
+    }
+
+    private void renderArchiveProgressBanner(HTMLElement parent, String relId, JSONObject archiveProgress, boolean canManage) {
+        if (archiveProgress == null) return;
+        List<JSONObject> pendingItems = host.objects(archiveProgress, "pending");
+        if (pendingItems.isEmpty()) return;
+        int processed = (int) num(archiveProgress, "processed");
+        int total = (int) num(archiveProgress, "total");
+        String retryMode = str(archiveProgress, "retry").trim();
+        boolean isRestore = "restore".equalsIgnoreCase(retryMode);
+
+        HTMLElement box = add(parent, "div", "");
+        box.className = "rel-archive-progress";
+        box.setAttribute("role", "status");
+        box.setAttribute("data-archive-progress", "pending");
+        box.setAttribute("data-release-id", relId);
+        box.setAttribute("data-retry-mode", isRestore ? "restore" : "archive");
+
+        HTMLElement head = add(box, "div", "");
+        head.className = "rel-archive-progress-head";
+        String title = isRestore
+                ? Labels.t("releases.archive.progress.restoreTitle", "복원 보류")
+                : Labels.t("releases.archive.progress.archiveTitle", "아카이브 보류");
+        add(head, "strong", title).className = "rel-archive-progress-title";
+        HTMLElement countBadge = add(head, "span",
+                Labels.t("releases.archive.progress.count", "{0}/{1} 처리 · 보류 {2}건",
+                        String.valueOf(processed), String.valueOf(total), String.valueOf(pendingItems.size())));
+        countBadge.className = "rel-archive-progress-count";
+
+        HTMLElement hint = add(box, "p", isRestore
+                ? Labels.t("releases.archive.progress.restoreGuide", "아래 보류 항목의 사유가 해소된 뒤 복원을 다시 시도하세요.")
+                : Labels.t("releases.archive.progress.archiveGuide", "아래 보류 항목의 사유가 해소된 뒤 아카이브를 다시 시도하세요."));
+        hint.className = "rel-archive-progress-guide";
+
+        HTMLElement ul = add(box, "ul", "");
+        ul.className = "rel-archive-pending-list";
+        for (JSONObject item : pendingItems) {
+            String itemId = str(item, "id").trim();
+            String kind = str(item, "kind").trim();
+            String reason = str(item, "reason").trim();
+            HTMLElement li = add(ul, "li", "");
+            li.className = "rel-archive-pending-item";
+            li.setAttribute("data-pending-id", itemId);
+            li.setAttribute("data-pending-kind", kind);
+            li.setAttribute("data-pending-reason", reason);
+            add(li, "code", itemId.isEmpty() ? "-" : itemId).className = "rel-archive-pending-id";
+            add(li, "span", archiveKindLabel(kind)).className = "rel-archive-pending-kind";
+            add(li, "span", archiveReasonLabel(reason)).className = "rel-archive-pending-reason";
+        }
+
+        if (canManage) {
+            HTMLElement actions = add(box, "div", "");
+            actions.className = "rel-archive-progress-actions";
+            String retryLabel = isRestore
+                    ? Labels.t("releases.archive.retryRestore", "복원 재시도")
+                    : Labels.t("releases.archive.retryArchive", "아카이브 재시도");
+            HTMLElement retryBtn = action(actions, retryLabel, () -> host.setReleaseArchived(relId, !isRestore), false);
+            retryBtn.classList.add("rel-archive-retry-btn");
+        }
+    }
+
+    static String archiveKindLabel(String kind) {
+        if ("case".equalsIgnoreCase(kind)) return Labels.t("releases.archive.kind.case", "케이스");
+        if ("issue".equalsIgnoreCase(kind)) return Labels.t("releases.archive.kind.issue", "이슈");
+        if ("feedback".equalsIgnoreCase(kind)) return Labels.t("releases.archive.kind.feedback", "피드백");
+        return kind == null ? "" : kind;
+    }
+
+    static String archiveReasonLabel(String reason) {
+        if ("running".equalsIgnoreCase(reason)) return Labels.t("releases.archive.reason.running", "실행 중");
+        if ("state".equalsIgnoreCase(reason)) return Labels.t("releases.archive.reason.state", "상태 변경 불가");
+        if ("write_failed".equalsIgnoreCase(reason)) return Labels.t("releases.archive.reason.write_failed", "저장 실패");
+        if ("peer_pending".equalsIgnoreCase(reason)) return Labels.t("releases.archive.reason.peer_pending", "협업 작업 진행 중");
+        return reason == null ? "" : reason;
     }
 }
