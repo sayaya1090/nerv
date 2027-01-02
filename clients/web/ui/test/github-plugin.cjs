@@ -50,7 +50,13 @@ const messages = require(path.join(shell, "i18n", "language." + language + ".jso
           }
           const response = await fetch(url, {...opts, headers:{"X-Nerv-Token":token}});
           if (!response.ok) throw Object.assign(Error("denied"), {status:response.status});
-          return response.json();
+          const data = await response.json();
+          // Each simulated grant starts a new catalog revision. Real revocation
+          // below uses the unmodified server revision.
+          if (window.testRevision && url.startsWith("/api/capabilities?")) {
+            return {...data, revision: window.testRevision};
+          }
+          return data;
         }
       });
     }, {language, messages});
@@ -96,11 +102,12 @@ const messages = require(path.join(shell, "i18n", "language." + language + ".jso
     assert.ok(expected);
     await page.clock.install();
     for (let i=0;i<2;i++) {
-      await page.evaluate(async () => {
+      await page.evaluate(async i => {
+        window.testRevision = "grant-" + i;
         await syncView();
         window.delayRead=true;
         mount();
-      });
+      }, i);
       await page.waitForFunction(()=>typeof window.deny === "function");
       await page.evaluate(()=>{ window.deny(); delete window.deny; });
       await page.waitForFunction(()=>!document.querySelector("iframe"));
@@ -111,7 +118,7 @@ const messages = require(path.join(shell, "i18n", "language." + language + ".jso
     await page.locator("md-toast[open]").evaluate(el=>el.close());
     await page.clock.fastForward(6000);
     await page.locator("md-toast[open]").waitFor({state:"detached"});
-    await page.evaluate(async () => { notices.length=0; await syncView(); });
+    await page.evaluate(async () => { notices.length=0; delete window.testRevision; await syncView(); });
     // Revoke after the new frame loads, before its read reaches the server.
     const read = "**/api/packages/ext-github/read?*";
     await page.route(read, async route => {

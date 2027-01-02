@@ -2920,12 +2920,9 @@
     let generation = 0;
     let guideSeq = 0;
     let lastSyncedKey = "";
-<<<<<<< HEAD
     let deniedFrameScopeKey = "";
     const deniedFrameFeatures = new Set();
-=======
     let denialNotice;
->>>>>>> 6a764b2ce2bc5616efb61b01e0133a9b09608f7b
     const cleanups = [];
     const VALID_GUIDE_STATUS = new Set(["success", "missing", "duplicate", "forbidden", "disabled", "cancelled", "timeout", "mismatch", "dirty", "hidden", "partial"]);
     const guideRegistrations = new Map(); // featureId -> { workspaceId, version, route, guideEnabled, instance, waiters: Set }
@@ -3291,12 +3288,9 @@
                         reload();
                       } else if ([401, 403, 404, 503].includes(err.status)) {
                         if (err.status === 503) lastSyncedKey = "";
-<<<<<<< HEAD
                         else if (deniedFrameScopeKey === scopeKey) deniedFrameFeatures.add(feature.id);
-=======
                         const mounted = frame.isConnected && hostEl.contains(frame);
                         const restoreFocus = mounted && document.activeElement === frame;
->>>>>>> 6a764b2ce2bc5616efb61b01e0133a9b09608f7b
                         rollback();
                         if (!mounted) return;
                         if (restoreFocus) document.getElementById("heading")?.focus({preventScroll: true});
