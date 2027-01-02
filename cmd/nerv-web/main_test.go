@@ -81,16 +81,11 @@ func TestListenUnixSocketSafelyPreservesFilesAndActiveSockets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer os.RemoveAll(sockDir)
 	sockPath := filepath.Join(sockDir, "w.sock")
 	if len(sockPath) >= 104 {
-		_ = os.RemoveAll(sockDir)
-		sockDir, err = os.MkdirTemp("/tmp", "nvu")
-		if err != nil {
-			t.Fatalf("socket path exceeded 104-byte limit and /tmp fallback failed: %v", err)
-		}
-		sockPath = filepath.Join(sockDir, "w.sock")
+		t.Fatalf("socket path %q (%d bytes) exceeds platform 104-byte sun_path limit", sockPath, len(sockPath))
 	}
-	defer os.RemoveAll(sockDir)
 	activeLn, err := listenUnixSocketSafely(sockPath)
 	if err != nil {
 		t.Fatalf("first listenUnixSocketSafely failed: %v", err)
