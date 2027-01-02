@@ -90,7 +90,7 @@ func lastResume(events []ledger.Event) (hillMovedPayload, int64) {
 			if json.Unmarshal(e.Data, &d) != nil || d.Phase == "dispatch" || d.Phase == "cancelled" {
 				return hillMovedPayload{}, 0
 			}
-		case ledger.DecisionRequested, ledger.DecisionResolved, ledger.CaseClosed:
+		case ledger.CaseAssigned, ledger.DecisionRequested, ledger.DecisionResolved, ledger.CaseClosed:
 			return hillMovedPayload{}, 0
 		case ledger.HillMoved:
 			var m hillMovedPayload
@@ -183,10 +183,7 @@ func (s *Service) consultationProgress(ctx context.Context, c *caseflow.Case, ev
 	}
 	seats, err := s.caseSeats(ctx, c)
 	seat, ok := seats[c.AssignedSeat]
-	spec, known := archetype.Lookup(seat.ArchetypeID)
-	// An unavailable execution adapter does not turn a writer into independent QA.
-	writer := slices.Contains(spec.DefaultToolPresets, archetype.PresetCellWrite) || slices.Contains(seat.ToolPresets, archetype.PresetCellWrite)
-	if err != nil || !ok || !known || writer || s.delegates[seat.Delegate] == nil ||
+	if err != nil || !ok || !consultReader(seat) || s.delegates[seat.Delegate] == nil ||
 		s.prepareWorkSeat(c.WorkspaceID, c.Zone, seat) != nil || s.IsSeatProvisionIncomplete(ctx, c.Zone, seat.SeatID) ||
 		hasAssignedSteps(s.ListCaseSteps(c.ID, c.Zone, c.Zone)) {
 		return CaseProgress{State: "blocked", Owner: "operator", Reason: "읽기 전용 조사 권한 또는 담당 변경", Next: "배정 확인"}, 0
@@ -233,6 +230,54 @@ func (s *Service) VisitConsultResumes(ctx context.Context, visit func(*caseflow.
 }
 
 var errResumeChanged = errors.New("조사 재개 조건이 변경되었습니다. 담당자와 후보, 대기 조건을 확인하세요")
+
+// An unavailable execution adapter does not turn a writer into independent QA.
+func consultReader(seat archetype.Seat) bool {
+	spec, known := archetype.Lookup(seat.ArchetypeID)
+	return known && !slices.Contains(spec.DefaultToolPresets, archetype.PresetCellWrite) &&
+		!slices.Contains(seat.ToolPresets, archetype.PresetCellWrite)
+}
+
+// A direct consultation can select a reader instead of the initial recommendation.
+// Bind it before the turn, so the late-result guard can still reject reassignment.
+func (s *Service) bindConsultReader(ctx context.Context, c *caseflow.Case, req AutonomousSolveRequest, seat archetype.Seat, session string) error {
+	if req.Dispatch.Request != "" || req.Dispatch.ResumeSeq != 0 || req.SeatID != seat.SeatID ||
+		c.State != caseflow.Investigating || c.Zone != seat.Zone || c.AssignedSeat == seat.SeatID ||
+		c.VerificationTarget != nil || c.RemoteHandoff != nil || c.Repair != nil || c.BackMerge != nil ||
+		c.SeatRecommendation == nil || c.SeatRecommendation.Selected != c.AssignedSeat || !consultReader(seat) {
+		return nil
+	}
+	current, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	if len(events) == 0 || current.State != c.State || current.Aborted || current.WorkspaceID != c.WorkspaceID ||
+		current.AssignedSeat != c.AssignedSeat || current.AssignedSession != c.AssignedSession ||
+		current.SeatRecommendation == nil || current.SeatRecommendation.Selected != current.AssignedSeat ||
+		hasUnresolvedBlockingDecision(current) || operatorHold(current, events) != "" {
+		return errResumeChanged
+	}
+	for _, ev := range events {
+		if ev.Type == ledger.CaseAssigned {
+			return errResumeChanged
+		}
+	}
+	data, err := json.Marshal(caseAssignedPayload{
+		AssignedSeat: seat.SeatID, AssignedSession: session, PreviousSeat: c.AssignedSeat,
+		PreviousSession: c.AssignedSession, Reason: "direct consultation",
+	})
+	if err != nil {
+		return err
+	}
+	if err := s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, ledger.Event{
+		Type: ledger.CaseAssigned, CaseID: c.ID, Zone: c.Zone,
+		Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data,
+	}); err != nil {
+		return err
+	}
+	c.AssignedSeat, c.AssignedSession = seat.SeatID, session
+	return nil
+}
 
 // A plain manual retry can win the race with the idle-seat watchdog. Bind
 // it to the same ready follow-up so an incomplete result cannot spawn a

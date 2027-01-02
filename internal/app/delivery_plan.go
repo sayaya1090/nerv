@@ -374,9 +374,32 @@ func (s *Service) UpdateReleasePlan(ctx context.Context, releaseID string, patch
 	if cleanID == "" {
 		return delivery.Release{}, errors.New("release_id is required")
 	}
+	if patch.CandidateSHA != nil || patch.HasCandidates {
+		snap, err := s.loadReleaseGlobalSnapshot(ctx)
+		if err != nil {
+			return delivery.Release{}, err
+		}
+		if r, ok := snap.releases[cleanID]; ok {
+			unlock, err := s.lockBranches(ctx, s.candidateKey(ctx, r))
+			if err != nil {
+				return delivery.Release{}, err
+			}
+			defer unlock()
+			if patch.expectedBranch == nil {
+				branch := r.EffectiveReleaseBranch()
+				patch.expectedBranch = &branch
+			}
+			if patch.expectedDeployment == nil {
+				patch.expectedDeployment = &r.Deployment
+			}
+		}
+	}
+	return s.applyReleasePlan(ctx, cleanID, patch)
+}
+
+func (s *Service) applyReleasePlan(ctx context.Context, cleanID string, patch ReleasePlanPatch) (delivery.Release, error) {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
-
 	return s.updateReleasePlanLocked(ctx, cleanID, patch)
 }
 
@@ -418,6 +441,9 @@ func (s *Service) updateReleasePlanLocked(ctx context.Context, cleanID string, p
 		if patch.CandidateSHA != nil && strings.TrimSpace(*patch.CandidateSHA) == cur.Deployment.CandidateSHA {
 			rest := patch
 			rest.CandidateSHA = nil
+			// These preconditions were checked above. They do not mutate the plan.
+			rest.expectedDeployment = nil
+			rest.expectedBranch = nil
 			if reflect.DeepEqual(rest, ReleasePlanPatch{}) {
 				return cur, nil
 			}

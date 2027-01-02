@@ -72,6 +72,7 @@ type ConflictResolvingPR struct {
 
 // MergeReleasePRsRequest requests merging one or all open Pull Requests belonging to a Release's included cases.
 type MergeReleasePRsRequest struct {
+	readbackOnly         bool
 	automatic            bool
 	requireCI            bool
 	Repo                 string                                                                                       `json:"repo,omitempty"`

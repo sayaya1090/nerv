@@ -474,6 +474,8 @@ func NormalizePRState(raw string, merged bool) PRState {
 
 // ReleasePRStatus summarizes the live GitHub/GitLab Pull Request state for an included Case or release branch PR.
 type ReleasePRStatus struct {
+	ReintegrationReason string `json:"-"` // Internal dispatch only. Requires a fresh case submission.
+
 	BaseMismatch      bool          `json:"base_mismatch,omitempty"`
 	IncludedInRelease *bool         `json:"included_in_release,omitempty"`
 	Kind              ReleasePRKind `json:"kind,omitempty"`

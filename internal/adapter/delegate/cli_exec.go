@@ -10,6 +10,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -301,7 +302,11 @@ func (d *CLIDelegate) runProcessInternal(
 	if err != nil {
 		return port.RunOutput{}, err
 	}
-	defer os.RemoveAll(sandboxTmp)
+	defer func() {
+		if cleanupErr := removeWorkerTemp(sandboxTmp); cleanupErr != nil {
+			slog.Warn("worker temp cleanup failed", "run", runID, "error", cleanupErr)
+		}
+	}()
 
 	if effectiveZone == zone.Open && len(effectiveEP.AllowedDomains) > 0 && strings.TrimSpace(effectiveEP.BaseURL) != "" {
 		if err := ValidateOpenEgressTarget(effectiveEP.BaseURL, effectiveEP.AllowedDomains); err != nil {
@@ -371,6 +376,11 @@ func (d *CLIDelegate) runProcessInternal(
 	}
 	buildCacheEnv, buildCacheReadSubpaths := PrepareSandboxBuildCaches(sandboxHome, effectiveZone)
 	childEnv = mergeEnvVars(childEnv, buildCacheEnv)
+	verifyEnv, err := verificationEnv(sandboxTmp, workdir, buildCacheEnv)
+	if err != nil {
+		return port.RunOutput{}, fmt.Errorf("prepare verification space: %w", err)
+	}
+	childEnv = mergeEnvVars(childEnv, verifyEnv)
 	if nativeHarnessBin {
 		if nativeHarnessAuth {
 			credSyncState := newNativeCredentialSyncState()

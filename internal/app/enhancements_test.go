@@ -43,7 +43,26 @@ func TestCheckpointResumeParallelWavesAndVerifierAutoRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runners := runner.NewAllowlistExecutor(app.DefaultRunnerAllowlist())
+	// Exercise the generated billing modules in both verification and integration
+	// cells without requiring a nested OS sandbox for this checkpoint test.
+	runners := &fixedRunnerExecutor{fn: func(dir string, task pact.Task) ([]port.RunnerResult, error) {
+		if len(task.VerifyCmds) != 1 {
+			return nil, fmt.Errorf("%s: expected one billing check", task.TaskID)
+		}
+		check := task.VerifyCmds[0]
+		if check.RunnerID != "go-test" || check.Cwd != "services/billing" || check.Args["pkg"] != "./..." || len(check.Args) != 1 {
+			return nil, fmt.Errorf("unexpected billing check: %+v", check)
+		}
+		cmd := exec.CommandContext(ctx, "go", "test", "-count=1", "./...")
+		cmd.Dir = filepath.Join(dir, check.Cwd)
+		cmd.Env = append(cmd.Environ(), "GOWORK=off", "GOPROXY=off", "GOFLAGS=-buildvcs=false")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Errorf("%s billing check: %v\n%s", task.TaskID, err, out)
+			return nil, err
+		}
+		return []port.RunnerResult{{RunnerID: check.RunnerID, Cwd: check.Cwd, Passed: true, Output: string(out)}}, nil
+	}}
 
 	var t1Runs atomic.Int32
 	var t2Runs atomic.Int32
@@ -150,6 +169,9 @@ func TestCheckpointResumeParallelWavesAndVerifierAutoRotation(t *testing.T) {
 	}
 	if t1Runs.Load() != 1 {
 		t.Fatalf("expected t1_orders to have run once, got %d", t1Runs.Load())
+	}
+	if t2Runs.Load() != 1 {
+		t.Fatalf("expected one t2_payments quota failure, got %d attempts", t2Runs.Load())
 	}
 
 	// Run aggressive `git gc --prune=now` on ordersRepo between runs to prove `refs/nerv/checkpoints/*`

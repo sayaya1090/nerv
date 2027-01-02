@@ -923,7 +923,14 @@ func (p *GitWorktreeProvider) AttemptPRBaseMerge(ctx context.Context, _ string, 
 			return port.PRConflictMergeResult{}, fmt.Errorf("resolve merged HEAD: %w", err)
 		}
 		wc.HeadSHA = mergedSHA
-		if err := p.PushWorkBranch(ctx, wc, headBranch, token); err != nil {
+		latest, err := p.FetchRemoteBranch(ctx, "", baseBranch, token)
+		if err != nil {
+			return port.PRConflictMergeResult{}, err
+		}
+		if latest != baseSHA {
+			return port.PRConflictMergeResult{}, fmt.Errorf("base changed %s -> %s; reintegrate and verify", baseSHA, latest)
+		}
+		if err := p.PushWorkBranchExpected(ctx, wc, headBranch, token, headSHA); err != nil {
 			return port.PRConflictMergeResult{}, fmt.Errorf("push auto-merged branch %s: %w", headBranch, err)
 		}
 		return port.PRConflictMergeResult{
