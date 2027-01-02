@@ -21,6 +21,7 @@ type assignmentChange struct {
 	seq    int64
 	target string
 	auto   bool
+	scope  *ledger.Event
 }
 
 type releaseAssignmentStore interface {
@@ -29,7 +30,7 @@ type releaseAssignmentStore interface {
 
 func (s *Service) writeAssignment(ctx context.Context, globalSeq int64, a assignmentChange) error {
 	c := a.c
-	if c.TargetReleaseID == a.target && c.AutoMergeOnVerify == a.auto {
+	if a.scope == nil && c.TargetReleaseID == a.target && c.AutoMergeOnVerify == a.auto {
 		return nil
 	}
 	b, err := json.Marshal(caseReleaseOptionsUpdatedPayload{TargetReleaseID: a.target, AutoMergeOnVerify: a.auto})
@@ -37,6 +38,9 @@ func (s *Service) writeAssignment(ctx context.Context, globalSeq int64, a assign
 		return err
 	}
 	ev := ledger.Event{Type: ledger.CaseReleaseOptionsUpdated, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: b}
+	if a.scope != nil {
+		ev = *a.scope
+	}
 	if store, ok := s.store.(releaseAssignmentStore); ok {
 		return store.AppendCaseAtReleaseSeq(ctx, c.ID, a.seq, globalSeq, ev)
 	}
@@ -127,6 +131,11 @@ func (s *Service) membershipHistory(ctx context.Context, z zone.Zone, seq int64)
 
 func assignmentEvent(ev ledger.Event) (string, bool) {
 	switch ev.Type {
+	case ledger.CaseScopeExpanded:
+		var x defectExpansion
+		if json.Unmarshal(ev.Data, &x) == nil && x.ProposalAudit != nil && x.Original.TargetReleaseID != x.Final.TargetReleaseID {
+			return x.Final.TargetReleaseID, true
+		}
 	case ledger.CaseOpened, ledger.CaseReleaseOptionsUpdated:
 		var p caseReleaseOptionsUpdatedPayload
 		if json.Unmarshal(ev.Data, &p) == nil {
@@ -312,7 +321,7 @@ func (s *Service) prepareAssignments(ctx context.Context, snap consistentDeliver
 				return nil, assignmentConflict(id, c.TargetReleaseID, target)
 			}
 		}
-		changes = append(changes, assignmentChange{c, evs[len(evs)-1].Seq, target, c.AutoMergeOnVerify})
+		changes = append(changes, assignmentChange{c, evs[len(evs)-1].Seq, target, c.AutoMergeOnVerify, nil})
 	}
 	return changes, nil
 }
@@ -343,6 +352,10 @@ func (s *Service) commitAssignments(ctx context.Context, z zone.Zone, seq int64,
 }
 
 func (s *Service) editCaseAssignment(ctx context.Context, id, target string, auto bool) (*caseflow.Case, error) {
+	return s.editAssignmentWithScope(ctx, id, target, auto, 0, nil)
+}
+
+func (s *Service) editAssignmentWithScope(ctx context.Context, id, target string, auto bool, expected int64, scope *ledger.Event) (*caseflow.Case, error) {
 	s.releaseMu.Lock()
 	defer s.releaseMu.Unlock()
 	c, evs, err := s.LoadCaseWithEvents(ctx, id)
@@ -357,7 +370,10 @@ func (s *Service) editCaseAssignment(ctx context.Context, id, target string, aut
 	if err != nil {
 		return nil, err
 	}
-	change := assignmentChange{c, evs[len(evs)-1].Seq, target, auto}
+	if scope != nil && evs[len(evs)-1].Seq != expected {
+		return nil, port.ErrLedgerSeqConflict
+	}
+	change := assignmentChange{c, evs[len(evs)-1].Seq, target, auto, scope}
 	patch := ReleasePlanPatch{assignment: &change, assignmentSeq: snap.seqByZone[c.Zone]}
 	if target != "" {
 		if err := s.validateTargetReleaseForCase(ctx, target, c.WorkspaceID); err != nil {

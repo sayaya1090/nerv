@@ -20,6 +20,8 @@ public final class HostInboxGateway implements InboxGateway {
     @Override public void resolve(String caseId, String decisionId, String option, String label, String snapshot, String evidenceToken) { Host.resolve(caseId, decisionId, option, label, snapshot, evidenceToken); }
     @Override public void resolveBatch(String itemsJson, String mode) { Host.resolveBatch(itemsJson, mode); }
     @Override public void resolveCaseProposal(String caseId, String decisionId, String option, String snapshot, String overrideJson) { Host.resolveCaseProposal(caseId, decisionId, option, snapshot, overrideJson); }
+    @Override public void resolveCaseProposalWithResult(String caseId, String decisionId, String option, String snapshot, String overrideJson, Host.JsonCallback onDone) { Host.resolveCaseProposalWithResult(caseId, decisionId, option, snapshot, overrideJson, onDone); }
+    @Override public void loadProposalDefaults(String decisionId, String workspaceId, String projectId, String caseId, Host.JsonCallback onDone) { Host.loadProposalDefaults(decisionId, workspaceId, projectId, caseId, onDone); }
     @Override public void resolveDirective(String caseId, String decisionId, String option, String snapshot, String answer, String seatId, String sessionId, String directive) { Host.resolveDirective(caseId, decisionId, option, snapshot, answer, seatId, sessionId, directive); }
     @Override public void resolveQuick(String caseId, String decisionId, String option, String snapshot, String answer) { Host.resolveQuick(caseId, decisionId, option, snapshot, answer); }
     @Override public String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) { return Host.sortCompanionIds(zone, workspaceId, seatIdsJson); }
