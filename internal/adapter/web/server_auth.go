@@ -78,7 +78,7 @@ func writeConnectorError(w http.ResponseWriter, err error) {
 	case errors.Is(err, app.ErrWebhookDeliveryInFlight):
 		status = http.StatusConflict
 		msg = "webhook delivery is already being processed"
-	case errors.Is(err, app.ErrWebhookReplayStoreCorrupt):
+	case errors.Is(err, app.ErrWebhookReplayStoreCorrupt), errors.Is(err, app.ErrWebhookLeaseUnavailable):
 		status = http.StatusInternalServerError
 		msg = "webhook replay protection store unavailable"
 	case errors.Is(err, app.ErrConnectorNotConfigured):

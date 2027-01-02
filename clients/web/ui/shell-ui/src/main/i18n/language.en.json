@@ -1439,6 +1439,7 @@
   "shell.ops.syncing_ws_issues": "Syncing external issues for workspace repositories…",
   "shell.page.not_found": "Page not found",
   "shell.page.forbidden": "Access denied",
+  "shell.plugin.accessDenied": "Access to the plugin was denied. Check its installation and your workspace permissions.",
   "shell.plugin.backDashboard": "Back to Dashboard",
   "shell.plugin.disabledBody": "This feature plugin ({id}) is currently disabled. Please use an active menu from the Dashboard.",
   "shell.plugin.disabledTitle": "Feature disabled",

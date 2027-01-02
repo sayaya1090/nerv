@@ -116,7 +116,7 @@ func TestCIStatusStrictSHAMatchAndInProgressRerunPriority(t *testing.T) {
 	}))
 	defer glSrv.Close()
 
-	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghConn, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:              "gh-orders",
 		Provider:          "github",
 		Repo:              "acme/orders",

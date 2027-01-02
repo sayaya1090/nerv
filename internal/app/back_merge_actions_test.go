@@ -16,6 +16,7 @@ import (
 const backRepo = "sayaya1090/nerv"
 
 type actionFake struct {
+	wake                   port.BackMergeWake
 	expectedBase, seenBase string
 	actorBlock             string
 	fakeBackMergeConnector
@@ -179,8 +180,9 @@ func TestBackMergeActions(t *testing.T) {
 			t.Fatal("lost PR")
 		}
 		wake := func(n int, sha string) {
-			raw, _ := json.Marshal(map[string]any{"repository": map[string]string{"full_name": backRepo}, "pull_request": map[string]any{"number": n, "base": map[string]string{"ref": "main"}, "head": map[string]string{"sha": sha}}})
-			s.wakeBackMerge(ctx, "gh", "pull_request_review", raw)
+			s.applyBackMergeWake(ctx, "gh", port.BackMergeWake{
+				Repository: backRepo, Review: true, Pulls: []port.PullRequestHint{{Number: n, Base: "main", Revision: sha}},
+			})
 		}
 		wake(1, f.head)
 		wake(1058, strings.Repeat("d", 40))
@@ -200,10 +202,10 @@ func TestBackMergeActions(t *testing.T) {
 			t.Fatal(gate)
 		}
 		ciCompleted := func(n int, sha string) {
-			pr := map[string]any{"number": n, "base": map[string]string{"ref": "main"}, "head": map[string]string{"sha": sha}}
-			run := map[string]any{"path": ".github/workflows/ci.yml", "head_sha": sha, "pull_requests": []any{pr}}
-			body, _ := json.Marshal(map[string]any{"repository": map[string]string{"full_name": backRepo}, "action": "completed", "workflow_run": run})
-			s.wakeBackMerge(ctx, "gh", "workflow_run", body)
+			s.applyBackMergeWake(ctx, "gh", port.BackMergeWake{
+				Repository: backRepo, Workflow: "ci.yml", Revision: sha,
+				Pulls: []port.PullRequestHint{{Number: n, Base: "main", Revision: sha}},
+			})
 		}
 		ciCompleted(1, f.head)
 		ciCompleted(1058, strings.Repeat("e", 40))
@@ -397,10 +399,10 @@ func TestCustomBackMergeAfterRestart(t *testing.T) {
 		t.Fatal("policy substitution")
 	}
 	wake := func(repo, base, workflow string) {
-		pr := map[string]any{"number": 3, "base": map[string]string{"ref": base}, "head": map[string]string{"sha": f.head}}
-		run := map[string]any{"path": ".github/workflows/" + workflow, "head_sha": f.head, "pull_requests": []any{pr}}
-		body, _ := json.Marshal(map[string]any{"repository": map[string]string{"full_name": repo}, "action": "completed", "workflow_run": run})
-		restart().wakeBackMerge(ctx, f.name, "workflow_run", body)
+		restart().applyBackMergeWake(ctx, f.name, port.BackMergeWake{
+			Repository: repo, Workflow: workflow, Revision: f.head,
+			Pulls: []port.PullRequestHint{{Number: 3, Base: base, Revision: f.head}},
+		})
 	}
 	wake("other/shop", p.BaseBranch, p.CIWorkflow)
 	wake(p.Repo, "main", p.CIWorkflow)
@@ -421,4 +423,8 @@ func TestCustomBackMergeAfterRestart(t *testing.T) {
 	if err := restart().stepBackMerge(ctx, read(), true); err != nil || read().State != delivery.ReleaseReleased || f.seenBase != p.BaseBranch || f.dispatch != 1 {
 		t.Fatal("readback after restart", read().BackMerge, err)
 	}
+}
+
+func (f *actionFake) BackMergeWake(_ map[string]string, _ []byte) (port.BackMergeWake, bool) {
+	return f.wake, f.wake.Repository != ""
 }

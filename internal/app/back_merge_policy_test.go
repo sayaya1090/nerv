@@ -196,7 +196,7 @@ func TestProjectBackMergePolicy(t *testing.T) {
 			step("")
 			step("ci_running")
 			step("approval")
-			s.wakeBackMerge(ctx, "gh", "pull_request_review", []byte(`{"repository":{"full_name":"other/widget"},"pull_request":{"number":1058,"base":{"ref":"develop"}}}`))
+			s.applyBackMergeWake(ctx, "gh", port.BackMergeWake{Repository: "other/widget", Review: true, Pulls: []port.PullRequestHint{{Number: 1058, Base: "develop"}}})
 			if f.dispatch != 1 {
 				t.Fatal(f.dispatch)
 			}

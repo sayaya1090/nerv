@@ -417,6 +417,13 @@ type ExternalConnector interface {
 	PushGovernanceStatus(ctx context.Context, status ExternalStatusPush) error
 }
 
+// WebhookBodyIdentity marks connectors where the verified body identifies
+// an event independently of transport headers. Timestamp-signed providers
+// may legitimately deliver the same bytes as distinct events.
+type WebhookBodyIdentity interface {
+	WebhookBodyIdentifiesEvent() bool
+}
+
 // WebhookSignatureVerifier is optionally implemented by ExternalConnectors that support
 // verifying raw HMAC-SHA256 webhook signatures (`X-Nerv-Signature-256` / `X-Hub-Signature-256`)
 // against their configured `webhook_secret_env` for generic inbound trigger payloads

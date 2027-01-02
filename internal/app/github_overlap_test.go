@@ -65,7 +65,7 @@ func measureReleaseOverlap(t *testing.T) (prs, ci, refs, peak, merged, hits int)
 		}
 	}))
 	defer server.Close()
-	g, err := connector.NewGitHubConnector(config.IntegrationProfile{Name: "gh", Provider: "github", Zone: zone.Secure, Repo: "org/repo", APIBaseURL: server.URL, AllowOutboundPush: true}, true)
+	g, err := connector.NewExternalConnector(config.IntegrationProfile{Name: "gh", Provider: "github", Zone: zone.Secure, Repo: "org/repo", APIBaseURL: server.URL, AllowOutboundPush: true}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestGitHubReleaseFinalGuard(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			g, e := connector.NewGitHubConnector(config.IntegrationProfile{Name: "gh", Provider: "github", Zone: zone.Secure, Repo: "org/repo", APIBaseURL: server.URL, AllowOutboundPush: true}, true)
+			g, e := connector.NewExternalConnector(config.IntegrationProfile{Name: "gh", Provider: "github", Zone: zone.Secure, Repo: "org/repo", APIBaseURL: server.URL, AllowOutboundPush: true}, true)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -183,7 +183,7 @@ func TestGitHubPermissionNoReleaseRetry(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	g, err := connector.NewGitHubConnector(config.IntegrationProfile{Name: "gh", Provider: "github", Zone: zone.Secure, Repo: "org/repo", APIBaseURL: srv.URL, AllowOutboundPush: true}, true)
+	g, err := connector.NewExternalConnector(config.IntegrationProfile{Name: "gh", Provider: "github", Zone: zone.Secure, Repo: "org/repo", APIBaseURL: srv.URL, AllowOutboundPush: true}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

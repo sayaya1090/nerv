@@ -22,6 +22,7 @@ import (
 )
 
 var (
+	ErrWebhookRepository      = errors.New("webhook repository does not match connector")
 	ErrConnectorTargetBlocked = errors.New("external connector target URL blocked by SSRF / zone policy")
 	ErrInvalidExternalTarget  = errors.New("invalid external connector target reference")
 )
@@ -99,6 +100,36 @@ func parseSameOriginLinkNext(linkHeader, expectedBaseURL string) string {
 	return ""
 }
 
+const maxConnectorResponseBytes = 2 << 20
+
+// Optional linked adapters register only during package initialization.
+// Absent providers cannot silently select a different implementation.
+var optionalProviders = map[string]func(config.IntegrationProfile, bool) (port.ExternalConnector, error){}
+
+func NewExternalConnector(prof config.IntegrationProfile, allowLoopbackForTest bool) (port.ExternalConnector, error) {
+	switch prof.Provider {
+	case "gitlab":
+		return NewGitLabConnector(prof, allowLoopbackForTest)
+	case "sentry", "alertmanager":
+		return NewIncidentConnector(prof, allowLoopbackForTest)
+	case "slack":
+		return NewSlackConnector(prof, allowLoopbackForTest)
+	case "confluence":
+		return NewConfluenceConnector(prof, allowLoopbackForTest)
+	case "argocd":
+		return NewArgoCDConnector(prof, allowLoopbackForTest)
+	case "prometheus":
+		return NewPrometheusConnector(prof, allowLoopbackForTest)
+	case "jira", "linear", "webhook":
+		return NewWebhookConnector(prof, allowLoopbackForTest)
+	default:
+		if factory := optionalProviders[prof.Provider]; factory != nil {
+			return factory(prof, allowLoopbackForTest)
+		}
+		return nil, fmt.Errorf("integration %q: unsupported provider %q or provider not installed", prof.Name, prof.Provider)
+	}
+}
+
 // BuildFromConfig instantiates ExternalConnectors for all `[integrations.<name>]` entries in cfg.
 func BuildFromConfig(cfg *config.Config, allowLoopbackForTest bool) (map[string]port.ExternalConnector, error) {
 	out := make(map[string]port.ExternalConnector)
@@ -106,28 +137,7 @@ func BuildFromConfig(cfg *config.Config, allowLoopbackForTest bool) (map[string]
 		return out, nil
 	}
 	for _, prof := range cfg.AllIntegrations() {
-		var conn port.ExternalConnector
-		var err error
-		switch prof.Provider {
-		case "github":
-			conn, err = NewGitHubConnector(prof, allowLoopbackForTest)
-		case "gitlab":
-			conn, err = NewGitLabConnector(prof, allowLoopbackForTest)
-		case "sentry", "alertmanager":
-			conn, err = NewIncidentConnector(prof, allowLoopbackForTest)
-		case "slack":
-			conn, err = NewSlackConnector(prof, allowLoopbackForTest)
-		case "confluence":
-			conn, err = NewConfluenceConnector(prof, allowLoopbackForTest)
-		case "argocd":
-			conn, err = NewArgoCDConnector(prof, allowLoopbackForTest)
-		case "prometheus":
-			conn, err = NewPrometheusConnector(prof, allowLoopbackForTest)
-		case "jira", "linear", "webhook":
-			conn, err = NewWebhookConnector(prof, allowLoopbackForTest)
-		default:
-			return nil, fmt.Errorf("integration %q: unsupported provider %q (want github, gitlab, confluence, argocd, prometheus, jira, linear, sentry, alertmanager, slack, or webhook)", prof.Name, prof.Provider)
-		}
+		conn, err := NewExternalConnector(prof, allowLoopbackForTest)
 		if err != nil {
 			return nil, err
 		}
@@ -302,4 +312,28 @@ func extractLinkedRefs(repo string, texts ...string) []string {
 	}
 	slices.Sort(refs)
 	return slices.Compact(refs)
+}
+
+const maxSyncedCommentsPerIssue = 100
+const maxSyncedCommentBytes = 4096
+
+func cleanCommentBody(raw string) string {
+	s := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
+	if len(s) > maxSyncedCommentBytes {
+		cut := maxSyncedCommentBytes
+		for cut > 0 && (s[cut]&0xC0) == 0x80 {
+			cut--
+		}
+		s = strings.TrimSpace(s[:cut])
+	}
+	return s
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }

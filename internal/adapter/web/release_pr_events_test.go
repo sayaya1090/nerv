@@ -76,7 +76,7 @@ func TestReleasePRChange(t *testing.T) {
 			}))
 			defer api.Close()
 			t.Setenv("TEST_1443", "fixture")
-			gh, err := connector.NewGitHubConnector(config.IntegrationProfile{Name: "gh", Provider: "github", Zone: zone.Secure, APIBaseURL: api.URL, Repo: "acme/app", AuthEnv: "TEST_1443", WebhookSecretEnv: "TEST_1443"}, true)
+			gh, err := connector.NewExternalConnector(config.IntegrationProfile{Name: "gh", Provider: "github", Zone: zone.Secure, APIBaseURL: api.URL, Repo: "acme/app", AuthEnv: "TEST_1443", WebhookSecretEnv: "TEST_1443"}, true)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -72,7 +72,7 @@ func TestWebhookCaseTriggerHTTP_AutoInvestigateAndRouting(t *testing.T) {
 	}
 	t.Setenv("WEB_GHA_CASE_SECRET", "whsec_web_gha_case")
 
-	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghConn, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:             "github-nerv",
 		Provider:         "github",
 		Repo:             "acme/nerv",

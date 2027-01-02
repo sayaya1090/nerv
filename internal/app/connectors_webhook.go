@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -49,7 +50,7 @@ func (s *Service) HandleExternalWebhookWithPRNotify(ctx context.Context, name st
 	if err := validateWebhookEventFreshness(body, time.Now()); err != nil {
 		return SyncSummary{}, err
 	}
-	commitReplay, abortReplay, err := s.beginWebhookReplayLease(conn.Name(), headers, body)
+	commitReplay, abortReplay, err := s.beginWebhookReplayLease(conn, headers, body, nil)
 	if err != nil {
 		return SyncSummary{}, err
 	}
@@ -68,8 +69,10 @@ func (s *Service) HandleExternalWebhookWithPRNotify(ctx context.Context, name st
 			notify(sum)
 		}
 	}
-	if conn.Provider() == "github" && conn.Zone() == zone.Secure {
-		s.wakeBackMerge(ctx, conn.Name(), webhookHeaderCI(headers, "X-GitHub-Event"), body)
+	if source, ok := conn.(port.BackMergeWakeSource); ok && conn.Zone() == zone.Secure {
+		if hint, valid := source.BackMergeWake(headers, body); valid && hint.Repository == conn.Target() {
+			s.applyBackMergeWake(ctx, conn.Name(), hint)
+		}
 	}
 	sum.IssuesUpdated += s.ReconcilePendingReleaseClosesForConnector(ctx, conn.Zone(), conn.Name())
 	return sum, nil
@@ -180,13 +183,10 @@ func parseWebhookReplayStore(raw []byte, nowUnix int64) (map[string]webhookRepla
 // Concurrent duplicate deliveries fail with ErrWebhookDeliveryInFlight; already-committed deliveries fail
 // with ErrWebhookReplayDetected; failed ledger writes call `abort()` to release the `in_flight` lease so
 // provider retries can re-ingest cleanly without losing the event.
-func (s *Service) beginWebhookReplayLease(connectorName string, headers map[string]string, body []byte) (func() error, func(), error) {
-	return s.beginWebhookReplayLeaseWithExtra(connectorName, headers, body, nil)
-}
-
-func (s *Service) beginWebhookReplayLeaseWithExtra(connectorName string, headers map[string]string, body []byte, extraKeys []string) (func() error, func(), error) {
+func (s *Service) beginWebhookReplayLease(conn port.ExternalConnector, headers map[string]string, body []byte, extraKeys []string) (func() error, func(), error) {
+	connectorName := conn.Name()
 	nowUnix := time.Now().Unix()
-	leaseToken := fmt.Sprintf("%x", time.Now().UTC().UnixNano())
+	leaseToken := rand.Text()
 
 	type replayKey struct {
 		key string
@@ -203,6 +203,13 @@ func (s *Service) beginWebhookReplayLeaseWithExtra(connectorName string, headers
 			keys = append(keys, replayKey{key: clean, exp: nowUnix + webhookDeliveryIDRetentionSec})
 		}
 	}
+	// Keep the old signature key for existing stores. Reserve the additional
+	// identity atomically with it, only after authentication. Never use header
+	// presence alone to select a provider's deduplication policy.
+	if policy, ok := conn.(port.WebhookBodyIdentity); ok && policy.WebhookBodyIdentifiesEvent() {
+		digest := sha256.Sum256(body)
+		keys = append(keys, replayKey{key: connectorName + ":body:" + hex.EncodeToString(digest[:]), exp: nowUnix + webhookSignatureRetentionSec})
+	}
 	sigCombined := webhookHeaderCI(headers, "X-Slack-Signature") + "|" +
 		webhookHeaderCI(headers, "X-Slack-Request-Timestamp") + "|" +
 		webhookHeaderCI(headers, "X-Hub-Signature-256") + "|" +
@@ -212,6 +219,21 @@ func (s *Service) beginWebhookReplayLeaseWithExtra(connectorName string, headers
 	_, _ = h.Write([]byte(connectorName + "\x00" + sigCombined + "\x00"))
 	_, _ = h.Write(body)
 	keys = append(keys, replayKey{key: connectorName + ":sig:" + hex.EncodeToString(h.Sum(nil)), exp: nowUnix + webhookSignatureRetentionSec})
+
+	// Check the whole reservation before changing any key. A slow ingestion
+	// must not commit a replacement lease acquired by a retry.
+	commitKeys := func(active map[string]webhookReplayEntry, now int64) error {
+		for _, rk := range keys {
+			cur := active[rk.key]
+			if cur.State != "in_flight" || cur.Token != leaseToken || cur.ExpiresAt < now {
+				return fmt.Errorf("%w: lease lost", ErrWebhookLeaseUnavailable)
+			}
+		}
+		for _, rk := range keys {
+			active[rk.key] = webhookReplayEntry{State: "committed", ExpiresAt: now + (rk.exp - nowUnix)}
+		}
+		return nil
+	}
 
 	if strings.TrimSpace(s.stateRoot) == "" {
 		s.evidenceMu.Lock()
@@ -244,14 +266,7 @@ func (s *Service) beginWebhookReplayLeaseWithExtra(connectorName string, headers
 		commit := func() error {
 			s.evidenceMu.Lock()
 			defer s.evidenceMu.Unlock()
-			commitNow := time.Now().Unix()
-			for _, rk := range keys {
-				s.memWebhookNonces[rk.key] = webhookReplayEntry{
-					State:     "committed",
-					ExpiresAt: commitNow + (rk.exp - nowUnix),
-				}
-			}
-			return nil
+			return commitKeys(s.memWebhookNonces, time.Now().Unix())
 		}
 		abort := func() {
 			s.evidenceMu.Lock()
@@ -273,7 +288,9 @@ func (s *Service) beginWebhookReplayLeaseWithExtra(connectorName string, headers
 
 	writeStore := func(active map[string]webhookReplayEntry) error {
 		if len(active) > maxWebhookReplayStoreEntries {
-			evictOldestReplayEntries(active, maxWebhookReplayStoreEntries)
+			if err := evictOldestReplayEntries(active, maxWebhookReplayStoreEntries); err != nil {
+				return err
+			}
 		}
 		data, err := json.Marshal(active)
 		if err != nil {
@@ -337,11 +354,8 @@ func (s *Service) beginWebhookReplayLeaseWithExtra(connectorName string, headers
 			if pErr != nil {
 				return pErr
 			}
-			for _, rk := range keys {
-				active[rk.key] = webhookReplayEntry{
-					State:     "committed",
-					ExpiresAt: commitNow + (rk.exp - nowUnix),
-				}
+			if err := commitKeys(active, commitNow); err != nil {
+				return err
 			}
 			return writeStore(active)
 		})
@@ -375,14 +389,22 @@ func (s *Service) beginWebhookReplayLeaseWithExtra(connectorName string, headers
 	return commit, abort, nil
 }
 
-func evictOldestReplayEntries(active map[string]webhookReplayEntry, limit int) {
+func evictOldestReplayEntries(active map[string]webhookReplayEntry, limit int) error {
 	type kv struct {
 		k   string
 		exp int64
 	}
+	// Short-lived leases expire before committed records. Evicting them
+	// would admit duplicate deliveries while ingestion is still running.
+	excess := len(active) - limit
 	all := make([]kv, 0, len(active))
 	for k, ent := range active {
-		all = append(all, kv{k: k, exp: ent.ExpiresAt})
+		if ent.State == "committed" {
+			all = append(all, kv{k: k, exp: ent.ExpiresAt})
+		}
+	}
+	if len(all) < excess {
+		return fmt.Errorf("%w: no capacity for reservation", ErrWebhookLeaseUnavailable)
 	}
 	slices.SortFunc(all, func(a, b kv) int {
 		if a.exp != b.exp {
@@ -393,7 +415,8 @@ func evictOldestReplayEntries(active map[string]webhookReplayEntry, limit int) {
 		}
 		return strings.Compare(a.k, b.k)
 	})
-	for i := 0; i < len(all)-limit; i++ {
+	for i := 0; i < excess; i++ {
 		delete(active, all[i].k)
 	}
+	return nil
 }

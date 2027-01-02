@@ -54,7 +54,7 @@ func TestReviewRound4_WebhookRetryAfterLedgerFailureAndReopenedIssueBlocksReleas
 	flakyStore := &failOnceGlobalStore{Store: baseStore, failNextAppendGlobal: true}
 
 	t.Setenv("TEST_GH_WH_R4", "gh_r4_secret")
-	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghConn, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name: "gh-r4", Provider: "github", Repo: "acme/core", Zone: zone.Secure,
 		APIBaseURL: "https://api.github.com", SyncMode: "envelope_only", WebhookSecretEnv: "TEST_GH_WH_R4",
 	}, false)

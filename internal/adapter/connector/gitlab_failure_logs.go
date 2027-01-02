@@ -53,7 +53,7 @@ func (g *GitLabConnector) FetchRunFailureLog(ctx context.Context, check delivery
 		if summary == "" {
 			summary = string(check.Status)
 		}
-		g.storeCachedFailureLog(cacheKey, ghFailureLogEntry{
+		g.storeCachedFailureLog(cacheKey, ciFailureLogEntry{
 			summary:  summary,
 			storedAt: g.now(),
 		})
@@ -79,8 +79,8 @@ func (g *GitLabConnector) FetchRunFailureLog(ctx context.Context, check delivery
 	summary := strings.Join(summaryParts, "; ")
 
 	limit := len(failedJobs)
-	if limit > maxGitHubFailedJobsToFetch {
-		limit = maxGitHubFailedJobsToFetch
+	if limit > maxCIFailedJobsToFetch {
+		limit = maxCIFailedJobsToFetch
 	}
 	perJobBudget := maxCIFailureLogBytes / limit
 	if perJobBudget < 1024 {
@@ -115,7 +115,7 @@ func (g *GitLabConnector) FetchRunFailureLog(ctx context.Context, check delivery
 		combinedLog = truncateUTF8(combinedLog, maxCIFailureLogBytes-20) + "\n... [truncated]"
 	}
 
-	g.storeCachedFailureLog(cacheKey, ghFailureLogEntry{
+	g.storeCachedFailureLog(cacheKey, ciFailureLogEntry{
 		summary:  summary,
 		logText:  combinedLog,
 		storedAt: g.now(),
@@ -141,30 +141,30 @@ func (g *GitLabConnector) downloadJobTrace(ctx context.Context, jobID int64) (st
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("gitlab job trace returned HTTP %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxGitHubJobLogDownloadBytes))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxCIJobLogDownloadBytes))
 	if err != nil {
 		return "", err
 	}
 	return string(raw), nil
 }
 
-func (g *GitLabConnector) getCachedFailureLog(key string) (ghFailureLogEntry, bool) {
+func (g *GitLabConnector) getCachedFailureLog(key string) (ciFailureLogEntry, bool) {
 	g.cacheMu.Lock()
 	defer g.cacheMu.Unlock()
 	if g.failureLogCache == nil {
-		return ghFailureLogEntry{}, false
+		return ciFailureLogEntry{}, false
 	}
 	ent, ok := g.failureLogCache[key]
 	return ent, ok
 }
 
-func (g *GitLabConnector) storeCachedFailureLog(key string, ent ghFailureLogEntry) {
+func (g *GitLabConnector) storeCachedFailureLog(key string, ent ciFailureLogEntry) {
 	g.cacheMu.Lock()
 	defer g.cacheMu.Unlock()
 	if g.failureLogCache == nil {
-		g.failureLogCache = make(map[string]ghFailureLogEntry, 16)
+		g.failureLogCache = make(map[string]ciFailureLogEntry, 16)
 	}
-	if _, exists := g.failureLogCache[key]; !exists && len(g.failureLogCache) >= maxGitHubFailureLogCacheEntries {
+	if _, exists := g.failureLogCache[key]; !exists && len(g.failureLogCache) >= maxCIFailureLogCacheEntries {
 		var oldestKey string
 		var oldestTime time.Time
 		for k, v := range g.failureLogCache {

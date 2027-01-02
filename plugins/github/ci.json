@@ -1,0 +1,33 @@
+{
+  "github-plugin": {
+    "paths": [
+      "scripts/verify-github-plugin.sh",
+      "scripts/check-coupling-absent.py",
+      "sdk/plugin/*",
+      "sdk/pluginmanifest/*",
+      "cmd/nerv-plugin/*",
+      "cmd/nerv-web/*",
+      "internal/adapter/pluginruntime/*",
+      "internal/adapter/connector/*",
+      "internal/adapter/web/*",
+      "internal/app/*webhook*",
+      "internal/app/*pr*",
+      "internal/app/*back*merge*",
+      "internal/app/*github*",
+      "internal/app/source_configuration*",
+      "internal/app/connectors*",
+      "internal/app/*approval*",
+      "internal/app/*package*",
+      "internal/app/*workspace*",
+      "internal/app/review_round4*",
+      "internal/port/*",
+      "clients/web/ui/test/github-plugin.cjs",
+      "clients/web/ui/test/package*.json",
+      "clients/web/ui/demo/ci-smoke.py",
+      "clients/web/ui/shell-ui/src/main/i18n/language.*.json",
+      "clients/web/ui/shell-ui/src/main/webapp/*"
+    ],
+    "script": "verify.sh",
+    "serial": true
+  }
+}

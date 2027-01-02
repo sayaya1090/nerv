@@ -101,7 +101,7 @@ func TestSecurityReviewRound2_ConnectorTaintOutboundReplaySSRFAndRedaction(t *te
 
 	// 4. Secure connector inbound MUST ALWAYS mark Feedback ExternalSourced=true and Issue Tainted=true!
 	t.Setenv("TEST_GH_WH_SECRET_R2", "gh_wh_r2")
-	ghSecConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghSecConn, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:             "sec-github",
 		Provider:         "github",
 		Repo:             "acme/private-core",
@@ -484,7 +484,7 @@ func TestSecurityReviewRound3_FailClosedPushCorruptReplayStoreAndEventTimestamp(
 		t.Fatal(err)
 	}
 	t.Setenv("TEST_GH_WH_SECRET_R3", "gh_wh_r3")
-	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghConn, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:             "sec-gh-r3",
 		Provider:         "github",
 		Repo:             "acme/private-core",

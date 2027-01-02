@@ -270,30 +270,71 @@ func TestBackMergeShortPollAndWake(t *testing.T) {
 	}
 	f.head = strings.Repeat("d", 40)
 	f.status = "ready"
-	event := `{"repository":{"full_name":"sayaya1090/nerv"},"action":"completed","workflow_run":{"path":".github/workflows/ci.yml","head_sha":"` + f.head + `","pull_requests":[{"number":1058,"head":{"ref":"release/v1","sha":"` + f.head + `"},"base":{"ref":"main"}}]}}`
-	for _, bad := range []string{strings.Replace(event, "main", "dev", 1), strings.Replace(event, "1058", "1059", 1), strings.Replace(event, "release/v1", "fork", 1), strings.Replace(event, f.head, r.BackMerge.HeadSHA, 1), strings.Replace(event, "ci.yml", "evil.yml", 1), strings.Replace(event, backRepo, "other/repo", 1)} {
-		s.wakeBackMerge(ctx, "gh", "workflow_run", []byte(bad))
+	event := port.BackMergeWake{Repository: backRepo, Workflow: "ci.yml", Revision: f.head,
+		Pulls: []port.PullRequestHint{{Number: 1058, Head: "release/v1", Revision: f.head, Base: "main"}}}
+	for _, mutate := range []func(*port.BackMergeWake){
+		func(h *port.BackMergeWake) { h.Pulls[0].Base = "dev" },
+		func(h *port.BackMergeWake) { h.Pulls[0].Number = 1059 },
+		func(h *port.BackMergeWake) { h.Pulls[0].Head = "fork" },
+		func(h *port.BackMergeWake) { h.Revision = r.BackMerge.HeadSHA },
+		func(h *port.BackMergeWake) { h.Workflow = "evil.yml" },
+		func(h *port.BackMergeWake) { h.Repository = "other/repo" },
+	} {
+		bad := event
+		bad.Pulls = []port.PullRequestHint{event.Pulls[0]}
+		mutate(&bad)
+		s.applyBackMergeWake(ctx, "gh", bad)
 	}
 	if f.reads != 4 {
 		t.Fatal("unbound callback", f.reads)
 	}
-	s.wakeBackMerge(ctx, "gh", "workflow_run", []byte(event))
+	s.applyBackMergeWake(ctx, "gh", event)
 	if m := readBackMergeRelease(t, s, r).BackMerge; m.HeadSHA != f.head || m.Status != "changed" || f.dispatch != 0 {
 		t.Fatal("new head not checked", m)
 	}
-	closed := `{"repository":{"full_name":"sayaya1090/nerv"},"action":"closed","pull_request":{"number":1058,"merged":true,"base":{"ref":"main"}}}`
-	s.wakeBackMerge(ctx, "gh", "pull_request", []byte(strings.Replace(closed, "true", "false", 1)))
+	closed := port.BackMergeWake{Repository: backRepo, Pulls: []port.PullRequestHint{{Number: 1058, Base: "main"}}}
+	// A closed but unmerged PR produces no hint.
+	if _, err := s.HandleExternalWebhook(ctx, "gh", map[string]string{"X-GitHub-Event": "pull_request"}, []byte(`{"repository":{"full_name":"sayaya1090/nerv"},"action":"closed","pull_request":{"number":1058,"merged":false,"base":{"ref":"main"}}}`)); err != nil {
+		t.Fatal(err)
+	}
 	if f.reads != 5 {
 		t.Fatal("closed without merge")
 	}
 	f.status = "merged"
-	s.wakeBackMerge(ctx, "gh", "pull_request", []byte(closed))
+	s.applyBackMergeWake(ctx, "gh", closed)
 	if m := readBackMergeRelease(t, s, r).BackMerge; m.Status != "verifying" || !m.Pending {
 		t.Fatal("unconfirmed merge", m)
 	}
 	f.reflected = true
-	s.wakeBackMerge(ctx, "gh", "pull_request", []byte(closed))
+	s.applyBackMergeWake(ctx, "gh", closed)
 	if got := readBackMergeRelease(t, s, r); got.State != delivery.ReleaseReleased || f.dispatch != 0 {
 		t.Fatal("not confirmed", got.BackMerge)
 	}
+}
+
+// Exercise the host's replay lease before waking the existing PR and Actions
+// path. Signature verification is covered separately with a real connector.
+func TestBackMergeWebhookRedelivery(t *testing.T) {
+	s, f, r := observeFixture(t, "ci_running", false)
+	f.status = "ready"
+	f.wake = port.BackMergeWake{Repository: backRepo, Review: true, Pulls: []port.PullRequestHint{{Number: 1058, Base: "main", Head: "release/v1", Revision: f.head}}}
+	body := []byte(`{"repository":{"full_name":"sayaya1090/nerv"},"pull_request":{"number":1058,"base":{"ref":"main"},"head":{"ref":"release/v1","sha":"` + f.head + `"}}}`)
+	h := map[string]string{"X-GitHub-Event": "pull_request_review", "X-GitHub-Delivery": "review-1"}
+	if _, err := s.HandleExternalWebhook(t.Context(), "gh", h, body); err != nil {
+		t.Fatal(err)
+	}
+	if f.dispatch != 1 || f.reads != 1 {
+		t.Fatalf("initial dispatch=%d reads=%d", f.dispatch, f.reads)
+	}
+	for _, id := range []string{"review-1", "review-2"} {
+		h["X-GitHub-Delivery"] = id
+		if _, err := s.HandleExternalWebhook(t.Context(), "gh", h, body); !errors.Is(err, ErrWebhookReplayDetected) {
+			t.Fatal(err)
+		}
+	}
+	m := readBackMergeRelease(t, s, r).BackMerge
+	if f.dispatch != 1 || f.reads != 1 || len(f.createdPRs) != 0 || m.PRNumber != 1058 || !m.Pending {
+		t.Fatalf("dispatch=%d reads=%d created=%d state=%+v", f.dispatch, f.reads, len(f.createdPRs), m)
+	}
+	t.Logf("dispatch=%d reads=%d created=%d PR=%d", f.dispatch, f.reads, len(f.createdPRs), m.PRNumber)
 }

@@ -2,7 +2,9 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -285,5 +287,53 @@ func TestStageRunnersScope(t *testing.T) {
 	p.WorkspaceID = "other"
 	if len(s.ApprovedStageRunners(p)) != 0 {
 		t.Fatal("foreign runner")
+	}
+}
+
+type stageProbe struct {
+	port.ExternalConnector
+	allowed bool
+	calls   int
+}
+
+func (p *stageProbe) Target() string         { return "owner/repo" }
+func (p *stageProbe) AllowsPublicPush() bool { return p.allowed }
+func (p *stageProbe) EndpointOrigin() string { return "https://example.org" }
+func (p *stageProbe) NewBackMergePreflight(context.Context) func(delivery.BackMergePolicy) error {
+	p.calls++
+	return func(policy delivery.BackMergePolicy) error {
+		if policy.Repo != p.Target() || policy.Base != "main" {
+			return errors.New("private")
+		}
+		return nil
+	}
+}
+
+func TestStageProbeCapability(t *testing.T) {
+	cfg := app.RuntimeConfigBundle{Projects: map[string]delivery.Project{"p": {CIConnector: "source", DefaultBranch: "main"}}, Connectors: map[string]port.ExternalConnector{}}
+	check := func(want string) {
+		t.Helper()
+		results := []stageResult{{ProjectID: "p"}, {ProjectID: "p"}}
+		probeStages(t.Context(), cfg, results)
+		for _, r := range results {
+			if len(r.Diagnostics) != 1 || r.Diagnostics[0].Code != want {
+				t.Fatal(r)
+			}
+		}
+	}
+	check("unsupported_provider")
+	p := new(stageProbe)
+	cfg.Connectors["source"] = p
+	check("connector_permission")
+	p.allowed = true
+	cfg.DeploymentTier = config.TierVPCPrivate
+	check("connector_permission")
+	if p.calls != 0 {
+		t.Fatal("unapproved probe")
+	}
+	cfg.DeploymentTier = ""
+	check("ok")
+	if p.calls != 1 {
+		t.Fatal(p.calls)
 	}
 }

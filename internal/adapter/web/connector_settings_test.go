@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -16,6 +17,11 @@ import (
 
 func TestWebSettingsToggleGitHubConnectorWriteAndAutoPR(t *testing.T) {
 	t.Parallel()
+	checkGitHubSettings(t, true)
+}
+
+func checkGitHubSettings(t *testing.T, native bool) {
+	t.Helper()
 	st, err := jsonl.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +70,10 @@ func TestWebSettingsToggleGitHubConnectorWriteAndAutoPR(t *testing.T) {
 	}
 
 	// 1. Enable allow_outbound_push + auto_pr on existing GitHub connector.
+	before, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	w1 := postSettings(map[string]any{
 		"deployment_tier": "hybrid-zones",
 		"integrations": []map[string]any{{
@@ -77,6 +87,25 @@ func TestWebSettingsToggleGitHubConnectorWriteAndAutoPR(t *testing.T) {
 			"auto_pr":             true,
 		}},
 	})
+	if !native {
+		if w1.Code != http.StatusBadRequest || !bytes.Contains(w1.Body.Bytes(), []byte("provider not installed")) {
+			t.Fatalf("unexpected missing provider response %d %s", w1.Code, w1.Body)
+		}
+		after, err := os.ReadFile(cfgPath)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("settings changed after rejection: %v", err)
+		}
+		for _, suffix := range []string{"", "/cases"} {
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8570/webhooks/github-nerv"+suffix, bytes.NewBufferString(`{"goal":"unconfigured"}`))
+			rec := httptest.NewRecorder()
+			s.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("unconfigured webhook %q: %d %s", suffix, rec.Code, rec.Body)
+			}
+		}
+		t.Log("PASS missing native settings unchanged and webhooks rejected")
+		return
+	}
 	if w1.Code != http.StatusOK {
 		t.Fatalf("expected 200 enabling allow_outbound_push+auto_pr, got %d: %s", w1.Code, w1.Body.String())
 	}

@@ -36,7 +36,7 @@ type GitLabConnector struct {
 	client          *http.Client
 	nowFn           func() time.Time
 	cacheMu         sync.Mutex
-	failureLogCache map[string]ghFailureLogEntry
+	failureLogCache map[string]ciFailureLogEntry
 }
 
 // NewGitLabConnector validates prof (`group/project` path and URL SSRF policy) and constructs a GitLabConnector.

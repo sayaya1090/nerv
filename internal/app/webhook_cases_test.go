@@ -50,7 +50,7 @@ func TestHandleExternalCaseWebhook_AuthScopeAndIdempotency(t *testing.T) {
 
 	t.Setenv("TEST_GHA_WH_SECRET", "whsec_gha_case_trigger")
 
-	ghSecure, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghSecure, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:             "github-nerv",
 		Provider:         "github",
 		Repo:             "acme/nerv",
@@ -62,7 +62,7 @@ func TestHandleExternalCaseWebhook_AuthScopeAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ghNoSecret, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghNoSecret, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:       "github-nosecret",
 		Provider:   "github",
 		Repo:       "acme/nerv",
@@ -73,7 +73,7 @@ func TestHandleExternalCaseWebhook_AuthScopeAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ghOpen, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghOpen, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:             "github-open",
 		Provider:         "github",
 		Repo:             "acme/public",

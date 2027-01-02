@@ -75,6 +75,11 @@ def select(paths, shared, previous=None):
         def matches(*patterns):
             return any(fnmatchcase(path, pattern) for pattern in patterns)
 
+        # A registered plugin with its own go.mod tests outside the root module.
+        if path.startswith("plugins/") and len(Path(path).parts) >= 3:
+            plugin = Path(*Path(path).parts[:2])
+            if (plugin / "go.mod").is_file() and (plugin / "ci.json").is_file():
+                continue
         if matches("go.mod", "go.sum", "internal/*", "cmd/*", "*.go"):
             directory = Path(path).parent
             if matches("go.mod", "go.sum") or not re.fullmatch(r"[a-zA-Z0-9_./-]+", str(directory)) or not any(directory.glob("*.go")):

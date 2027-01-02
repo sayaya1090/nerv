@@ -160,7 +160,7 @@ func (s *Service) HandleExternalCaseWebhook(
 	if scopedIdemKey != "" {
 		extraReplayKeys = append(extraReplayKeys, conn.Name()+":case-idem:"+scopedIdemKey)
 	}
-	commitReplay, abortReplay, err := s.beginWebhookReplayLeaseWithExtra(conn.Name(), headers, body, extraReplayKeys)
+	commitReplay, abortReplay, err := s.beginWebhookReplayLease(conn, headers, body, extraReplayKeys)
 	if err != nil {
 		return WebhookCaseTriggerResult{}, err
 	}

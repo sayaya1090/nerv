@@ -557,69 +557,33 @@ func (s *Service) backException(ctx context.Context, r delivery.Release) error {
 }
 
 // Authenticated events are wakeups only. Never accept a verdict from a webhook.
-func (s *Service) wakeBackMerge(ctx context.Context, name, event string, body []byte) {
-	type pull struct {
-		Number int
-		Merged bool
-		Head   struct{ SHA, Ref string }
-		Base   struct{ Ref string }
-	}
-	var payload struct {
-		Action     string
-		Repository struct {
-			FullName string `json:"full_name"`
-		}
-		PR  pull `json:"pull_request"`
-		Run struct {
-			ID   int64
-			Path string
-			SHA  string `json:"head_sha"`
-			PRs  []pull `json:"pull_requests"`
-		} `json:"workflow_run"`
-	}
-	if event != "workflow_run" && event != "pull_request_review" && event != "pull_request" {
-		return
-	}
-	if json.Unmarshal(body, &payload) != nil || payload.Repository.FullName == "" {
-		return
-	}
+func (s *Service) applyBackMergeWake(ctx context.Context, name string, hint port.BackMergeWake) {
 	rels, err := s.ListReleases(ctx, zone.Secure)
 	if err != nil {
 		return
 	}
 	for _, r := range rels {
 		m := r.BackMerge
-		if m == nil || r.State != delivery.ReleaseBackMerging || !gateMatches(r, *m) || m.Connector != name || m.Repo != payload.Repository.FullName {
+		if m == nil || r.State != delivery.ReleaseBackMerging || !gateMatches(r, *m) || m.Connector != name || m.Repo != hint.Repository {
 			continue
 		}
-		bound := func(p pull) bool {
-			return m.PRNumber > 0 && p.Number == m.PRNumber && p.Base.Ref == m.Base() && (p.Head.Ref == "" || p.Head.Ref == m.Branch)
-		}
-		match := func(p pull) bool {
-			return bound(p) && p.Head.SHA != "" && p.Head.SHA == m.HeadSHA
-		}
-		wake := false
-		switch event {
-		case "workflow_run":
-			if payload.Action != "completed" {
+		wake := hint.Workflow != "" && hint.Workflow == m.ActionFile() && m.Pending && m.RunID > 0 && hint.RunID == m.RunID
+		for _, p := range hint.Pulls {
+			if m.PRNumber <= 0 || p.Number != m.PRNumber || p.Base != m.Base() || (p.Head != "" && p.Head != m.Branch) {
 				continue
 			}
-			if payload.Run.Path == ".github/workflows/"+m.ActionFile() {
-				wake = m.Pending && m.RunID > 0 && payload.Run.ID == m.RunID
+			switch {
+			case hint.Workflow != "":
+				// CI can signal a changed head. Read it back before acting.
+				wake = wake || (hint.Workflow == m.CIFile() && delivery.ValidCommitRevision(hint.Revision) && p.Revision == hint.Revision)
+			case hint.Review:
+				wake = p.Revision != "" && p.Revision == m.HeadSHA
+			default:
+				wake = true
 			}
-			if payload.Run.Path == ".github/workflows/"+m.CIFile() && delivery.ValidCommitRevision(payload.Run.SHA) {
-				for _, p := range payload.Run.PRs {
-					// The payload is only a wake hint. Re-read the bound PR even
-					// when the release branch moved since our last observation.
-					if bound(p) && p.Head.SHA == payload.Run.SHA {
-						wake = true
-					}
-				}
+			if wake {
+				break
 			}
-		case "pull_request_review":
-			wake = match(payload.PR)
-		case "pull_request":
-			wake = bound(payload.PR) && (payload.Action == "synchronize" || payload.Action == "closed" && payload.PR.Merged)
 		}
 		if wake && !((m.Status == "run_failed" || m.Status == "dispatch_absent") && m.RetryAt > time.Now().Unix()) {
 			_ = s.stepBackMerge(ctx, r, true)

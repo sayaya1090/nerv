@@ -51,7 +51,7 @@ func setupSlowReleaseTestServer(t *testing.T, apiDelay time.Duration) (*web.Serv
 	}))
 
 	t.Setenv("TEST_GH_REL_CACHE_TOKEN", "ghs_rel_cache")
-	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghConn, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:       "gh-nerv",
 		Provider:   "github",
 		Zone:       zone.Secure,
