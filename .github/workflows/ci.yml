@@ -339,7 +339,9 @@ jobs:
 
       - name: Run Playwright console E2E regression suite
         working-directory: clients/web/ui/test
-        run: npm run test:e2e
+        env:
+          UI_AREAS: all
+        run: python3 ../../../../scripts/ci-e2e.py
       - name: Record staging tool versions for back-merge
         id: environment
         working-directory: .

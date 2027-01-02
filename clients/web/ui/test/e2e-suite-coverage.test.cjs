@@ -52,5 +52,5 @@ test('CASE-NERV-805: .github/workflows/ci.yml runs scoped PR and complete releas
   assert.match(prUiSection, /UI_AREAS: .*needs\.changes\.outputs\.ui_areas/);
   assert.match(prUiSection, /scripts\/ci-e2e\.py/);
   assert.match(consoleSmokeSection, /working-directory:\s*clients\/web\/ui\/test/, 'console-smoke must set working-directory to clients/web/ui/test');
-  assert.match(consoleSmokeSection, /npm run test:e2e/, 'console-smoke must run npm run test:e2e');
+  assert.match(consoleSmokeSection, /UI_AREAS: all\s+run: python3 .*scripts\/ci-e2e\.py/, 'console-smoke must run the full E2E list');
 });

@@ -4,6 +4,7 @@ import os
 import runpy
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -19,6 +20,28 @@ EXAMPLES = SDK | {"darwin-sandbox"}
 
 
 class Scope(unittest.TestCase):
+    def test_parallel_browser_failure_preserves_coverage(self):
+        runner = runpy.run_path(str(SCRIPT.with_name("ci-e2e.py")))
+        command = json.loads((SCRIPT.parents[1] / scope["PACKAGE"]).read_text())["scripts"]["test:e2e"]
+        names = runner["select"](command, set(runner["EXTRAS"]))
+        self.assertEqual(names, [part.strip().split()[1] for part in command.split("&&")])
+        barrier = threading.Barrier(2, timeout=5)
+        seen = []
+        lock = threading.Lock()
+
+        def execute(cmd, **kwargs):
+            with lock:
+                seen.append(cmd[1])
+                number = len(seen)
+            if number <= 2:
+                barrier.wait()
+            return subprocess.CompletedProcess(cmd, int(number == 1))
+
+        with tempfile.TemporaryDirectory() as root, patch("subprocess.run", execute), patch("builtins.print"):
+            with self.assertRaisesRegex(SystemExit, "Failed browser suites"):
+                runner["run_suites"](names, 2, Path(root))
+        self.assertCountEqual(seen, names)
+
     def test_browser_scope(self):
         runner = runpy.run_path(str(SCRIPT.with_name("ci-e2e.py")))
         command = json.loads((SCRIPT.parents[1] / scope["PACKAGE"]).read_text())["scripts"]["test:e2e"]

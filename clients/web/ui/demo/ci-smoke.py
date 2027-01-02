@@ -1,4 +1,5 @@
 """Prepare the locked Playwright install and serve the static demo for Chromium."""
+import concurrent.futures
 import functools
 import hashlib
 import os
@@ -61,6 +62,17 @@ def smoke():
     prepare()
     if os.environ.get("GITHUB_WORKFLOW") == "ci":
         browser_checks()
+        # Both consumers read the prepared assets. Package builds use isolated
+        # temp roots and must keep their own upgrade/restart phases in order.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            packages = pool.submit(package_checks)
+            demo_checks(demo, base)
+            packages.result()
+    else:
+        demo_checks(demo, base)
+
+
+def demo_checks(demo, base):
     with tempfile.TemporaryDirectory(prefix="nerv-demo-") as site:
         (Path(site) / base[1:]).symlink_to(demo, target_is_directory=True)
         handler = functools.partial(SimpleHTTPRequestHandler, directory=site)
@@ -75,8 +87,6 @@ def smoke():
             finally:
                 server.shutdown()
                 thread.join()
-    if os.environ.get("GITHUB_WORKFLOW") == "ci":
-        package_checks()
 
 
 def package_checks():

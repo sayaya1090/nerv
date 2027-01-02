@@ -101,6 +101,9 @@ touch browser
   assert.equal(mismatch.status, 1);
   assert.match(mismatch.stderr, /does not match GITHUB_SHA/);
   write("../../../scripts/verify-document-package.py", "pass");
+  const demoFailure = run(17, "ci", actions);
+  assert.equal(demoFailure.status, 17, demoFailure.stderr);
+  assert.match(demoFailure.stdout, /PASS package QA/);
   const passed = run(0, "ci", actions);
   assert.equal(passed.status, 0, passed.stderr);
   assert.ok(passed.stdout.includes("commit=checkout tree=candidate-tree run=https://github.com/fixture/project/actions/runs/42/attempts/2"));

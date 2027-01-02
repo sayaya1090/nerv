@@ -119,7 +119,15 @@ async function main() {
             if (typeof window.NervConsole?.setTheme === 'function') window.NervConsole.setTheme(theme);
             else document.documentElement.dataset.theme = theme;
           }, { lg, theme });
-          await page.waitForTimeout(120);
+          // Measure the settled layout, not an intermediate staggered card transform.
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const animations = document.getAnimations().filter(a =>
+              Number.isFinite(a.effect?.getComputedTiming().endTime) &&
+              a.effect.target?.closest?.('[data-seat-card], #seats-order-banner'));
+            await Promise.allSettled(animations.map(a => a.finished));
+          });
           const geo = await assertBannerGeometry(page, `${vp.name}/${lg}/${theme}`, vp.isDesktop);
           measurements.push({
             vp: vp.name, lg, theme,
