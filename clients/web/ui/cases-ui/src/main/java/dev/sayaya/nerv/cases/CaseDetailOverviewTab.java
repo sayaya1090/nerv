@@ -83,7 +83,8 @@ final class CaseDetailOverviewTab {
         metricsGrid.className = "case-metrics-grid";
         JSONObject progress = row.get("progress") == null ? null : row.get("progress").isObject();
         if (progress != null && !str(progress, "state").isEmpty()) {
-            String state = str(progress, "state");
+            String state = str(progress, "execution_state");
+            if (state.isEmpty()) state = str(progress, "state");
             String label = Labels.t("cases.progress." + state, state);
             int pos = (int) num(row, "queue_position");
             field(metricsGrid, Labels.t("cases.progress", "진행 상황"), label + (pos > 0 ? " #" + pos : ""));

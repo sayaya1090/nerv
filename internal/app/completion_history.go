@@ -474,19 +474,11 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 	// Only fully bound, reusable assessments share a writer. A waiter
 	// must revalidate the ledger even when it raced with a finished writer.
 	if key := audit.Fingerprint; key != "" {
-		for {
-			done := make(chan struct{})
-			active, loaded := s.completionLocks.LoadOrStore(key, done)
-			if !loaded {
-				defer func() { s.completionLocks.Delete(key); close(done) }()
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return port.Judgment{}, ctx.Err()
-			case <-active.(chan struct{}):
-			}
+		unlock, e := s.lockProof(ctx, key)
+		if e != nil {
+			return port.Judgment{}, e
 		}
+		defer unlock()
 		if !valid() {
 			return port.Judgment{}, failure
 		}

@@ -144,6 +144,34 @@ func (s *Service) checkStepTests(ctx context.Context, c *caseflow.Case, seat arc
 	if c.ID == "" || step == "" || cell.Path == "" {
 		return errors.New("테스트 미실행: 검증 대상 누락")
 	}
+	runID := fmt.Sprintf("%s-test-%x", c.ID, time.Now().UnixNano())
+	key := s.stepCheckKey(ctx, c, seat, source, cell, step, condition)
+	var seq int64
+	if key != "" {
+		unlock, e := s.lockProof(ctx, key)
+		if e != nil {
+			return e
+		}
+		defer unlock()
+		fresh, events, e := s.LoadCaseWithEvents(ctx, c.ID)
+		if e != nil {
+			return e
+		}
+		if len(events) == 0 || fresh.ExecutionGeneration != c.ExecutionGeneration || executionStop(fresh, events).State != "" || s.authorizeStepRunner(ctx, fresh, seat.RepoID, condition) != nil || s.stepCheckKey(ctx, fresh, seat, source, cell, step, condition) != key {
+			return errResumeChanged
+		}
+		if original := reusableStep(events, key, time.Now()); original != "" {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{RunID: runID, CaseID: c.ID, TaskID: step, SeatID: seat.SeatID, Zone: c.Zone, Delegate: "nerv", Mode: "step_test_reuse", Status: OutputStatusCompleted, Excerpt: fmt.Sprintf("runner=%s revision=%s reused_from=%s fingerprint=%s", id, revision, original, key)})
+		}
+		seq = events[len(events)-1].Seq
+		if e := s.saveStepReceipt(ctx, c, seq, stepReceipt{Key: key, Run: runID}); e != nil {
+			return e
+		}
+		seq++
+	}
 	checks, err := s.runners.RunTaskChecks(ctx, cell.Path, pact.Task{TaskID: step, Zone: cell.Zone, VerifyCmds: []pact.VerifyCmd{{RunnerID: id, Cwd: "."}}})
 	status := OutputStatusIncomplete
 	result := "미실행 또는 실행 증빙 누락"
@@ -163,11 +191,29 @@ func (s *Service) checkStepTests(ctx context.Context, c *caseflow.Case, seat arc
 		result = "통과 exit=0"
 	}
 	evidence := fmt.Sprintf("runner=%s repo=%s revision=%s %s", id, source.RepoID, revision, result)
-	if e := s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{RunID: fmt.Sprintf("%s-test-%x", c.ID, time.Now().UnixNano()), CaseID: c.ID, TaskID: step, SeatID: seat.SeatID, Zone: c.Zone, Delegate: "nerv", Mode: "step_test", Status: status, Excerpt: evidence}); e != nil {
+	if e := s.RecordCaseAgentOutput(c.Zone, CaseAgentOutputEntry{RunID: runID, CaseID: c.ID, TaskID: step, SeatID: seat.SeatID, Zone: c.Zone, Delegate: "nerv", Mode: "step_test", Status: status, Excerpt: evidence}); e != nil {
 		return fmt.Errorf("검증 증빙 저장 실패: %w", e)
 	}
 	if status != OutputStatusCompleted {
 		return errors.New(evidence)
+	}
+	if key != "" {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if s.authorizeStepRunner(ctx, c, seat.RepoID, condition) != nil {
+			return errResumeChanged
+		}
+		// Generated files in the disposable verification cell invalidate reuse.
+		// The command still ran on the requested revision.
+		if s.stepCheckKey(ctx, c, seat, source, cell, step, condition) != key {
+			fresh, events, e := s.LoadCaseWithEvents(ctx, c.ID)
+			if e == nil && len(events) > 0 && events[len(events)-1].Seq == seq && fresh.ExecutionGeneration == c.ExecutionGeneration && executionStop(fresh, events).State == "" {
+				return nil
+			}
+			return errResumeChanged
+		}
+		return s.saveStepReceipt(ctx, c, seq, stepReceipt{Key: key, Run: runID, Passed: true})
 	}
 	return nil
 }

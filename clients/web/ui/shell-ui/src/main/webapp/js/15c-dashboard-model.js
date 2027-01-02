@@ -226,13 +226,13 @@
 
       for (const [id, c] of cases) {
         const target = c.verification_target, meta = c.dashboard || {};
-        const progress = c.progress || {};
+        const progress = c.progress?.execution_state ? {...c.progress, state: c.progress.execution_state} : c.progress || {};
         if (progress.history) continue;
         const releaseRow = releases.get(target?.release_id);
         const upstream = releaseRow?.blocking_upstreams?.[target?.stage_id];
         const outputs = (c.output_statuses || c.recent_outputs || []).filter(o => visible(o) && o.case_id === id)
           .sort((a, b) => parseTime(b.created_at) - parseTime(a.created_at));
-        const active = (c.active_runs || []).find(r => visible(r) && (!r.case_id || r.case_id === id));
+        const active = !["blocked", "decision", "finished"].includes(progress.state) && (c.active_runs || []).find(r => visible(r) && (!r.case_id || r.case_id === id));
         const recent = outputs[0];
         const at = parseTime(active?.updated_at || active?.started_at || recent?.created_at || meta.last_at);
         const failed = recent && ["failed", "interrupted", "incomplete"].includes(recent.status);

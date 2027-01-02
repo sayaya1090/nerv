@@ -68,12 +68,13 @@ final class InboxDecisionContextRenderer {
     static void renderDecisionContextBrief(HTMLElement parent, JSONObject ctxObj, String kind) {
         if (ctxObj == null) return;
         JSONObject relObj = obj(ctxObj, "release");
+        JSONObject progress = obj(ctxObj, "progress");
         String caseDetails = str(ctxObj, "case_details").trim();
         List<JSONValue> todos = values(ctxObj, "todos");
         List<JSONValue> prs = values(ctxObj, "pull_requests");
         List<JSONValue> protectedPaths = values(ctxObj, "protected_paths");
         String latestSummary = str(ctxObj, "latest_summary").trim();
-        if (relObj == null && caseDetails.isEmpty() && todos.isEmpty() && prs.isEmpty()
+        if (progress == null && relObj == null && caseDetails.isEmpty() && todos.isEmpty() && prs.isEmpty()
                 && protectedPaths.isEmpty() && latestSummary.isEmpty()) {
             return;
         }
@@ -87,6 +88,17 @@ final class InboxDecisionContextRenderer {
         Icons.inline(titleWrap, Icons.COMPASS_DRAFTING);
         titleWrap.appendChild(DomGlobal.document.createTextNode(Labels.t("inbox.ctx.title", "승인 컨텍스트 브리핑")));
 
+        if (progress != null) {
+            String status = str(progress, "execution_state");
+            if (status.isEmpty()) status = str(progress, "state");
+            if (!status.isEmpty()) {
+                add(brief, "div", Labels.t("cases.progress." + status, status));
+                for (String key : new String[]{"reason", "owner", "next"}) {
+                    String value = str(progress, key);
+                    if (!value.isEmpty()) add(brief, "div", Labels.t("cases.progress." + key, key) + " · " + value);
+                }
+            }
+        }
         if (!caseDetails.isEmpty() || !latestSummary.isEmpty() || !prs.isEmpty()) {
             HTMLDetailsElement preview = (HTMLDetailsElement) DomGlobal.document.createElement("details");
             preview.className = "inbox-inline-preview";
