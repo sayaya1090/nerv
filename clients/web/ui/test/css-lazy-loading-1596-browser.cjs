@@ -54,6 +54,7 @@ async function main() {
     deduplication: null,
     loadFailureRetry: null,
     permissionRevokeCleanup: null,
+    staleI18nGenerationRace: null,
   };
 
   try {
@@ -261,6 +262,88 @@ async function main() {
       assert.equal(permRes.reloadedAfterReenable, true);
       assert.equal(seatsCssRequestsAfterDisable, 1, 'only 1 request expected (after re-enable, 0 while disabled)');
       report.permissionRevokeCleanup = { ...permRes, seatsCssRequestsAfterDisable };
+      await ctx.close();
+    }
+
+    // 5. Stale delayed i18n race after disable -> re-enable must mount 1 CSS link & apply real styles
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
+      const page = await ctx.newPage();
+      const pageErrors = [];
+      page.on('pageerror', (e) => pageErrors.push(e.message));
+
+      let holdFirstI18n = true;
+      let releaseFirstI18n = null;
+      const firstI18nArrived = new Promise((resolve) => {
+        page.route('**/packages/seats/i18n.*.json*', async (route) => {
+          if (holdFirstI18n) {
+            holdFirstI18n = false;
+            resolve();
+            await new Promise((r) => { releaseFirstI18n = r; });
+            return route.fulfill({ status: 200, contentType: 'application/json', body: '{"seats.stale_test":"old"}' });
+          }
+          return route.fulfill({ status: 200, contentType: 'application/json', body: '{"seats.fresh_test":"new"}' });
+        });
+      });
+
+      await page.goto(url + '/dashboard', { waitUntil: 'domcontentloaded' });
+      await enterDemo(page);
+      await page.locator('#nerv-view[data-screen="dashboard"]').waitFor({ timeout: 12000 });
+
+      // Start seats load (CSS succeeds quickly, i18n is held)
+      await page.evaluate(() => {
+        window.__p0Seats = window.NervPackageLoader.ensureFeaturePackage('seats');
+      });
+      await firstI18nArrived;
+      await page.waitForFunction(() => document.head.querySelectorAll('link[data-nerv-pkg-css="seats"][data-loaded="1"]').length === 1);
+
+      // Disable seats while i18n is still in flight -> removes CSS link & bumps generation
+      const linksAfterDisable = await page.evaluate(() => {
+        window.NervExtensions.setPluginEnabled('seats', false);
+        return document.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length;
+      });
+      assert.equal(linksAfterDisable, 0, 'disable must remove seats CSS link');
+
+      // Release delayed old i18n response & await old promise
+      releaseFirstI18n();
+      const afterStaleSettle = await page.evaluate(async () => {
+        const r0 = await window.__p0Seats;
+        return {
+          r0,
+          linkCount: document.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length,
+          loadedIds: window.NervPackageLoader.getMetrics().loadedIds,
+        };
+      });
+      assert.equal(afterStaleSettle.r0.skipped, true, 'stale load must resolve as skipped/unloaded');
+      assert.equal(afterStaleSettle.linkCount, 0, 'stale i18n must not leave any seats CSS link');
+      assert.equal(afterStaleSettle.loadedIds.includes('seats'), false, 'stale i18n must not mark seats loaded');
+
+      // Re-enable seats and ensureFeaturePackage -> must NOT dedupe with 0 links; must load 1 link & apply styles
+      const afterReenable = await page.evaluate(async () => {
+        window.NervExtensions.setPluginEnabled('seats', true);
+        const r1 = await window.NervPackageLoader.ensureFeaturePackage('seats');
+        const links = Array.from(document.head.querySelectorAll('link[data-nerv-pkg-css="seats"][data-loaded="1"]'));
+        const rulesCount = links[0] && links[0].sheet ? links[0].sheet.cssRules.length : 0;
+        // Probe a rule from 26-companions-workloads.css (inside packages/seats/bundle.css)
+        const probe = document.createElement('div');
+        probe.className = 'seat-hub-kpi-grid';
+        document.body.appendChild(probe);
+        const computedDisplay = getComputedStyle(probe).display;
+        probe.remove();
+        return {
+          r1,
+          linkCount: links.length,
+          rulesCount,
+          computedDisplay,
+        };
+      });
+      assert.equal(afterReenable.r1.loaded, true);
+      assert.equal(afterReenable.r1.deduped, false, 're-enabled seats must reload CSS, not return deduped:true');
+      assert.equal(afterReenable.linkCount, 1, 're-enabled seats must have exactly 1 loaded CSS link');
+      assert.ok(afterReenable.rulesCount > 0, `re-enabled seats stylesheet must have active CSS rules (got ${afterReenable.rulesCount})`);
+      assert.equal(afterReenable.computedDisplay, 'grid', `expected .seat-hub-kpi-grid display:grid from seats bundle.css (got ${afterReenable.computedDisplay})`);
+      assert.deepEqual(pageErrors, [], `stale race pageErrors=${JSON.stringify(pageErrors)}`);
+      report.staleI18nGenerationRace = { linksAfterDisable, afterStaleSettle, afterReenable };
       await ctx.close();
     }
 

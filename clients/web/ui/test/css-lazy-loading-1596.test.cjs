@@ -10,8 +10,22 @@ const webappDir = path.join(uiRoot, 'shell-ui/src/main/webapp');
 const regSrc = fs.readFileSync(path.join(webappDir, 'js/01b-ui-extension-registry.js'), 'utf8');
 const loaderSrc = fs.readFileSync(path.join(webappDir, 'js/01c-package-bundle-loader.js'), 'utf8');
 const navSrc = fs.readFileSync(path.join(webappDir, 'js/05-core-routing-nav.js'), 'utf8');
+const consoleJsSrc = fs.readFileSync(path.join(webappDir, 'console.js'), 'utf8');
+const manifestJson = JSON.parse(fs.readFileSync(path.join(webappDir, 'packages/manifest.json'), 'utf8'));
 
-function createLoaderHarness({ failOnceFor = new Set() } = {}) {
+function buildBuiltinManifestFromJson(manifest) {
+  const out = {};
+  for (const [id, entry] of Object.entries(manifest.packages || {})) {
+    if (!entry || (!entry.css_path && !entry.bundle_path)) continue;
+    const spec = {};
+    if (entry.css_path) spec.css_path = entry.css_path;
+    if (entry.bundle_path) spec.bundle_path = entry.bundle_path;
+    out[id] = spec;
+  }
+  return Object.freeze(out);
+}
+
+function createLoaderHarness({ failOnceFor = new Set(), customFetch = null } = {}) {
   const headChildren = [];
   const cssRequests = [];
   const failedOnce = new Set();
@@ -31,6 +45,10 @@ function createLoaderHarness({ failOnceFor = new Set() } = {}) {
   const doc = {
     head: {
       querySelector(sel) {
+        const mCssLoaded = sel.match(/link\[data-nerv-pkg-css="([^"]+)"\]\[data-loaded="1"\]/);
+        if (mCssLoaded) {
+          return headChildren.find((n) => n.tagName === 'LINK' && n.dataset.nervPkgCss === mCssLoaded[1] && n.dataset.loaded === '1') || null;
+        }
         const mCss = sel.match(/link\[data-nerv-pkg-css="([^"]+)"\]/);
         if (mCss) {
           return headChildren.find((n) => n.tagName === 'LINK' && n.dataset.nervPkgCss === mCss[1]) || null;
@@ -40,6 +58,13 @@ function createLoaderHarness({ failOnceFor = new Set() } = {}) {
           return headChildren.find((n) => n.tagName === 'SCRIPT' && n.dataset.nervPkgJs === mJs[1]) || null;
         }
         return null;
+      },
+      querySelectorAll(sel) {
+        const mCss = sel.match(/link\[data-nerv-pkg-css="([^"]+)"\]/);
+        if (mCss) {
+          return headChildren.filter((n) => n.tagName === 'LINK' && n.dataset.nervPkgCss === mCss[1]);
+        }
+        return [];
       },
       append(node) {
         headChildren.push(node);
@@ -71,7 +96,8 @@ function createLoaderHarness({ failOnceFor = new Set() } = {}) {
     BASE: '',
     lang: 'ko',
     labels: {},
-    fetch: async () => ({ ok: false, status: 404 }),
+    __nervBuiltinPackageManifest: buildBuiltinManifestFromJson(manifestJson),
+    fetch: customFetch || (async () => ({ ok: false, status: 404 })),
     queueMicrotask,
     Promise,
     Map,
@@ -83,6 +109,7 @@ function createLoaderHarness({ failOnceFor = new Set() } = {}) {
   };
   sandbox.globalThis = sandbox;
   sandbox.window.document = doc;
+  sandbox.window.__nervBuiltinPackageManifest = sandbox.__nervBuiltinPackageManifest;
   vm.createContext(sandbox);
   vm.runInContext(regSrc + '\n' + loaderSrc + '\nglobalThis.__R = NervExtensionRegistry; globalThis.__L = NervPackageLoader;', sandbox);
 
@@ -90,31 +117,38 @@ function createLoaderHarness({ failOnceFor = new Set() } = {}) {
     R: sandbox.__R,
     L: sandbox.__L,
     doc,
+    sandbox,
     headChildren,
     cssRequests,
   };
 }
 
-test('CASE-NERV-1596: core console.css <= 400,000B and split feature CSS packages exist in manifest', () => {
+test('CASE-NERV-1596: core console.css <= 400,000B, manifest single source of truth, no direct /packages/dashboard/ in registry', () => {
   const coreCssBytes = fs.statSync(path.join(webappDir, 'console.css')).size;
   assert.ok(coreCssBytes <= 400000, `console.css must be <= 400,000B (got ${coreCssBytes}B)`);
   assert.ok(coreCssBytes < 450000, `console.css must be < 450,000B existing CI budget (got ${coreCssBytes}B)`);
+  assert.equal(regSrc.includes('/packages/dashboard/'), false, '01b-ui-extension-registry.js must not hardcode /packages/dashboard/');
+  assert.match(consoleJsSrc, /globalThis\.__nervBuiltinPackageManifest\s*=/, 'console.js must include generated builtin package manifest');
 
-  const manifest = JSON.parse(fs.readFileSync(path.join(webappDir, 'packages/manifest.json'), 'utf8'));
   for (const pkgId of ['dashboard', 'cost', 'seats', 'agents', 'cases', 'releases']) {
-    const entry = manifest.packages[pkgId];
+    const entry = manifestJson.packages[pkgId];
     assert.ok(entry, `manifest.packages.${pkgId} must exist`);
     assert.ok(entry.css_bytes > 0, `manifest.packages.${pkgId}.css_bytes must be > 0`);
     const bundlePath = path.join(webappDir, 'packages', pkgId, 'bundle.css');
     assert.equal(fs.existsSync(bundlePath), true, `${bundlePath} must exist`);
     assert.equal(fs.statSync(bundlePath).size, entry.css_bytes, `${pkgId} bundle.css size must match manifest`);
   }
+
+  const { R } = createLoaderHarness();
+  assert.equal(R.getPackageSpec('dashboard')?.css_path, '/packages/dashboard/bundle.css');
+  assert.equal(R.getPackageSpec('seats')?.css_path, '/packages/seats/bundle.css');
+  assert.equal(R.getPackageSpec('agents')?.css_path, '/packages/agents/bundle.css');
+  assert.equal(R.getPackageSpec('cost')?.css_path, '/packages/cost/bundle.css');
 });
 
 test('CASE-NERV-1596: direct entry + concurrent deduplication + route round-trip (0 duplicate CSS requests)', async () => {
   const { L, doc, cssRequests } = createLoaderHarness();
 
-  // Direct cold-start on /cost with concurrent calls (single-flight deduplication)
   const [r1, r2] = await Promise.all([
     L.ensureFeaturePackage('cost'),
     L.ensureFeaturePackage('cost'),
@@ -123,7 +157,6 @@ test('CASE-NERV-1596: direct entry + concurrent deduplication + route round-trip
   assert.equal(r2.loaded, true);
   assert.equal(cssRequests.filter((r) => r.id === 'cost').length, 1, 'concurrent /cost loads must issue exactly 1 CSS request');
 
-  // Route round-trip: /cost -> /dashboard -> /companions (seats+agents) -> /releases -> /cost
   await L.ensureFeaturePackage('dashboard');
   await L.ensureFeaturePackage('seats');
   await L.ensureFeaturePackage('agents');
@@ -131,7 +164,6 @@ test('CASE-NERV-1596: direct entry + concurrent deduplication + route round-trip
   const revisit = await L.ensureFeaturePackage('cost');
   assert.equal(revisit.deduped, true, 'revisiting /cost must be deduped');
 
-  // Verify exactly 1 CSS request per split package and 1 <link> per package in document.head
   for (const id of ['cost', 'dashboard', 'seats', 'agents', 'releases']) {
     assert.equal(cssRequests.filter((r) => r.id === id).length, 1, `${id} must have 0 duplicate CSS requests`);
     const link = doc.head.querySelector(`link[data-nerv-pkg-css="${id}"]`);
@@ -146,12 +178,10 @@ test('CASE-NERV-1596: direct entry + concurrent deduplication + route round-trip
 test('CASE-NERV-1596: CSS load failure cleans up <link> and retry succeeds cleanly', async () => {
   const { L, doc, cssRequests } = createLoaderHarness({ failOnceFor: new Set(['dashboard', 'cost']) });
 
-  // 1st attempt on dashboard fails
   await assert.rejects(() => L.ensureFeaturePackage('dashboard'), /Failed to load CSS package for dashboard/);
   assert.equal(doc.head.querySelector('link[data-nerv-pkg-css="dashboard"]'), null, 'failed dashboard <link> must be removed');
   assert.equal(L.getMetrics().failures, 1);
 
-  // 2nd attempt (retry) succeeds
   const retryDash = await L.ensureFeaturePackage('dashboard');
   assert.equal(retryDash.loaded, true);
   assert.equal(retryDash.deduped, false);
@@ -159,7 +189,6 @@ test('CASE-NERV-1596: CSS load failure cleans up <link> and retry succeeds clean
   assert.ok(dashLink && dashLink.dataset.loaded === '1', 'retried dashboard <link> must be loaded');
   assert.equal(cssRequests.filter((r) => r.id === 'dashboard').length, 2, 'dashboard should have 1 failed + 1 succeeded request');
 
-  // Same for /cost
   await assert.rejects(() => L.ensureFeaturePackage('cost'), /Failed to load CSS package for cost/);
   assert.equal(doc.head.querySelector('link[data-nerv-pkg-css="cost"]'), null, 'failed cost <link> must be removed');
   const retryCost = await L.ensureFeaturePackage('cost');
@@ -167,39 +196,104 @@ test('CASE-NERV-1596: CSS load failure cleans up <link> and retry succeeds clean
   assert.ok(doc.head.querySelector('link[data-nerv-pkg-css="cost"]')?.dataset.loaded === '1');
 });
 
-test('CASE-NERV-1596: permission change / disable unloads CSS <link> and blocks reload until re-authorized', async () => {
-  const { R, L, doc, cssRequests } = createLoaderHarness();
+test('CASE-NERV-1596: stale delayed i18n completion after disable/revoke/unregister cannot restore loaded state or delete newer in-flight request', async () => {
+  const deferredFetches = [];
+  const { R, L, doc, sandbox } = createLoaderHarness({
+    customFetch: () => new Promise((resolve) => {
+      deferredFetches.push(resolve);
+    }),
+  });
 
-  // Load cost package while authorized
-  await L.ensureFeaturePackage('cost');
-  assert.ok(doc.head.querySelector('link[data-nerv-pkg-css="cost"]'), 'cost CSS should be mounted initially');
+  // 1. Start gen 0 load for seats: CSS completes immediately, i18n stays pending
+  const p0 = L.ensureFeaturePackage('seats');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(doc.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length, 1, 'gen 0 CSS link should be mounted');
+  assert.equal(deferredFetches.length, 1, 'gen 0 i18n fetch should be in flight');
 
-  // Simulate permission/enabled revocation via setPluginEnabled + unloadFeaturePackage
-  R.setPluginEnabled('cost', false);
-  L.unloadFeaturePackage('cost');
+  // 2. Disable seats while i18n is still pending -> subscriber unloads CSS link & bumps generation
+  R.setPluginEnabled('seats', false);
+  assert.equal(doc.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length, 0, 'disable must remove seats CSS link');
 
-  assert.equal(doc.head.querySelector('link[data-nerv-pkg-css="cost"]'), null, 'revoked cost CSS <link> must be removed');
-  assert.ok(L.getMetrics().unloads >= 1, 'unload metric must increment');
+  // 3. Old gen 0 i18n resolves LATE
+  deferredFetches.shift()({ ok: true, status: 200, json: async () => ({ 'seats.stale': 'gen0' }) });
+  const r0 = await p0;
+  assert.equal(r0.skipped, true);
+  assert.equal(r0.reason, 'unloaded');
+  assert.equal(sandbox.labels['seats.stale'], undefined, 'stale gen 0 i18n must not pollute labels');
+  assert.equal(L.getMetrics().loadedIds.includes('seats'), false, 'stale gen 0 must not restore seats in loadedFeatures');
+  assert.equal(doc.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length, 0, 'CSS link must still be 0');
 
-  // Subsequent load attempt while disabled must be skipped without requesting CSS
-  const skipped = await L.ensureFeaturePackage('cost');
-  assert.equal(skipped.skipped, true);
-  assert.equal(skipped.reason, 'disabled');
-  assert.equal(cssRequests.filter((r) => r.id === 'cost').length, 1, 'must not request CSS while disabled');
+  // 4. Re-enable seats -> must NOT return deduped:true with 0 links; must reload 1 CSS link
+  R.setPluginEnabled('seats', true);
+  const p1 = L.ensureFeaturePackage('seats');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(deferredFetches.length, 1, 'gen 1 must issue fresh i18n fetch');
+  deferredFetches.shift()({ ok: true, status: 200, json: async () => ({ 'seats.fresh': 'gen1' }) });
+  const r1 = await p1;
+  assert.equal(r1.loaded, true);
+  assert.equal(r1.deduped, false, 're-enabled seats must actually reload CSS, not dedupe');
+  assert.equal(doc.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length, 1, 're-enabled seats must have 1 CSS link');
+  assert.equal(sandbox.labels['seats.fresh'], 'gen1');
 
-  // Re-enable -> loads cleanly again
-  R.setPluginEnabled('cost', true);
-  const reloaded = await L.ensureFeaturePackage('cost');
-  assert.equal(reloaded.loaded, true);
-  assert.ok(doc.head.querySelector('link[data-nerv-pkg-css="cost"]')?.dataset.loaded === '1');
+  // 5. Old/new request inversion: gen 2 starts, revoked via host manifest, re-authorized, gen 3 starts,
+  //    then gen 2 resolves BEFORE gen 3 -> gen 2 must NOT delete gen 3's in-flight entry!
+  R.applyHostPackageManifest({
+    features: [{ id: 'seats', effective_state: 'disabled' }],
+  });
+  assert.equal(doc.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length, 0, 'manifest revoke must remove seats CSS link');
+  R.applyHostPackageManifest({
+    features: [{ id: 'seats', effective_state: 'enabled' }],
+  });
 
-  // Host manifest permission revocation (unauthorized): exclude 'cost' from hostAllowedIds
-  R.applyHostPackageManifest({ packages: [{ id: 'dashboard', enabled: true, package: { css_path: '/packages/dashboard/bundle.css' } }] });
-  L.unloadFeaturePackage('cost');
-  assert.equal(doc.head.querySelector('link[data-nerv-pkg-css="cost"]'), null, 'unauthorized cost CSS <link> must be removed');
-  const unauth = await L.ensureFeaturePackage('cost');
-  assert.equal(unauth.skipped, true);
-  assert.equal(unauth.reason, 'unauthorized');
+  const p2 = L.ensureFeaturePackage('seats');
+  await new Promise((r) => setTimeout(r, 0));
+  const resolveGen2 = deferredFetches.shift();
+  assert.ok(resolveGen2, 'gen 2 i18n fetch started');
+
+  // Revoke while gen 2 is in flight, then re-authorize and start gen 3 BEFORE gen 2 finishes
+  R.applyHostPackageManifest({
+    features: [{ id: 'dashboard', effective_state: 'enabled' }, { id: 'seats', effective_state: 'blocked' }],
+  });
+  assert.equal(doc.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length, 0);
+  R.applyHostPackageManifest({
+    features: [{ id: 'dashboard', effective_state: 'enabled' }, { id: 'seats', effective_state: 'enabled' }],
+  });
+
+  const p3 = L.ensureFeaturePackage('seats');
+  await new Promise((r) => setTimeout(r, 0));
+  const resolveGen3 = deferredFetches.shift();
+  assert.ok(resolveGen3, 'gen 3 i18n fetch started');
+
+  // Resolve stale gen 2 WHILE gen 3 is still in flight
+  resolveGen2({ ok: true, status: 200, json: async () => ({ 'seats.inv': 'stale-gen2' }) });
+  const r2 = await p2;
+  assert.equal(r2.skipped, true);
+  assert.equal(sandbox.labels['seats.inv'], undefined, 'inverted stale gen 2 must not overwrite labels');
+
+  // Concurrent call during gen 3 must still dedupe onto gen 3 (gen 2 must NOT have deleted gen 3's inFlight!)
+  const dedupedBefore = L.getMetrics().deduped;
+  const p3Dup = L.ensureFeaturePackage('seats');
+  assert.ok(L.getMetrics().deduped > dedupedBefore, 'gen 3 inFlight must remain intact after stale gen 2 settles');
+
+  resolveGen3({ ok: true, status: 200, json: async () => ({ 'seats.inv': 'fresh-gen3' }) });
+  const [r3, r3Dup] = await Promise.all([p3, p3Dup]);
+  assert.equal(r3.loaded, true);
+  assert.equal(r3Dup.loaded, true);
+  assert.equal(sandbox.labels['seats.inv'], 'fresh-gen3');
+  assert.equal(doc.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length, 1, 'exactly 1 CSS link after gen 3');
+
+  // 6. Unregister mid-flight cleanup
+  L.unloadFeaturePackage('seats');
+  const p4 = L.ensureFeaturePackage('seats');
+  await new Promise((r) => setTimeout(r, 0));
+  const resolveGen4 = deferredFetches.shift();
+  R.unregisterPlugin('seats');
+  assert.equal(doc.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length, 0, 'unregister must remove CSS link');
+  resolveGen4({ ok: true, status: 200, json: async () => ({ 'seats.unreg': 'bad' }) });
+  const r4 = await p4;
+  assert.equal(r4.skipped, true);
+  assert.equal(sandbox.labels['seats.unreg'], undefined);
+  assert.equal(doc.head.querySelectorAll('link[data-nerv-pkg-css="seats"]').length, 0);
 });
 
 test('CASE-NERV-1596: routing awaits feature CSS package before first paint (FOUC guard)', () => {

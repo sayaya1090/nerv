@@ -6,6 +6,7 @@
   const NervPackageLoader = (() => {
     const loadedFeatures = new Map(); // id -> { cssLoaded, jsLoaded, i18nLang, cleanups: Set<Function> }
     const inFlight = new Map();       // key -> Promise
+    const generations = new Map();    // id -> monotonic generation counter (bumped on unload/revoke)
     const metrics = {
       loads: 0,
       cssLoads: 0,
@@ -16,6 +17,14 @@
       failures: 0,
       unloads: 0
     };
+
+    function getGeneration(id) {
+      return generations.get(id) || 0;
+    }
+
+    function isCurrentGeneration(id, gen) {
+      return getGeneration(id) === gen;
+    }
 
     function validateSameOriginPath(raw) {
       if (typeof NervExtensionRegistry !== "undefined" && typeof NervExtensionRegistry.isSafeSameOriginPath === "function") {
@@ -46,7 +55,7 @@
       return basePrefix + relPath;
     }
 
-    function loadCssOnce(id, cssPath) {
+    function loadCssOnce(id, cssPath, gen = getGeneration(id)) {
       if (!validateSameOriginPath(cssPath)) {
         return Promise.reject(new Error(`Rejected external CSS path for ${id}: ${cssPath}`));
       }
@@ -65,30 +74,42 @@
       if (typeof document === "undefined" || !document.head) {
         return Promise.resolve({ skipped: true });
       }
-      const p = new Promise((resolve, reject) => {
-        const link = existing || document.createElement("link");
+      let p;
+      p = new Promise((resolve, reject) => {
+        const link = document.createElement("link");
         link.rel = "stylesheet";
         link.dataset.nervPkgCss = id;
+        link.dataset.nervPkgGen = String(gen);
         link.href = withBase(cssPath);
         link.onload = () => {
+          if (inFlight.get(key) === p) inFlight.delete(key);
+          if (!isCurrentGeneration(id, gen)) {
+            link.remove();
+            resolve({ skipped: true, stale: true });
+            return;
+          }
           link.dataset.loaded = "1";
           metrics.cssLoads++;
-          inFlight.delete(key);
           resolve({ loaded: true });
         };
         link.onerror = () => {
           link.remove();
+          if (inFlight.get(key) === p) inFlight.delete(key);
+          if (!isCurrentGeneration(id, gen)) {
+            resolve({ skipped: true, stale: true });
+            return;
+          }
           metrics.failures++;
-          inFlight.delete(key);
           reject(new Error(`Failed to load CSS package for ${id}: ${cssPath}`));
         };
-        if (!existing) document.head.append(link);
+        if (existing) existing.remove();
+        document.head.append(link);
       });
       inFlight.set(key, p);
       return p;
     }
 
-    function loadJsOnce(id, jsPath) {
+    function loadJsOnce(id, jsPath, gen = getGeneration(id)) {
       if (!validateSameOriginPath(jsPath)) {
         return Promise.reject(new Error(`Rejected external JS path for ${id}: ${jsPath}`));
       }
@@ -107,29 +128,41 @@
       if (typeof document === "undefined" || !document.head) {
         return Promise.resolve({ skipped: true });
       }
-      const p = new Promise((resolve, reject) => {
-        const script = existing || document.createElement("script");
+      let p;
+      p = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
         script.dataset.nervPkgJs = id;
+        script.dataset.nervPkgGen = String(gen);
         script.src = withBase(jsPath);
         script.onload = () => {
+          if (inFlight.get(key) === p) inFlight.delete(key);
+          if (!isCurrentGeneration(id, gen)) {
+            script.remove();
+            resolve({ skipped: true, stale: true });
+            return;
+          }
           script.dataset.loaded = "1";
           metrics.jsLoads++;
-          inFlight.delete(key);
           resolve({ loaded: true });
         };
         script.onerror = () => {
           script.remove();
+          if (inFlight.get(key) === p) inFlight.delete(key);
+          if (!isCurrentGeneration(id, gen)) {
+            resolve({ skipped: true, stale: true });
+            return;
+          }
           metrics.failures++;
-          inFlight.delete(key);
           reject(new Error(`Failed to load JS package for ${id}: ${jsPath}`));
         };
-        if (!existing) document.head.append(script);
+        if (existing) existing.remove();
+        document.head.append(script);
       });
       inFlight.set(key, p);
       return p;
     }
 
-    function loadI18nOnce(id, templatePath, locale) {
+    function loadI18nOnce(id, templatePath, locale, gen = getGeneration(id)) {
       const targetLang = String(locale || (typeof lang === "string" ? lang : "ko") || "ko");
       const i18nPath = String(templatePath || "").replace("{lang}", encodeURIComponent(targetLang));
       if (!validateSameOriginPath(i18nPath)) {
@@ -148,13 +181,18 @@
       if (typeof fetch !== "function") {
         return Promise.resolve({ skipped: true });
       }
-      const p = fetch(withBase(i18nPath), { credentials: "omit", cache: "no-store" })
+      let p;
+      p = fetch(withBase(i18nPath), { credentials: "omit", cache: "no-store" })
         .then(res => {
           if (res.status === 404) return null; // Legacy server without split i18n bundle
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return res.json();
         })
         .then(json => {
+          if (inFlight.get(key) === p) inFlight.delete(key);
+          if (!isCurrentGeneration(id, gen)) {
+            return { skipped: true, stale: true };
+          }
           if (json && typeof json === "object") {
             if (typeof labels !== "undefined" && labels && typeof labels === "object") {
               Object.assign(labels, json);
@@ -167,12 +205,14 @@
           const cur = loadedFeatures.get(id) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
           cur.i18nLang = targetLang;
           loadedFeatures.set(id, cur);
-          inFlight.delete(key);
           return { loaded: Boolean(json) };
         })
         .catch(err => {
+          if (inFlight.get(key) === p) inFlight.delete(key);
+          if (!isCurrentGeneration(id, gen)) {
+            return { skipped: true, stale: true };
+          }
           metrics.failures++;
-          inFlight.delete(key);
           throw err;
         });
       inFlight.set(key, p);
@@ -191,7 +231,10 @@
 
       const targetLang = String(opts.lang || (typeof lang === "string" ? lang : "ko") || "ko");
       const existingState = loadedFeatures.get(key);
-      const needsCss = Boolean(spec.css_path) && !(existingState && existingState.cssLoaded);
+      const cssMounted = typeof document === "undefined" || !document.head
+        ? true
+        : Boolean(document.head.querySelector(`link[data-nerv-pkg-css="${key}"][data-loaded="1"]`));
+      const needsCss = Boolean(spec.css_path) && (!(existingState && existingState.cssLoaded) || !cssMounted);
       const needsJs = Boolean(spec.bundle_path) && !(existingState && existingState.jsLoaded);
       const needsI18n = Boolean(spec.i18n_path) && !(existingState && existingState.i18nLang === targetLang);
 
@@ -206,12 +249,17 @@
         return inFlight.get(flightKey);
       }
 
-      const run = (async () => {
+      const gen = getGeneration(key);
+      let run;
+      run = (async () => {
         const tasks = [];
-        if (needsCss) tasks.push(loadCssOnce(key, spec.css_path));
-        if (needsI18n) tasks.push(loadI18nOnce(key, spec.i18n_path, targetLang));
-        if (needsJs) tasks.push(loadJsOnce(key, spec.bundle_path));
+        if (needsCss) tasks.push(loadCssOnce(key, spec.css_path, gen));
+        if (needsI18n) tasks.push(loadI18nOnce(key, spec.i18n_path, targetLang, gen));
+        if (needsJs) tasks.push(loadJsOnce(key, spec.bundle_path, gen));
         await Promise.all(tasks);
+        if (!isCurrentGeneration(key, gen)) {
+          return { skipped: true, reason: "unloaded" };
+        }
         const cur = loadedFeatures.get(key) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
         if (spec.css_path) cur.cssLoaded = true;
         if (spec.bundle_path) cur.jsLoaded = true;
@@ -220,7 +268,7 @@
         metrics.loads++;
         return { loaded: true, deduped: false };
       })().finally(() => {
-        inFlight.delete(flightKey);
+        if (inFlight.get(flightKey) === run) inFlight.delete(flightKey);
       });
 
       inFlight.set(flightKey, run);
@@ -239,10 +287,19 @@
     function unloadFeaturePackage(id) {
       const key = String(id || "").trim();
       if (!key) return false;
+      generations.set(key, getGeneration(key) + 1);
       let cleaned = false;
       if (typeof document !== "undefined" && document.head) {
-        const cssEl = document.head.querySelector(`link[data-nerv-pkg-css="${key}"]`);
-        if (cssEl) { cssEl.remove(); cleaned = true; }
+        const cssEls = document.head.querySelectorAll
+          ? document.head.querySelectorAll(`link[data-nerv-pkg-css="${key}"]`)
+          : [];
+        if (cssEls.length > 0) {
+          for (const cssEl of cssEls) cssEl.remove();
+          cleaned = true;
+        } else {
+          const cssEl = document.head.querySelector(`link[data-nerv-pkg-css="${key}"]`);
+          if (cssEl) { cssEl.remove(); cleaned = true; }
+        }
       }
       const st = loadedFeatures.get(key);
       if (st) {
@@ -256,6 +313,7 @@
       for (const k of [...inFlight.keys()]) {
         if (k.startsWith(`pkg:${key}:`) || k.startsWith(`css:${key}:`) || k.startsWith(`js:${key}:`) || k.startsWith(`i18n:${key}:`)) {
           inFlight.delete(k);
+          cleaned = true;
         }
       }
       if (cleaned) metrics.unloads++;
@@ -269,7 +327,7 @@
         if (!canLoadFeature(id).ok) continue;
         const spec = typeof NervExtensionRegistry !== "undefined" ? NervExtensionRegistry.getPackageSpec(id) : null;
         if (spec && spec.i18n_path) {
-          tasks.push(loadI18nOnce(id, spec.i18n_path, targetLang).catch(() => null));
+          tasks.push(loadI18nOnce(id, spec.i18n_path, targetLang, getGeneration(id)).catch(() => null));
         }
       }
       await Promise.all(tasks);
