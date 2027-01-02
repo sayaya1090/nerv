@@ -32,6 +32,7 @@ unzip -p dist/artifact.bin "ext-org-analysis@$version/server.wasm" > server.wasm
 node "$src/independent.cjs" "$dest" "$version" > wasi.log || { cat wasi.log; exit 1; }
 cat wasi.log
 grep -Fxq "PASS required fields $version zero=2 rejected=18" wasi.log
+grep -Fxq "PASS diagnosis pairs $version rejected=8" wasi.log
 grep -Fxq "PASS independent WASI $version" wasi.log
 node "$src/browser.cjs" "$dest" > browser.log || { cat browser.log; exit 1; }
 cat browser.log
