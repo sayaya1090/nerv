@@ -503,7 +503,7 @@ func (s *Server) provisionSeat(w http.ResponseWriter, r *http.Request, wsScope *
 	name := strings.TrimSpace(req.DisplayName)
 	id := strings.TrimSpace(req.SeatID)
 	if name != "" {
-		id = "seat-" + strings.ToLower(rand.Text())
+		id = strings.ToLower(rand.Text())
 	} else {
 		name = id
 	}

@@ -137,8 +137,17 @@ func TestSeatRenameEditAndDeleteViaWebAPI(t *testing.T) {
 	// A previous display name does not grant the original seat's ID.
 	create := doReq(http.MethodPost, "/api/seats", `{"display_name":"old-agent","zone":"secure","archetype_id":"backend-dev","allowed_namespaces":["services/**"]}`)
 	var created archetype.Seat
-	if create.Code != http.StatusCreated || json.Unmarshal(create.Body.Bytes(), &created) != nil || created.DisplayName != "old-agent" || !strings.HasPrefix(created.SeatID, "seat-") {
+	if create.Code != http.StatusCreated || json.Unmarshal(create.Body.Bytes(), &created) != nil || created.DisplayName != "old-agent" || created.SeatID == "" || created.SeatID == "old-agent" || strings.HasPrefix(created.SeatID, "seat-") {
 		t.Fatalf("create %d %s", create.Code, create.Body.String())
+	}
+	other := doReq(http.MethodPost, "/api/seats", `{"display_name":"조직 분석","zone":"secure","archetype_id":"backend-dev","allowed_namespaces":["services/**"]}`)
+	var second archetype.Seat
+	if other.Code != http.StatusCreated || json.Unmarshal(other.Body.Bytes(), &second) != nil || second.DisplayName != "조직 분석" || second.SeatID == created.SeatID || len(second.SeatID) < 26 || strings.Trim(second.SeatID, "abcdefghijklmnopqrstuvwxyz234567") != "" {
+		t.Fatalf("second seat %d %s", other.Code, other.Body.String())
+	}
+	dup := doReq(http.MethodPost, "/api/seats", `{"display_name":"조직 분석","zone":"secure","archetype_id":"backend-dev","allowed_namespaces":["services/**"]}`)
+	if dup.Code != http.StatusConflict {
+		t.Fatalf("duplicate name: %d", dup.Code)
 	}
 	change := doReq(http.MethodPost, "/api/seats/"+created.SeatID+"/switch", `{"display_name":"UI/UX 팀","zone":"secure"}`)
 	seats, err = svc.ListSeats(ctx, zone.Secure)

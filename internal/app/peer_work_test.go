@@ -71,10 +71,10 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 					return port.RunOutput{}, fmt.Errorf("reply opened another handoff: %v", err)
 				}
 			}
-			if r.Task.Seat == "peer-b" && (!strings.Contains(r.DirectPrompt, "당신의 에이전트 ID: peer-b") || !strings.Contains(r.DirectPrompt, "- peer-b (본인) | release review")) {
+			if r.Task.Seat == "peer-b" && (!strings.Contains(r.DirectPrompt, "당신의 에이전트 ID: peer-b") || !strings.Contains(r.DirectPrompt, "- 조직 분석 (본인) | release review")) {
 				return port.RunOutput{}, fmt.Errorf("missing self-identified role update for peer-b")
 			}
-			if r.Task.Seat == "peer-c" && (!strings.Contains(r.DirectPrompt, "당신의 에이전트 ID: peer-c") || !strings.Contains(r.DirectPrompt, "- peer-b | release review")) {
+			if r.Task.Seat == "peer-c" && (!strings.Contains(r.DirectPrompt, "당신의 에이전트 ID: peer-c") || !strings.Contains(r.DirectPrompt, "- 조직 분석 | release review")) {
 				return port.RunOutput{}, fmt.Errorf("missing team role roster for peer-c")
 			}
 			if r.Task.SessionID != "resident-"+r.Task.Seat {
@@ -106,6 +106,14 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 			peers, err := tool(ctx, "list_peers", nil)
 			if err != nil || len(peers.([]map[string]any)) != 2 {
 				return port.RunOutput{}, fmt.Errorf("roster: %v %v", peers, err)
+			}
+			roles, err := tool(ctx, "team_roles", nil)
+			if err != nil || roles.(app.TeamRoles).Text != "조직 분석 | release review" {
+				return port.RunOutput{}, fmt.Errorf("display roster: %v %v", roles, err)
+			}
+			peer := peers.([]map[string]any)[0]
+			if peer["display_name"] != "조직 분석" || peer["seat"] != "peer-b" || peer["call_example"].(map[string]any)["seat"] != "peer-b" || strings.Join(peer["responsibilities"].([]string), ",") != "release review" {
+				return port.RunOutput{}, fmt.Errorf("wrong handoff target: %v", peer)
 			}
 			for _, seat := range []string{"peer-b", "peer-c", "peer-b"} {
 				args, _ := json.Marshal(map[string]string{"key": seat, "seat": seat, "request": "검증", "expected": "검증 결과"})
@@ -144,7 +152,11 @@ func TestParallelPeerWorkReturnsToOriginalSession(t *testing.T) {
 	ep := zone.EndpointProfile{Name: "corp", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:8080/v1", FallbackModel: "m1", ApprovedForSecure: true}
 	svc.WithEndpoints([]zone.EndpointProfile{ep})
 	for _, id := range []string{"owner", "peer-b", "peer-c"} {
-		if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: id, ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "billing", Delegate: "magi", EndpointProfile: "corp", Model: "m1", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
+		name := id
+		if id == "peer-b" {
+			name = "조직 분석"
+		}
+		if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: id, DisplayName: name, ArchetypeID: archetype.CodeReadWrite, Zone: zone.Secure, RepoID: "billing", Delegate: "magi", EndpointProfile: "corp", Model: "m1", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
 			t.Fatal(err)
 		}
 		svc.SetResidentSession(zone.Secure, id, "resident-"+id, true)

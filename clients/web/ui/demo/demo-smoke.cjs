@@ -206,6 +206,8 @@ async function openCaseBoard(page) {
     assert.equal(await manager.locator('[data-archived-case="CASE-07"]').count(), 0, 'non-matching archive search must hide non-matching archived cases');
     await manager.locator('#archive-case-search input').fill('');
     await manager.locator('[data-archived-case="CASE-07"] .unarchive-case-btn').click();
+    // The lane can retain the other card as its active slide across restoration.
+    await revealKanbanCard(manager, 'CASE-07', 'md-outlined-card[data-case-id="CASE-07"]');
     await manager.locator('.case-board md-outlined-card[data-case-id="CASE-07"]').waitFor();
     const casesBadgeRestored = await manager.evaluate(href => Number(document.querySelector(`#railNav .dest[href="${href}"]`)?.badgeValue || 0), `${base}/work`);
     assert.equal(casesBadgeRestored, casesBadgeBeforeArch, 'unarchiving a case must restore the Cases menu badge count');
@@ -281,7 +283,9 @@ async function openCaseBoard(page) {
     const createdCard = manager.locator('[data-seat-card]').filter({hasText:'billing-api'});
     await createdCard.waitFor();
     const billingID = await createdCard.getAttribute('data-seat-card');
-    assert.match(billingID, /^seat-/);
+    assert.match(billingID, /^[a-z0-9][a-z0-9-]+$/);
+    assert.doesNotMatch(billingID, /^seat-/);
+    assert.notEqual(billingID, "billing-api");
     const billingCard = manager.locator(`[data-seat-card="${billingID}"]`);
     await billingCard.filter({hasText: '검증 근거를 함께 기록'}).first().waitFor();
     await billingCard.filter({hasText: 'anthropic'}).first().waitFor();

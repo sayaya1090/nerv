@@ -96,7 +96,7 @@ async function check(browser, width) {
         return send({
           zone:'secure', workspace_id:'nerv', agents:[],
           companion_workloads: withWorkloads ? [
-            {seat_id:'qa', display_name:'QA Bot', status:'running', delegate:'agy', model:'gemini',
+            {seat_id:'qa', display_name:'조직 분석', status:'running', delegate:'agy', model:'gemini',
               cases_count_24h:1, routines_count_24h:0, current_work:[{kind:'case', id:'CASE-2', title:'Testing', status:'running'}],
               recent_work:[], upcoming_work:[
               {kind:'case',id:'WAIT-0',title:'Cross-check',progress:{state:'waiting',target:'console-build',owner:'qa',next:'Compare candidate'}},
@@ -161,7 +161,8 @@ async function check(browser, width) {
     assert.doesNotMatch(await board.innerText(),/WRONG|FOREIGN|EXPIRED-|DELIVERED-/);
     await board.locator('.workload-deck [aria-expanded="false"]').first().click();
     const workload = await board.locator('#companion-workloads-panel').textContent();
-    assert.match(workload,/qa · console-build · Compare candidate/);
+    assert.equal((await board.locator('[data-seat-workload="qa"] .workload-seat-name').textContent()).trim(), "조직 분석");
+    assert.match(workload,/조직 분석 · console-build · Compare candidate/);
     assert.match(workload,/#2/);
     assert.match(await page.locator('.dash-releases').innerText(),/v2|REL-2/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);

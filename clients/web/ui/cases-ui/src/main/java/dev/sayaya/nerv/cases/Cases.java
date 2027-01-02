@@ -300,7 +300,7 @@ public class Cases implements EntryPoint {
             for (JSONObject r : archivedRows) {
                 archInputs.set(archInputs.size(), fields(r, "case_id", "goal", "details", "state", "aborted", "assigned_seat", "external_ref", "archived_at"));
             }
-            panel("archived", () -> renderArchivedCasesPanel(archivedRows, finalizedCount), archInputs, finalizedCount);
+            panel("archived", () -> renderArchivedCasesPanel(archivedRows, finalizedCount), archInputs, finalizedCount, stableFields(payload, "seats", "seat_names"));
         }
     }
 
@@ -528,7 +528,7 @@ public class Cases implements EntryPoint {
                 assignPill.setAttribute("data-tone", "neutral");
                 Icons.inline(assignPill, Icons.USERS);
                 add(assignPill, "span", seatDisplayName(payload, cardAssignedSeat)).className = "pill-text";
-                assignPill.title = cardAssignedSeat;
+                assignPill.title = seatDisplayName(payload, cardAssignedSeat);
                 if (!cardAssignedSess.isEmpty()) {
                     appendSessionBadge(pills, cardAssignedSeat, cardAssignedSess, str(row, "goal"));
                 }

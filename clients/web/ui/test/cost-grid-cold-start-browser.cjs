@@ -6,7 +6,6 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 
 const DEMO_DIR = path.resolve(__dirname, '../demo/dist');
-const BUILD_DIR = path.resolve(__dirname, '../build/console');
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -39,8 +38,8 @@ function startStaticServer(rootDir) {
 }
 
 async function main() {
-  const rootDir = fs.existsSync(path.join(DEMO_DIR, 'index.html')) ? DEMO_DIR : BUILD_DIR;
-  const { server, url } = await startStaticServer(rootDir);
+  assert.ok(fs.existsSync(path.join(DEMO_DIR, 'index.html')), 'Run npm run pretest:e2e first');
+  const { server, url } = await startStaticServer(DEMO_DIR);
   const browser = await chromium.launch({ headless: true });
   const results = [];
 
@@ -57,9 +56,7 @@ async function main() {
       // Cold-start directly to /cost WITHOUT ever visiting /settings
       await page.goto(url + '/cost', { waitUntil: 'domcontentloaded' });
       const demoBtn = page.getByText('관리자로 체험', { exact: true });
-      if (await demoBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
-        await demoBtn.click();
-      }
+      await demoBtn.click({ timeout: 5000 });
       await page.locator('[data-panel-key="cost-sec-seat"] .scheduler-grid').waitFor({ timeout: 10000 });
 
       for (const lg of ['ko', 'en']) {

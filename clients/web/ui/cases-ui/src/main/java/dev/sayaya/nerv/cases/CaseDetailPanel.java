@@ -291,7 +291,7 @@ final class CaseDetailPanel {
         }
         String resolvedDetailSess = host.resolveCaseSessionTitle(str(row, "assigned_seat"), str(row, "assigned_session"), str(row, "goal"));
         panelAt(overview, "overview", () -> renderOverviewMetrics(payload, row), resolvedDetailSess, seatDisplayName(payload, str(row, "assigned_seat")),
-                stableFields(payload, "workspaces", "can_assign_case_workspace", "active_releases"),
+                stableFields(payload, "workspaces", "can_assign_case_workspace", "active_releases", "seats", "seat_names"),
                 stableFields(row, "seat_recommendation", "dispatch_history", "progress", "queue_position", "workspace_id", "project_id", "target_release_id", "auto_merge_on_verify", "source_routine_id", "source_routine_title", "aborted", "details", "assigned_seat", "assigned_session",
                 "gates_passed", "gates_total", "appetite", "forecast", "max_retries", "evidence_secured", "pact_id", "gate_tasks", "decisions"));
         List<String> openDecisionIds = new ArrayList<>();
@@ -400,7 +400,7 @@ final class CaseDetailPanel {
                     stableFields(row, "assigned_seat", "assigned_session", "target_release_id", "auto_merge_on_verify", "appetite", "aborted"));
         }
         if (sidebarPeersSlot != null) {
-            panelAt(sidebarPeersSlot, "sidebar-peers", panelRoot -> renderSidebarPeers(panelRoot, row),
+            panelAt(sidebarPeersSlot, "sidebar-peers", panelRoot -> renderSidebarPeers(panelRoot, row, payload), stableFields(payload, "seats", "seat_names"),
                     row.get("parent_case"), stripVolatileTimestamps(row.get("peer_work")));
         }
         if (Cases.currentGateway.canOperate() && str(row,"parent_case").isEmpty()) {
@@ -424,7 +424,7 @@ final class CaseDetailPanel {
             else mobileStickyBar.removeAttribute("hidden");
             panelAt(mobileStickyBar, "mobile-sticky",
                     panelRoot -> renderMobileStickyActions(panelRoot, id, state, openDecisionIds, active, finalized, isAborted, headerHasPrimarySolve),
-                    id, state, isAborted, openDecisionIds.size(), active.size(), finalized, headerHasPrimarySolve);
+                    id, state, isAborted, openDecisionIds.size(), runTargets, finalized, headerHasPrimarySolve);
         }
         if (feedParent != null) {
             outputRenderer.renderAgentOutputFeed(feedParent, Cases.currentGateway.canOperate() && !finalized ? active : new ArrayList<>(), recent);
@@ -454,7 +454,7 @@ final class CaseDetailPanel {
                 if (str(job,"child_case").isEmpty()) continue;
                 String status = Labels.t("cases.peer."+str(job,"status"),str(job,"status"));
                 if (bool(job,"failed")) status += " · " + Labels.t("cases.peer.failure","작업 실패");
-                host.caseLink(related,str(job,"child_case")+" · "+str(job,"to")+" · "+str(job,"request")+" · "+status,str(job,"child_case"));
+                host.caseLink(related,str(job,"child_case")+" · "+seatDisplayName(payload, str(job,"to"))+" · "+str(job,"request")+" · "+status,str(job,"child_case"));
                 JSONObject pub = obj(job,"publication");
                 if (pub == null || str(job,"commit").isEmpty()) continue;
                 add(related,"p",Labels.t("cases.editCommit","수정 커밋")+" · "+str(job,"commit")+" · "+str(pub,"repository")+" → "+str(pub,"base_branch"));
@@ -477,7 +477,7 @@ final class CaseDetailPanel {
                 String verdict = str(pub,"verification");
                 add(related,"p",Labels.t("cases.editReview","독립 검증")+" · "+str(pub,"verifier")+" · "+("passed".equals(verdict) ? Labels.t("cases.editPass","통과") : "failed".equals(verdict) ? Labels.t("cases.editFail","실패") : Labels.t("cases.editPending","대기")));
             }
-        }, row.get("parent_case"), stripVolatileTimestamps(row.get("peer_work")), stripVolatileTimestamps(row.get("handoff_result")), stripVolatileTimestamps(row.get("pull_requests")));
+        }, stableFields(payload, "seats", "seat_names"), row.get("parent_case"), stripVolatileTimestamps(row.get("peer_work")), stripVolatileTimestamps(row.get("handoff_result")), stripVolatileTimestamps(row.get("pull_requests")));
         panel("graph", () -> {
             HTMLElement graph = host.stageGraph.renderDynamicCaseStageGraph(id, state, parseCaseSteps(row), values(row,"peer_work"), !finalized && Cases.currentGateway.canOperate());
             graph.classList.add("case-stage-panel");
@@ -701,7 +701,7 @@ final class CaseDetailPanel {
         fill.style.setProperty("width", Math.max(2, Math.round(pct)) + "%");
     }
 
-    private void renderSidebarPeers(HTMLElement holder, JSONObject row) {
+    private void renderSidebarPeers(HTMLElement holder, JSONObject row, JSONObject payload) {
         String parent = str(row, "parent_case").trim();
         List<JSONValue> jobs = values(row, "peer_work");
         if (parent.isEmpty() && jobs.isEmpty()) return;
@@ -719,6 +719,7 @@ final class CaseDetailPanel {
             if (job == null) continue;
             String childId = str(job, "child_case").trim();
             String toSeat = str(job, "to").trim();
+            if (str(job, "node").isEmpty()) toSeat = seatDisplayName(payload, toSeat);
             String rawStatus = str(job, "status").trim();
             String statusText = Labels.t("cases.peer." + rawStatus, rawStatus);
             boolean failed = bool(job, "failed");
@@ -750,7 +751,7 @@ final class CaseDetailPanel {
                     String seatId = str(firstRun, "seat_id");
                     String startedAt = str(firstRun, "started_at");
                     actionWithIcon(holder, Labels.t("cases.stopRun", "중단"),
-                            () -> Cases.currentGateway.requestStopRun(runId, id, seatId, seatId, Labels.t("cases.s159", "실시간 출력 중"), startedAt),
+                            () -> Cases.currentGateway.requestStopRun(runId, id, seatId, seatDisplayName(host.payloadForSessionTitles, seatId), Labels.t("cases.s159", "실시간 출력 중"), startedAt),
                             false, Icons.BAN, false);
                 }
             }

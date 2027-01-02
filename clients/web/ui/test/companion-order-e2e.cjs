@@ -17,7 +17,7 @@ function makeSeatsPayload() {
     can_operate_workspace_seats: true,
     seats: [
       { seat_id: 'alpha', display_name: 'Alpha', name: 'Alpha', zone: 'secure', delegate: 'codex', model: 'gpt-5', responsibility: 'Backend API' },
-      { seat_id: 'beta', display_name: 'Beta', name: 'Beta', zone: 'secure', delegate: 'claude', model: 'sonnet', responsibility: 'Frontend UI' },
+      { seat_id: 'beta', display_name: '조직 분석', name: 'Beta', zone: 'secure', delegate: 'claude', model: 'sonnet', responsibility: 'Frontend UI' },
       { seat_id: 'gamma', display_name: 'Gamma', name: 'Gamma', zone: 'secure', delegate: 'agy', model: 'gemini', responsibility: 'Release QA' },
     ],
     dossiers: {},
@@ -39,10 +39,10 @@ function makeDashboardPayload() {
     agents: [],
     companion_workloads: [
       { seat_id: 'alpha', display_name: 'Alpha', delegate: 'codex', model: 'gpt-5', status: 'idle', current_work: [], recent_work: [], upcoming_work: [] },
-      { seat_id: 'beta', display_name: 'Beta', delegate: 'claude', model: 'sonnet', status: 'running', current_work: [], recent_work: [], upcoming_work: [] },
+      { seat_id: 'beta', display_name: '조직 분석', delegate: 'claude', model: 'sonnet', status: 'running', current_work: [], recent_work: [], upcoming_work: [] },
       { seat_id: 'gamma', display_name: 'Gamma', delegate: 'agy', model: 'gemini', status: 'idle', current_work: [], recent_work: [], upcoming_work: [] },
     ],
-    cases: [],
+    cases: [{case_id:'CASE-1437', state:'coordinating', zone:'secure', assigned_seat:'beta', goal:'Review'}],
     releases: [],
     runs: [],
     routines: [],
@@ -58,7 +58,7 @@ function makeCasesPayload() {
     can_create_workspace_case: true,
     deployment_tier: 'hybrid-zones',
     seats: makeSeatsPayload().seats,
-    cases: [],
+    cases: makeDashboardPayload().cases,
     issues: [],
     active_releases: [],
     workspace_projects: [],
@@ -191,6 +191,8 @@ async function run() {
       // Enter order edit mode & move 'beta' up using KEYBOARD (focus + Enter) and verify focus preservation!
       await page.locator('#seats-order-edit-btn').click();
       const betaUp = page.locator('[data-seat-card="beta"] .seat-order-btn[data-order-action="up"]');
+      assert.match(await betaUp.getAttribute('aria-label'), /조직 분석/);
+      assert.match(await page.locator('[data-seat-card="beta"]').textContent(), /조직 분석/);
       await betaUp.focus();
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => {
@@ -207,6 +209,7 @@ async function run() {
       // Verify /dashboard uses the same order
       await loginTo('/dashboard');
       await page.locator('#companion-workloads-panel tr[data-seat-workload]').first().waitFor();
+      assert.match(await page.locator('[data-seat-workload="beta"] .workload-seat-name').textContent(), /조직 분석/);
       const dashRows = await page.locator('#companion-workloads-panel tr[data-seat-workload]').evaluateAll(els => els.map(e => e.getAttribute('data-seat-workload')));
       assert.deepEqual(dashRows, ['gamma', 'beta', 'alpha'], '/dashboard must match unified companion order');
 
@@ -221,11 +224,15 @@ async function run() {
       await page.locator('#new-case-seat').waitFor({ state: 'attached' });
       await page.evaluate(() => { const d = document.querySelector('details.new-case-panel'); if (d) d.open = true; });
       await page.locator('#new-case-seat').waitFor({ state: 'visible' });
+      assert.match(await page.locator('[data-case-id="CASE-1437"] .case-seat-pill').first().textContent(), /조직 분석/);
+      assert.match(await page.locator('#new-case-seat md-select-option[value="beta"]').textContent(), /조직 분석/);
       const caseSeatOpts = await page.locator('#new-case-seat md-select-option').evaluateAll(els =>
         els.map(e => e.getAttribute('value')).filter(v => ['alpha', 'beta', 'gamma'].includes(v))
       );
       assert.deepEqual(caseSeatOpts, ['gamma', 'beta', 'alpha'], '/work/cases assignee selector must match unified companion order');
-      await page.locator('#new-case-seat').evaluate(el => { el.value = 'alpha'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+      await page.locator('#new-case-seat').click();
+      await page.locator('#new-case-seat md-select-option[value="alpha"]').click();
+      assert.equal(await page.locator('#new-case-seat').evaluate(el => el.value), 'alpha');
       await page.evaluate(() => { document.getElementById('refresh')?.onclick?.(); });
       await page.waitForTimeout(250);
       assert.equal(await page.locator('#new-case-seat').evaluate(el => el.value), 'alpha', '#new-case-seat selection must survive refresh');

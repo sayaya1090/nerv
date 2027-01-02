@@ -37,6 +37,9 @@ import static dev.sayaya.nerv.cases.Cases.*;
 
 final class CaseCreateForm {
     final Cases host;
+    private String draftWorkspace = "";
+    private String draftZone = "";
+    private String draftSeat = "";
     CaseCreateForm(Cases host) { this.host = host; }
 
     static String suggestNextCaseId(JSONObject payload) {
@@ -118,11 +121,15 @@ final class CaseCreateForm {
             createSessBoxHolder[0].updateItems(curSeat, items, prefSess, prefSess);
         };
 
+        String workspace = str(payload, "workspace_id");
+        if (!workspace.equals(draftWorkspace)) draftSeat = "";
+        draftWorkspace = workspace;
         Runnable populateSeatsForZone = () -> {
             String curZone = fieldValue(zoneSelect).trim();
             if (curZone.isEmpty()) curZone = "secure";
             String prevSelected = fieldValue(seatSelect).trim();
-            String wsId = str(payload, "workspace_id");
+            String wsId = workspace;
+            if (prevSelected.isEmpty() && curZone.equals(draftZone)) prevSelected = draftSeat;
             Cases.currentGateway.loadCompanionOrder(curZone, wsId);
             java.util.Map<String, JSONObject> byId = new java.util.LinkedHashMap<>();
             com.google.gwt.json.client.JSONArray idsArr = new com.google.gwt.json.client.JSONArray();
@@ -150,6 +157,7 @@ final class CaseCreateForm {
                 }
             } catch (Throwable ignored) {}
             boolean keepPrev = !prevSelected.isEmpty() && byId.containsKey(prevSelected);
+            if (!keepPrev && workspace.equals(draftWorkspace)) draftSeat = "";
             seatSelect.textContent = "";
             Icons.slot(seatSelect, "leading-icon", Icons.USERS);
             appendSelectOption(seatSelect, "", Labels.t("cases.s197", "자동 추천 컴패니언 배속"), !keepPrev);
@@ -287,6 +295,8 @@ final class CaseCreateForm {
         advGrid.appendChild(newCaseSessInput);
         rebuildCreateSessions.run();
         seatSelect.addEventListener("change", evt -> {
+            draftZone = fieldValue(zoneSelect).trim();
+            draftSeat = fieldValue(seatSelect).trim();
             createSessTouched[0] = false;
             createSessBox.selectExisting("default");
             rebuildCreateSessions.run();
@@ -319,6 +329,7 @@ final class CaseCreateForm {
             host.createOpen = false;
             String pickedSess = (createSessTouched[0] || createSessBox.isCreatingNew()) ? createSessBox.currentSession() : "";
             String chosenRel = fieldValue(targetReleaseSelect).trim();
+            draftSeat = "";
             Cases.currentGateway.createCase(cid, goal, details, fieldValue(seatSelect), pickedSess, fieldValue(zoneSelect), fieldValue(extInput), mins, cost, fieldValue(project), chosenRel, !chosenRel.isEmpty() && isSwitchSelected(autoMergeSwitch));
         }, true, Icons.PLUS, false).id = "submit-new-case";
 
