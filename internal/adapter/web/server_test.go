@@ -723,7 +723,7 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 
 	// 5. External Webhook (`POST /webhooks/github`) HMAC guard & Connector Registry (`GET /api/connectors`):
 	t.Setenv("WEB_TEST_GH_SECRET", "whsec_web_test")
-	ghConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghConn, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:             "github",
 		Provider:         "github",
 		Repo:             "acme/web-test",
@@ -1247,7 +1247,7 @@ func TestWebReleaseDeployRollbackAndConsultOnlySurfaceGuard(t *testing.T) {
 	defer ghMock.Close()
 
 	t.Setenv("TEST_GH_CLOSE_TOKEN", "ghs_close_test")
-	ghOpenConn, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghOpenConn, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:       "gh-open-orders",
 		Provider:   "github",
 		Zone:       zone.Open,

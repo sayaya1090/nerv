@@ -41,6 +41,18 @@ class Scope(unittest.TestCase):
         self.assertIn("cost-grid-cold-start-browser.cjs", cost)
         self.assertNotIn("companion-order-banner-layout-browser.cjs", cost)
 
+    def test_github_plugin(self):
+        select = lambda path: scope["select"]([path], lambda _: True)
+        for path in ("plugins/github/main.go", "plugins/github/ui.js",
+                     "scripts/verify-github-plugin.sh", "internal/app/connectors_webhook.go",
+                     "internal/adapter/web/external_package.go", "sdk/pluginmanifest/manifest.go",
+                     "clients/web/ui/test/github-plugin.cjs", "internal/app/case_pr.go"):
+            self.assertIn("github-plugin", select(path)["selected"], path)
+        self.assertFalse(select("plugins/github/main.go")["go"])
+        self.assertNotIn("github-plugin", select("docs/readme.md")["selected"])
+        self.assertIn({"name": "github-plugin", "script": "plugins/github/verify.sh"},
+                      scope["matrices"](SUITES, ALL)["isolated"])
+
     def test_paths(self):
         cases = {
             "docs/readme.md": set(),

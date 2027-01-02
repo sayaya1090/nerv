@@ -37,7 +37,7 @@ func TestReleaseRetrospectiveHTTP(t *testing.T) {
 		}
 	}))
 	defer api.Close()
-	gh, err := connector.NewGitHubConnector(config.IntegrationProfile{Name: "read", Provider: "github", Repo: "acme/nerv", Zone: zone.Secure, APIBaseURL: api.URL}, true)
+	gh, err := connector.NewExternalConnector(config.IntegrationProfile{Name: "read", Provider: "github", Repo: "acme/nerv", Zone: zone.Secure, APIBaseURL: api.URL}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

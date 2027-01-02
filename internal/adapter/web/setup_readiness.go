@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/adapter/config"
-	"github.com/sayaya1090/nerv/internal/adapter/connector"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 // Keep the permissive legacy decoder. A v1 request must explicitly choose
@@ -256,7 +256,7 @@ func probeStages(ctx context.Context, cfg app.RuntimeConfigBundle, results []sta
 		if p.Policy != nil && p.Policy.ReleaseBranchPrefix != "" {
 			prefix = p.Policy.ReleaseBranchPrefix
 		}
-		g, ok := cfg.Connectors[p.CIConnector].(*connector.GitHubConnector)
+		g, ok := cfg.Connectors[p.CIConnector].(port.BackMergePreflight)
 		if !ok {
 			result.report(i, stageDiagnostic{"unsupported_provider", "unknown", "ci_connector", "해당 제공자의 역병합 검사를 지원하지 않습니다."})
 			continue
@@ -277,16 +277,17 @@ func backMergeDiagnostic(err error) stageDiagnostic {
 	if err == nil {
 		return stageDiagnostic{"ok", "pass", "back_merge_mode", "역병합 정책 확인 완료"}
 	}
-	var check *connector.BackMergeCheckError
+	var check port.BackMergeDiagnostic
 	if !errors.As(err, &check) {
 		return stageDiagnostic{"provider_unavailable", "unknown", "ci_connector", "커넥터에서 정책을 확인할 수 없습니다."}
 	}
 	status := "fail"
-	switch check.Code {
+	code, field, message := check.BackMergeDiagnostic()
+	switch code {
 	case "rate_limited", "provider_unavailable", "connector_permission", "back_merge_environment_unavailable":
 		status = "unknown"
 	}
-	return stageDiagnostic{check.Code, status, check.Field, check.Error()}
+	return stageDiagnostic{code, status, field, message}
 }
 
 func (plan provisionPlanRequest) conflicts(cfg *config.Config, wsID string) bool {

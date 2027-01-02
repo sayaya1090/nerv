@@ -22,6 +22,7 @@ var (
 	ErrWebhookReplayDetected      = errors.New("duplicate or stale webhook delivery rejected by replay guard")
 	ErrWebhookDeliveryInFlight    = errors.New("webhook delivery is currently in flight")
 	ErrWebhookReplayStoreCorrupt  = errors.New("webhook replay store is unreadable or corrupted")
+	ErrWebhookLeaseUnavailable    = errors.New("webhook replay reservation unavailable")
 )
 
 type outboundPolicyInspector interface {

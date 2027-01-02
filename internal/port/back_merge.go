@@ -34,3 +34,38 @@ type BackMergeObservation struct {
 	Status, HeadSHA, BaseSHA, MergeSHA, CIURL string
 	PRNumber                                  int
 }
+
+// BackMergePreflight exposes a request-scoped policy probe without disclosing
+// the connector's credentials or requiring a concrete provider type.
+type BackMergePreflight interface {
+	ExternalConnector
+	AllowsPublicPush() bool
+	EndpointOrigin() string
+	NewBackMergePreflight(context.Context) func(delivery.BackMergePolicy) error
+}
+
+// BackMergeDiagnostic returns a stable code and field. Only sanitized messages
+// may be exposed to the console.
+type BackMergeDiagnostic interface {
+	error
+	BackMergeDiagnostic() (code, field, message string)
+}
+
+// BackMergeWakeSource projects an already authenticated delivery into a hint.
+// No hint is an authorization, a successful check, or a merge receipt.
+type BackMergeWakeSource interface {
+	BackMergeWake(headers map[string]string, body []byte) (BackMergeWake, bool)
+}
+
+type PullRequestHint struct {
+	Number               int
+	Head, Base, Revision string
+}
+
+type BackMergeWake struct {
+	Repository         string
+	Workflow, Revision string
+	RunID              int64
+	Pulls              []PullRequestHint
+	Review             bool
+}

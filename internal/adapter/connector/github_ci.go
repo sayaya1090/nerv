@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -267,15 +269,6 @@ func ghRunNewer(a, b ghWorkflowRun) bool {
 	return a.UpdatedAt > b.UpdatedAt
 }
 
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 // FetchReleaseJobs reads the latest attempt for an exact workflow run. A skipped
 // matrix job is not evidence that its platform was tested.
 func (g *GitHubConnector) FetchReleaseJobs(ctx context.Context, check delivery.CIWorkflowCheck) (map[string]bool, error) {
@@ -409,6 +402,15 @@ func (g *GitHubConnector) dispatchRelease(ctx context.Context, workflow, branch,
 	return strconv.FormatInt(result.ID, 10), nil
 }
 
+// Creation and recovery must agree on a single, complete PR response.
+func decodePRConfirmation(r io.Reader, dst any) error {
+	raw, err := io.ReadAll(io.LimitReader(r, maxConnectorResponseBytes+1))
+	if err != nil || len(raw) > maxConnectorResponseBytes || json.Unmarshal(raw, dst) != nil {
+		return errors.New("GitHub PR 응답 확인 불가")
+	}
+	return nil
+}
+
 // CreatePullRequest opens a GitHub Pull Request for a NERV-managed work branch, or reuses an
 // existing open PR for the same (head, base) pair idempotently.
 func (g *GitHubConnector) CreatePullRequest(ctx context.Context, req port.CreatePRRequest) (port.CreatedPR, error) {
@@ -443,22 +445,90 @@ func (g *GitHubConnector) CreatePullRequest(ctx context.Context, req port.Create
 	// restart where a previous POST may have reached GitHub without a reply.
 	owner, _, _ := strings.Cut(g.prof.Repo, "/")
 	lookupURL := fmt.Sprintf("%s?state=open&head=%s&base=%s&per_page=5", fullURL, url.QueryEscape(owner+":"+head), url.QueryEscape(base))
+	matches := func(pr ghPull) bool {
+		return pr.Number > 0 && strings.TrimSpace(pr.HTMLURL) != "" && !pr.Merged && pr.State == "open" &&
+			pr.Head.Ref == head && pr.Base.Ref == base &&
+			strings.EqualFold(pr.Head.Repo.FullName, g.prof.Repo) && strings.EqualFold(pr.Base.Repo.FullName, g.prof.Repo)
+	}
 	lookup := func() (port.CreatedPR, error) {
-		var existing []ghPull
-		if _, err := g.doGETPage(ctx, lookupURL, &existing); err != nil {
+		// Only a complete, fresh empty list permits a write. Do not reuse a
+		// cached page or follow pagination for an exact branch pair.
+		check, err := http.NewRequestWithContext(ctx, http.MethodGet, lookupURL, nil)
+		if err != nil {
+			return port.CreatedPR{}, err
+		}
+		g.applyHeaders(check)
+		resp, err := g.doAPI(check)
+		if err != nil {
 			return port.CreatedPR{}, fmt.Errorf("기존 PR 확인 실패: %w", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || len(resp.Header.Values("Link")) != 0 {
+			return port.CreatedPR{}, fmt.Errorf("기존 PR 목록 확인 불가: HTTP %d", resp.StatusCode)
+		}
+		var existing []ghPull
+		if decodePRConfirmation(resp.Body, &existing) != nil || existing == nil {
+			return port.CreatedPR{}, errors.New("기존 PR 목록 확인 불가")
 		}
 		if len(existing) == 0 {
 			return port.CreatedPR{}, nil
 		}
 		pr := existing[0]
-		if len(existing) != 1 || pr.Number <= 0 || pr.HTMLURL == "" || pr.Head.Ref != head || pr.Base.Ref != base || pr.Merged || pr.State != "open" || !strings.EqualFold(pr.Head.Repo.FullName, g.prof.Repo) {
+		if len(existing) != 1 || !matches(pr) {
 			return port.CreatedPR{}, errors.New("기존 PR 저장소·브랜치·상태 불일치")
 		}
 		return port.CreatedPR{Number: pr.Number, URL: pr.HTMLURL, HeadRef: head, BaseRef: base, Reused: true}, nil
 	}
+	// Serialize the lookup and creation for a branch pair on this connector.
+	// A concurrent caller must verify visibility using its own credentials.
+	// An empty result during propagation must never cause a second POST.
+	pair := [2]string{head, base}
+	g.cacheMu.Lock()
+	if pending := g.prCreates[pair]; pending != nil {
+		g.cacheMu.Unlock()
+		select {
+		case <-ctx.Done():
+			return port.CreatedPR{}, ctx.Err()
+		case <-pending:
+			pr, err := lookup()
+			if err == nil && !pr.Reused {
+				err = errors.New("동시 생성 요청 후 기존 PR을 확인할 수 없습니다")
+			}
+			return pr, err
+		}
+	}
+	if g.prCreates == nil {
+		g.prCreates = make(map[[2]string]chan struct{})
+	}
+	done := make(chan struct{})
+	g.prCreates[pair] = done
+	until := g.prRecheckUntil[pair]
+	g.cacheMu.Unlock()
+	recheckOnly := g.now().Before(until)
+	var mayHaveCreated bool
+	defer func() {
+		now := g.now()
+		g.cacheMu.Lock()
+		if mayHaveCreated {
+			// A later delivery may see an empty list even after a successful
+			// POST. Retain only the pair and deadline, never credentials or PR data.
+			if g.prRecheckUntil == nil {
+				g.prRecheckUntil = make(map[[2]string]time.Time)
+			}
+			maps.DeleteFunc(g.prRecheckUntil, func(_ [2]string, expiry time.Time) bool {
+				return !now.Before(expiry)
+			})
+			g.prRecheckUntil[pair] = now.Add(time.Minute)
+		}
+		delete(g.prCreates, pair)
+		close(done)
+		g.cacheMu.Unlock()
+	}()
 	if pr, err := lookup(); err != nil || pr.Reused {
 		return pr, err
+	}
+	if recheckOnly {
+		return port.CreatedPR{}, fmt.Errorf("기존 PR 미확인 · %s까지 동일 브랜치 재조회만 허용", until.UTC().Format(time.RFC3339Nano))
 	}
 	recoverPR := func(cause error) (port.CreatedPR, error) {
 		if pr, e := lookup(); e != nil {
@@ -470,20 +540,24 @@ func (g *GitHubConnector) CreatePullRequest(ctx context.Context, req port.Create
 	}
 	resp, err := g.doAPI(httpReq)
 	if err != nil {
-		if _, blocked := err.(*githubRequestBlock); blocked || ctx.Err() != nil {
+		_, blocked := err.(*githubRequestBlock)
+		mayHaveCreated = !blocked
+		if blocked || ctx.Err() != nil {
 			return port.CreatedPR{}, err
 		}
 		return recoverPR(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		mayHaveCreated = true
 		var created ghPull
-		if err := json.NewDecoder(io.LimitReader(resp.Body, maxConnectorResponseBytes)).Decode(&created); err != nil || created.Number <= 0 || created.HTMLURL == "" || created.Head.Ref != head || created.Base.Ref != base {
+		if (resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK) || decodePRConfirmation(resp.Body, &created) != nil || !matches(created) {
 			return recoverPR(errors.New("GitHub PR 생성 응답 확인 불가"))
 		}
 		return port.CreatedPR{Number: created.Number, URL: created.HTMLURL, HeadRef: head, BaseRef: base}, nil
 	}
 	if resp.StatusCode == http.StatusUnprocessableEntity || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500 {
+		mayHaveCreated = true
 		return recoverPR(fmt.Errorf("github API POST failed: HTTP %d", resp.StatusCode))
 	}
 	return port.CreatedPR{}, fmt.Errorf("github API POST %s failed: HTTP %d", RedactedOrigin(fullURL), resp.StatusCode)

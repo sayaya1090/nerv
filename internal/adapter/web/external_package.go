@@ -25,6 +25,7 @@ import (
 
 type externalModule struct {
 	registration                     string
+	sourceProvider                   string
 	raw, signature                   []byte
 	publicKey                        ed25519.PublicKey
 	serverHash, frameHash, guideHash [32]byte
@@ -74,7 +75,7 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 	if err != nil {
 		return err
 	}
-	ext := &externalModule{reads: make(map[string]map[string]context.CancelFunc), manifest: m, manifestHash: fmt.Sprintf("%x", sha256.Sum256(raw)), wasm: files["server.wasm"], frame: files["frame.html"], guideRaw: files["guide.json"], calls: make(map[string]map[string]context.CancelFunc)}
+	ext := &externalModule{reads: make(map[string]map[string]context.CancelFunc), manifest: m, sourceProvider: pin.SourceProvider(), manifestHash: fmt.Sprintf("%x", sha256.Sum256(raw)), wasm: files["server.wasm"], frame: files["frame.html"], guideRaw: files["guide.json"], calls: make(map[string]map[string]context.CancelFunc)}
 	if len(ext.guideRaw) > 0 {
 		parsedGuide, gErr := pluginmanifest.ParseGuide(m, ext.guideRaw)
 		if gErr != nil {
@@ -154,7 +155,7 @@ func (s *Server) LoadExternal(ctx context.Context, pin pluginmanifest.Pin, versi
 		}
 	}
 	if current, exists := s.packages[id]; exists {
-		if current.external == nil || current.provider != m.Source || current.info.Scopes != info.Scopes || current.releases[version].external != nil {
+		if current.external == nil || current.external.sourceProvider != ext.sourceProvider || current.provider != m.Source || current.info.Scopes != info.Scopes || current.releases[version].external != nil {
 			return c.ErrDuplicate
 		}
 		release.generation = current.generation
@@ -208,6 +209,10 @@ func (s *Server) invokeExternal(w http.ResponseWriter, r *http.Request, scope po
 		return
 	}
 	writeNoStoreJSON(w, 200, data)
+}
+
+func sourceConfigurationPayload(provider string, repositories []string) map[string]any {
+	return map[string]any{"schema_version": 1, "interface": "SourceControl", "major": 1, "operation": "configuration.read", "provider": provider, "repositories": repositories}
 }
 
 func (s *Server) runExternal(r *http.Request, scope port.FeatureScope, p registeredPackage, revision, op string, projection any) (json.RawMessage, int, string) {
@@ -284,11 +289,28 @@ func (s *Server) runExternal(r *http.Request, scope port.FeatureScope, p registe
 		}
 		req["cases"] = rows
 	}
+	var targets []string
+	if e.sourceProvider != "" {
+		if op != "read" || projection != nil || scope.Zone != "secure" {
+			return nil, 403, "projection denied"
+		}
+		targets, ok = s.svc.SourceConfiguration(ws.ID, e.sourceProvider)
+		if !ok {
+			return nil, 403, "projection denied"
+		}
+		req["payload"] = sourceConfigurationPayload(e.sourceProvider, targets)
+	}
 	input, err := json.Marshal(req)
 	if err != nil || len(input) > pluginruntime.MaxMessage {
 		return nil, 413, "projection too large"
 	}
 	output, err := pluginruntime.Invoke(ctx, e.wasm, input)
+	if e.sourceProvider != "" {
+		latest, allowed := s.svc.SourceConfiguration(ws.ID, e.sourceProvider)
+		if !allowed || !slices.Equal(targets, latest) {
+			return nil, 403, "projection changed"
+		}
+	}
 	var result guestResponse
 	valid := err == nil && json.Unmarshal(output, &result) == nil && result.Contract == 1 && result.RequestID == requestID && len(result.Data) > 0 && (len(result.Writes) == 0 || op == "command" && slices.Contains(m.Permissions, "plugin.data.write"))
 	status, message := func() (int, string) {

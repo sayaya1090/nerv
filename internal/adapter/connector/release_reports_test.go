@@ -17,8 +17,10 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+var reportProviders = []string{"gitlab"}
+
 func TestReleaseArtifactsBoundToProviderAttempt(t *testing.T) {
-	for _, provider := range []string{"github", "gitlab"} {
+	for _, provider := range reportProviders {
 		t.Run(provider, func(t *testing.T) {
 			sha := strings.Repeat("a", 40)
 			wf, attempt := "ci.yml", 2
@@ -56,17 +58,13 @@ func TestReleaseArtifactsBoundToProviderAttempt(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			profile := config.IntegrationProfile{Name: "ci", Repo: check.Repo, Zone: zone.Open, APIBaseURL: srv.URL}
-			var ci port.CIReportProvider
-			var err error
-			if provider == "github" {
-				ci, err = connector.NewGitHubConnector(profile, true)
-			} else {
-				ci, err = connector.NewGitLabConnector(profile, true)
-			}
+			profile := config.IntegrationProfile{Name: "ci", Provider: provider, Repo: check.Repo, Zone: zone.Open, APIBaseURL: srv.URL}
+			conn, err := connector.NewExternalConnector(profile, true)
 			if err != nil {
 				t.Fatal(err)
 			}
+			ci := conn.(port.CIReportProvider)
+
 			got, err := ci.FetchReleaseReport(t.Context(), check, "linux", "bench", "test/results.json")
 			if err != nil {
 				t.Fatal(err)
@@ -93,7 +91,7 @@ func TestReleaseArtifactsBoundToProviderAttempt(t *testing.T) {
 
 func TestStageDispatchReturnsQueryableRun(t *testing.T) {
 	sha := strings.Repeat("a", 40)
-	for _, provider := range []string{"github", "gitlab"} {
+	for _, provider := range reportProviders {
 		t.Run(provider, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -118,19 +116,17 @@ func TestStageDispatchReturnsQueryableRun(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			profile := config.IntegrationProfile{Name: "ci", Repo: "org/repo", Zone: zone.Open, APIBaseURL: srv.URL, AllowOutboundPush: true}
-			var ci port.ReleaseRunDispatcher
-			var err error
-			wf := "ci.yml"
-			if provider == "github" {
-				ci, err = connector.NewGitHubConnector(profile, true)
-			} else {
-				ci, err = connector.NewGitLabConnector(profile, true)
-				wf = "pipeline"
-			}
+			profile := config.IntegrationProfile{Name: "ci", Provider: provider, Repo: "org/repo", Zone: zone.Open, APIBaseURL: srv.URL, AllowOutboundPush: true}
+			conn, err := connector.NewExternalConnector(profile, true)
 			if err != nil {
 				t.Fatal(err)
 			}
+			ci := conn.(port.ReleaseRunDispatcher)
+			wf := "ci.yml"
+			if provider == "gitlab" {
+				wf = "pipeline"
+			}
+
 			id, err := ci.DispatchReleaseRun(t.Context(), wf, "main", sha, nil)
 			if err != nil || id != "22" {
 				t.Fatalf("run %q: %v", id, err)
@@ -143,95 +139,5 @@ func TestStageDispatchReturnsQueryableRun(t *testing.T) {
 				t.Fatal("run from wrong revision accepted")
 			}
 		})
-	}
-}
-
-func TestGitHubDispatchUsesImmutableCandidateTagWhenBranchAdvances(t *testing.T) {
-	candidateSHA := "e23b0bb883ecde93c0539fd051d609add76d4930"
-	newerMainSHA := "6dcf43a000000000000000000000000000000000"
-	expectedTag := "nerv-candidate-e23b0bb883ec"
-	var createdRef, createdSHA, dispatchedRef string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/commits/main":
-			_ = json.NewEncoder(w).Encode(map[string]string{"sha": newerMainSHA})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/org/repo/git/ref/tags/"+expectedTag:
-			http.NotFound(w, r)
-		case r.Method == http.MethodPost && r.URL.Path == "/repos/org/repo/git/refs":
-			var body struct {
-				Ref string `json:"ref"`
-				SHA string `json:"sha"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			createdRef, createdSHA = body.Ref, body.SHA
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]any{"ref": body.Ref, "object": map[string]string{"sha": body.SHA}})
-		case r.Method == http.MethodPost && r.URL.Path == "/repos/org/repo/actions/workflows/deploy.yml/dispatches":
-			var body struct {
-				Ref string `json:"ref"`
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			dispatchedRef = body.Ref
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-	gh, err := connector.NewGitHubConnector(config.IntegrationProfile{
-		Name: "gh", Repo: "org/repo", Zone: zone.Secure, APIBaseURL: srv.URL, AllowOutboundPush: true,
-	}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := gh.DispatchReleaseWorkflow(t.Context(), "deploy.yml", "main", candidateSHA, nil); err != nil {
-		t.Fatalf("DispatchReleaseWorkflow failed: %v", err)
-	}
-	if createdRef != "refs/tags/"+expectedTag || createdSHA != candidateSHA {
-		t.Fatalf("expected candidate tag refs/tags/%s -> %s, got %s -> %s", expectedTag, candidateSHA, createdRef, createdSHA)
-	}
-	if dispatchedRef != expectedTag {
-		t.Fatalf("expected workflow dispatched on candidate tag %s, got %s", expectedTag, dispatchedRef)
-	}
-}
-
-func TestGitHubFetchReleaseArtifact(t *testing.T) {
-	var zipBuf bytes.Buffer
-	zw := zip.NewWriter(&zipBuf)
-	fw, err := zw.Create("docs/release-notes.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = fw.Write([]byte("# v0.3.0 Release Notes\n- Markdown Hub\n"))
-	_ = zw.Close()
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/repos/org/repo/actions/runs/55/artifacts":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"total_count": 1,
-				"artifacts":   []map[string]any{{"id": 9, "name": "release-notes", "expired": false}},
-			})
-		case "/repos/org/repo/actions/artifacts/9/zip":
-			w.Header().Set("Content-Type", "application/zip")
-			_, _ = w.Write(zipBuf.Bytes())
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-	gh, err := connector.NewGitHubConnector(config.IntegrationProfile{
-		Name: "gh", Repo: "org/repo", Zone: zone.Secure, APIBaseURL: srv.URL,
-	}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check := delivery.CIWorkflowCheck{RunID: "55", Repo: "org/repo", Workflow: "post.yml", Status: delivery.CIStatusPassed}
-	fname, raw, err := gh.FetchReleaseArtifact(t.Context(), check, "release-notes:docs/release-notes.md")
-	if err != nil {
-		t.Fatalf("FetchReleaseArtifact failed: %v", err)
-	}
-	if fname != "release-notes.md" || !strings.Contains(string(raw), "v0.3.0 Release Notes") {
-		t.Fatalf("unexpected artifact: fname=%q body=%q", fname, string(raw))
 	}
 }

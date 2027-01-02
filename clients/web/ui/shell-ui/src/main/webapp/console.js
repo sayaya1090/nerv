@@ -2922,6 +2922,7 @@
     let lastSyncedKey = "";
     let deniedFrameScopeKey = "";
     const deniedFrameFeatures = new Set();
+    let denialNotice;
     const cleanups = [];
     const VALID_GUIDE_STATUS = new Set(["success", "missing", "duplicate", "forbidden", "disabled", "cancelled", "timeout", "mismatch", "dirty", "hidden", "partial"]);
     const guideRegistrations = new Map(); // featureId -> { workspaceId, version, route, guideEnabled, instance, waiters: Set }
@@ -3288,7 +3289,18 @@
                       } else if ([401, 403, 404, 503].includes(err.status)) {
                         if (err.status === 503) lastSyncedKey = "";
                         else if (deniedFrameScopeKey === scopeKey) deniedFrameFeatures.add(feature.id);
+                        const mounted = frame.isConnected && hostEl.contains(frame);
+                        const restoreFocus = mounted && document.activeElement === frame;
                         rollback();
+                        if (!mounted) return;
+                        if (restoreFocus) document.getElementById("heading")?.focus({preventScroll: true});
+                        // The retired frame cannot display its own access error.
+                        if (isRead && err.status === 403 && typeof showToast === "function" &&
+                            (!denialNotice || denialNotice.ws !== ws ||
+                             (!denialNotice.toast?.open && performance.now() >= denialNotice.until))) {
+                          const toast = showToast(t("shell.plugin.accessDenied", "플러그인에 접근할 수 없습니다. 설치 상태와 워크스페이스 권한을 확인하세요."), {level: "warning"});
+                          denialNotice = {ws, toast, until: performance.now() + 3000};
+                        }
                         if (typeof render === "function") render({ silent: true });
                       }
                     }
