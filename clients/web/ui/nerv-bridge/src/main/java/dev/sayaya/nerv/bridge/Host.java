@@ -74,6 +74,7 @@ public final class Host {
     public static native void updateCaseReleaseOptions(String caseId, String targetReleaseId, boolean autoMergeOnVerify);
     public static native void requestProtectedPaths(String caseId, String reason);
     public static native void archiveCompletedCases();
+    public static native void reassignCase(String caseId, String seatId, String sessionId, String expectedAssignedSeat, JsonCallback onResult);
     public static native void solveCase(String caseId, String seatId, String sessionId, String targetBranch, String prompt, boolean resetFresh, JsonCallback onResult);
     public static native void updateCaseSteps(String caseId, String stepsJson, JsonCallback onResult);
     public static native void planCaseSteps(String caseId, String seatId, String sessionId, JsonCallback onResult);

@@ -44,6 +44,7 @@ public final class HostCasesGateway implements CasesGateway {
     @Override public void resolveQuick(String caseId, String decisionId, String option, String snapshot, String answer) { Host.resolveQuick(caseId, decisionId, option, snapshot, answer); }
     @Override public void runCase(String caseId, String targetBranch, String sessionId, Host.JsonCallback onResult) { Host.runCase(caseId, targetBranch, sessionId, onResult); }
     @Override public void setCaseTurnActive(boolean active) { Host.setCaseTurnActive(active); }
+    @Override public void reassignCase(String caseId, String seatId, String sessionId, String expectedAssignedSeat, Host.JsonCallback onResult) { Host.reassignCase(caseId, seatId, sessionId, expectedAssignedSeat, onResult); }
     @Override public void solveCase(String caseId, String seatId, String sessionId, String targetBranch, String prompt, boolean resetFresh, Host.JsonCallback onResult) { Host.solveCase(caseId, seatId, sessionId, targetBranch, prompt, resetFresh, onResult); }
     @Override public String sortCompanionIds(String zone, String workspaceId, String seatIdsJson) { return Host.sortCompanionIds(zone, workspaceId, seatIdsJson); }
     @Override public void steerCase(String caseId, String bodyJson, Host.JsonCallback onDone) { Host.steerCase(caseId, bodyJson, onDone); }
