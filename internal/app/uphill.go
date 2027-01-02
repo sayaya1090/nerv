@@ -303,8 +303,9 @@ func (s *Service) InvestigateCase(ctx context.Context, req InvestigateRequest) (
 		Reason: "uphill investigation spend update",
 	}
 	if c.Zone == seat.Zone && (req.autonomous || c.AssignedSeat == "" || c.AssignedSeat == seat.SeatID || strings.TrimSpace(req.SessionID) != "") {
-		hmPayload.AssignedSeat = seat.SeatID
-		hmPayload.AssignedSession = sessID
+		keepSeat, keepSess := s.preserveReassignedOwner(ctx, c.ID, seat.SeatID, sessID)
+		hmPayload.AssignedSeat = keepSeat
+		hmPayload.AssignedSession = keepSess
 	}
 	mvBytes, _ := json.Marshal(hmPayload)
 	if _, err := s.store.AppendCase(ctx, c.ID, ledger.Event{

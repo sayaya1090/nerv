@@ -129,83 +129,83 @@
     }
   },
   "css_metrics": {
-    "core_bytes": 325177,
-    "core_raw_bytes": 357962,
-    "core_gzip_bytes": 45963,
+    "core_bytes": 326110,
+    "core_raw_bytes": 358934,
+    "core_gzip_bytes": 46135,
     "shared_bytes": 40400,
     "feature_bytes": 284532,
-    "total_output_bytes": 650109,
-    "total_output_raw_bytes": 715936,
-    "total_output_gzip_bytes": 92993,
+    "total_output_bytes": 651042,
+    "total_output_raw_bytes": 716908,
+    "total_output_gzip_bytes": 93165,
     "duplicate_bytes": 0,
     "duplicate_ratio": 0,
     "duplicate_ratio_denominator": "total_output_bytes (console.css + shared_bundles + feature_bundles)",
     "per_screen_first_load": {
       "dashboard": {
         "css_requests": 3,
-        "min_bytes": 382564,
-        "raw_bytes": 419410,
-        "gzip_bytes": 55073
+        "min_bytes": 383497,
+        "raw_bytes": 420382,
+        "gzip_bytes": 55245
       },
       "releases": {
         "css_requests": 3,
-        "min_bytes": 386675,
-        "raw_bytes": 425678,
-        "gzip_bytes": 55171
+        "min_bytes": 387608,
+        "raw_bytes": 426650,
+        "gzip_bytes": 55343
       },
       "cases": {
         "css_requests": 3,
-        "min_bytes": 440006,
-        "raw_bytes": 485604,
-        "gzip_bytes": 61569
+        "min_bytes": 440939,
+        "raw_bytes": 486576,
+        "gzip_bytes": 61741
       },
       "seats": {
         "css_requests": 3,
-        "min_bytes": 358226,
-        "raw_bytes": 394709,
-        "gzip_bytes": 51761
+        "min_bytes": 359159,
+        "raw_bytes": 395681,
+        "gzip_bytes": 51933
       },
       "agents": {
         "css_requests": 2,
-        "min_bytes": 353987,
-        "raw_bytes": 389818,
-        "gzip_bytes": 50537
+        "min_bytes": 354920,
+        "raw_bytes": 390790,
+        "gzip_bytes": 50709
       },
       "hub": {
         "css_requests": 2,
-        "min_bytes": 341718,
-        "raw_bytes": 376457,
-        "gzip_bytes": 48753
+        "min_bytes": 342651,
+        "raw_bytes": 377429,
+        "gzip_bytes": 48925
       },
       "cost": {
         "css_requests": 2,
-        "min_bytes": 325780,
-        "raw_bytes": 358700,
-        "gzip_bytes": 46249
+        "min_bytes": 326713,
+        "raw_bytes": 359672,
+        "gzip_bytes": 46421
       },
       "settings": {
         "css_requests": 2,
-        "min_bytes": 351948,
-        "raw_bytes": 387564,
-        "gzip_bytes": 49855
+        "min_bytes": 352881,
+        "raw_bytes": 388536,
+        "gzip_bytes": 50027
       },
       "projects": {
         "css_requests": 2,
-        "min_bytes": 334497,
-        "raw_bytes": 368330,
-        "gzip_bytes": 47755
+        "min_bytes": 335430,
+        "raw_bytes": 369302,
+        "gzip_bytes": 47927
       },
       "onboarding": {
         "css_requests": 2,
-        "min_bytes": 370511,
-        "raw_bytes": 407824,
-        "gzip_bytes": 51155
+        "min_bytes": 371444,
+        "raw_bytes": 408796,
+        "gzip_bytes": 51327
       },
       "inbox": {
         "css_requests": 1,
-        "min_bytes": 325177,
-        "raw_bytes": 357962,
-        "gzip_bytes": 45963
+        "min_bytes": 326110,
+        "raw_bytes": 358934,
+        "gzip_bytes": 46135
       }
     }
   }
