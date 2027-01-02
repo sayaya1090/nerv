@@ -645,6 +645,9 @@ var httpRouteDefs = []routeDef{
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/dependencies", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation, MinWorkspaceRole: WorkspaceRoleOperator},
 		bind: func(s *Server) http.HandlerFunc { return s.handleDependencies },
 	}, {
+		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/assignee", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
+		bind: func(s *Server) http.HandlerFunc { return s.handleReassignCase },
+	}, {
 		spec: RouteSpec{Method: http.MethodPost, Path: "/api/cases/{caseID}/solve", ZoneScope: ZoneScopeZoneParam, AuthRequired: true, Mutates: true, WorkspaceScope: WorkspaceScopeCaseMutation},
 		bind: func(s *Server) http.HandlerFunc { return s.handleSolveCase },
 	},
