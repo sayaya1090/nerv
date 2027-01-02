@@ -311,6 +311,12 @@ func (s *Service) RefreshReleasePRs(ctx context.Context, rel delivery.Release, r
 	return s.inspectReleasePRs(ctx, rel, nil, &refresh)
 }
 
+// isReleasePRCaseCompleted reuses NERV's canonical case completion judgment:
+// verified or non-aborted closed cases are completed; unknown/missing, in-progress, or aborted cases are not.
+func isReleasePRCaseCompleted(c *caseflow.Case) bool {
+	return c != nil && !c.Aborted && (c.State == caseflow.Verified || c.State == caseflow.Closed)
+}
+
 func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case, refresh *PRRefresh) *delivery.ReleasePRReport {
 	if rel.PRForbidden() || len(rel.IncludedCases) == 0 && len(rel.PinnedPRs) == 0 {
 		return nil
@@ -333,6 +339,7 @@ func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, p
 		requirePR = false
 	}
 	seenGlobal := make(map[string]bool)
+	loadedCases := make(map[string]*caseflow.Case, len(rel.IncludedCases))
 	for _, cid := range rel.IncludedCases {
 		var c *caseflow.Case
 		if preloaded != nil {
@@ -351,6 +358,7 @@ func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, p
 			}
 			continue
 		}
+		loadedCases[c.ID] = c
 		prs := s.collectCasePullRequests(c)
 		if rel.Zone == zone.Secure && (c.State == caseflow.Verified || c.State == caseflow.Closed) && s.store != nil {
 			if cp, _, err := s.pendingCaseCheckpoint(ctx, cid); err != nil {
@@ -607,6 +615,32 @@ func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, p
 		}(idx, job)
 	}
 	wg.Wait()
+	// Populate latest case completion state for all PRs (including reused cached rows and recovery PR owners).
+	for i := range items {
+		cid := strings.TrimSpace(items[i].CaseID)
+		var c *caseflow.Case
+		if cid != "" {
+			c = loadedCases[cid]
+			if c == nil && preloaded != nil {
+				c = preloaded[cid]
+			}
+			if c == nil {
+				if loaded, err := s.LoadCase(ctx, cid); err == nil {
+					c = loaded
+				}
+			}
+			if c != nil && ((rel.Zone == zone.Open && c.Zone != zone.Open) || (rel.WorkspaceID != "" && c.WorkspaceID != rel.WorkspaceID)) {
+				c = nil
+			}
+		}
+		if c != nil {
+			items[i].CaseState = string(c.State)
+			items[i].CaseCompleted = isReleasePRCaseCompleted(c)
+		} else {
+			items[i].CaseState = ""
+			items[i].CaseCompleted = false
+		}
+	}
 	var branchHead string
 	if refresh != nil && refresh.Previous != nil {
 		branchHead = refresh.Previous.BranchHeadSHA

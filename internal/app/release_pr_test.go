@@ -437,6 +437,7 @@ func TestMergeReleasePRsAutoDispatchesCITests(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AppendCase CasePRLinked: %v", err)
 	}
+	moveCaseState1601(t, svc.store.(*jsonl.Store), c.ID, caseflow.Investigating, caseflow.Verified)
 
 	rel := delivery.Release{
 		ReleaseID:     "REL-PR-DISPATCH-1",
@@ -579,6 +580,7 @@ func TestMergeReleasePRs_BlocksOnHeadSHADriftAndMergesAfterRepin(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AppendCase CasePRLinked: %v", err)
 	}
+	moveCaseState1601(t, svc.store.(*jsonl.Store), c.ID, caseflow.Investigating, caseflow.Verified)
 
 	rel := delivery.Release{
 		ReleaseID:     "REL-PIN-1",
@@ -762,6 +764,8 @@ func TestMergeReleasePRs_BlocksOutOfScopeRepoAndUnincludedCasePRs(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("AppendCase CASE-OUTSIDE: %v", err)
 	}
+	moveCaseState1601(t, svc.store.(*jsonl.Store), cIn.ID, caseflow.Investigating, caseflow.Verified)
+	moveCaseState1601(t, svc.store.(*jsonl.Store), cOut.ID, caseflow.Investigating, caseflow.Verified)
 
 	rel := delivery.Release{
 		ReleaseID:     "REL-SCOPE-1",
