@@ -10630,15 +10630,87 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       doneNotice: () => t("shell.done.case_release_options_updated", "케이스({id}) 릴리즈·자동 Merge 옵션을 저장했습니다.", {id: cid})
     });
   }
+  function normalizeArchiveProgress(res, requestedArchived) {
+    const prog = res && typeof res === "object" && res.archive_progress && typeof res.archive_progress === "object"
+      ? res.archive_progress : null;
+    const pending = Array.isArray(prog?.pending) ? prog.pending.filter(item => item && typeof item === "object") : [];
+    const processed = Number.isFinite(Number(prog?.processed)) ? Number(prog.processed) : 0;
+    const total = Number.isFinite(Number(prog?.total)) ? Number(prog.total) : 0;
+    const retry = prog?.retry === "restore" ? "restore" : "archive";
+    const hasPending = pending.length > 0 || (prog !== null && (requestedArchived ? res?.archived === false : res?.archived === true));
+    return { raw: prog, pending, processed, total, retry, hasPending };
+  }
+  function formatArchiveReason(reason) {
+    const key = String(reason || "").trim();
+    if (key === "running") return t("shell.archive.reason.running", "실행 중");
+    if (key === "state") return t("shell.archive.reason.state", "상태 변경 불가");
+    if (key === "write_failed") return t("shell.archive.reason.write_failed", "저장 실패");
+    if (key === "peer_pending") return t("shell.archive.reason.peer_pending", "협업 작업 진행 중");
+    return key || t("shell.archive.reason.unknown", "보류");
+  }
+  function formatArchivePendingList(pending) {
+    const items = Array.isArray(pending) ? pending : [];
+    const shown = items.slice(0, 3).map(it => {
+      const id = String(it?.id || "").trim() || "-";
+      return `${id} (${formatArchiveReason(it?.reason)})`;
+    });
+    if (items.length > 3) {
+      shown.push(t("shell.archive.pending_more", "외 {count}건", {count: items.length - 3}));
+    }
+    return shown.join(", ");
+  }
+  function syncArchivedReleaseStorage(rid, archivedNow) {
+    try {
+      const raw = localStorage.getItem("nerv.archivedReleases") || "";
+      const set = new Set(raw.split(",").map(s => s.trim()).filter(Boolean));
+      if (archivedNow) set.add(rid);
+      else set.delete(rid);
+      localStorage.setItem("nerv.archivedReleases", Array.from(set).join(","));
+    } catch { /* ignore storage errors */ }
+  }
   function archiveRelease(releaseId, archived = true) {
     const rid = String(releaseId || "").trim();
     if (!rid) return;
     const arch = Boolean(archived);
+    let lastRes = null;
     return postManagerAction("/api/releases/" + encodeURIComponent(rid) + "/archive", {archived: arch}, {
       workspaceCreate: Boolean(workspaceID),
-      doneNotice: arch ? "" : t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid}),
+      onResult: res => {
+        lastRes = res;
+        const ap = normalizeArchiveProgress(res, arch);
+        syncArchivedReleaseStorage(rid, arch && !ap.hasPending && res?.archived !== false);
+      },
+      doneNotice: "",
       afterRefresh: () => {
-        if (!arch) return;
+        const ap = normalizeArchiveProgress(lastRes, arch);
+        if (ap.hasPending) {
+          const isRestore = ap.retry === "restore";
+          const detail = formatArchivePendingList(ap.pending);
+          const msg = isRestore
+            ? t(
+                "shell.done.release_restore_pending",
+                "릴리즈({id}) 복원 보류 ({processed}/{total} 처리, 보류 {pending}건: {items}). 사유 해소 후 재시도하세요.",
+                {id: rid, processed: ap.processed, total: ap.total, pending: ap.pending.length, items: detail}
+              )
+            : t(
+                "shell.done.release_archive_pending",
+                "릴리즈({id}) 아카이브 보류 ({processed}/{total} 처리, 보류 {pending}건: {items}). 사유 해소 후 재시도하세요.",
+                {id: rid, processed: ap.processed, total: ap.total, pending: ap.pending.length, items: detail}
+              );
+          showToast(msg, {
+            level: "warn",
+            timeout: 9000,
+            action: isRestore
+              ? t("shell.archive.retry_restore", "복원 재시도")
+              : t("shell.archive.retry_archive", "아카이브 재시도"),
+            onAction: () => archiveRelease(rid, !isRestore)
+          });
+          return;
+        }
+        if (!arch) {
+          showNotice(t("shell.done.release_unarchived", "릴리즈({id}) 아카이브를 해제했습니다.", {id: rid}), false, true, "success");
+          return;
+        }
         showToast(t("shell.done.release_archived", "릴리즈({id})와 연결된 케이스·이슈·피드백을 아카이브했습니다.", {id: rid}), {
           level: "info",
           timeout: 6000,
@@ -10857,27 +10929,53 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const ids = Array.isArray(action.releaseIds) ? action.releaseIds : [];
       const total = ids.length;
       updateConfirmProgress(0, total, t("shell.progress.archive_batch_start", "릴리즈 {count}건 일괄 아카이브 준비 중…", {count: total}));
-      let archivedCount = 0;
+      const completedIds = [];
+      const pendingResults = [];
       for (let idx = 0; idx < total; idx++) {
         const rid = ids[idx];
         updateConfirmProgress(idx, total, t("shell.progress.archive_batch_item", "{id} 아카이브 중…", {id: rid}));
-        await request("/api/releases/" + encodeURIComponent(rid) + "/archive", {
+        const res = await request("/api/releases/" + encodeURIComponent(rid) + "/archive", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({archived: true})
         });
-        archivedCount++;
-        updateConfirmProgress(archivedCount, total, t("shell.progress.archive_batch_item_done", "{id} 아카이브 완료", {id: rid}));
+        const ap = normalizeArchiveProgress(res, true);
+        if (ap.hasPending) {
+          pendingResults.push({rid, ap});
+          syncArchivedReleaseStorage(rid, false);
+          updateConfirmProgress(idx + 1, total, t(
+            "shell.progress.archive_batch_item_pending",
+            "{id} 아카이브 보류 ({processed}/{total})",
+            {id: rid, processed: ap.processed, total: ap.total}
+          ));
+        } else {
+          completedIds.push(rid);
+          syncArchivedReleaseStorage(rid, true);
+          updateConfirmProgress(idx + 1, total, t("shell.progress.archive_batch_item_done", "{id} 아카이브 완료", {id: rid}));
+        }
       }
-      try {
-        const raw = localStorage.getItem("nerv.archivedReleases") || "";
-        const set = new Set(raw.split(",").map(s => s.trim()).filter(Boolean));
-        ids.forEach(id => set.add(id));
-        localStorage.setItem("nerv.archivedReleases", Array.from(set).join(","));
-      } catch { /* ignore storage errors */ }
       if (current===epoch) {
         await refresh();
-        if (current===epoch) showNotice(t("shell.done.release_archived_batch", "릴리즈 {count}건을 일괄 아카이브했습니다.", {count: archivedCount}), false, true, "success");
+        if (current===epoch) {
+          if (pendingResults.length === 0) {
+            showNotice(t("shell.done.release_archived_batch", "릴리즈 {count}건을 일괄 아카이브했습니다.", {count: completedIds.length}), false, true, "success");
+          } else {
+            const pendingIds = pendingResults.map(p => p.rid);
+            const allPendingItems = pendingResults.flatMap(p => p.ap.pending);
+            const summary = formatArchivePendingList(allPendingItems);
+            const msg = t(
+              "shell.done.release_archived_batch_partial",
+              "일괄 아카이브 완료 {done}건 · 보류 {pending}건 ({items}). 보류 사유 해소 후 재시도하세요.",
+              {done: completedIds.length, pending: pendingResults.length, items: summary}
+            );
+            showToast(msg, {
+              level: "warn",
+              timeout: 10000,
+              action: t("shell.archive.retry_archive", "아카이브 재시도"),
+              onAction: () => archiveReleasesBatch(pendingIds.join(","))
+            });
+          }
+        }
       }
     },
     async merge_release_prs(action, current) {
