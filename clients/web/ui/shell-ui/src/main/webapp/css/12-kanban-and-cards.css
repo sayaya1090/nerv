@@ -308,9 +308,9 @@
   border-radius: 50%;
   background: var(--md-sys-color-outline);
 }
-.hub-wiki-dot.tone-done { background: var(--nerv-green, #16a34a); }
+.hub-wiki-dot.tone-done { background: var(--nerv-status-success-accent); }
 .hub-wiki-dot.tone-active { background: var(--md-sys-color-primary); }
-.hub-wiki-dot.tone-warn { background: var(--nerv-orange, #d97706); }
+.hub-wiki-dot.tone-warn { background: var(--nerv-status-warn-accent); }
 .hub-wiki-dot.tone-error { background: var(--md-sys-color-error); }
 .hub-wiki-item-title {
   flex: 1 1 auto;

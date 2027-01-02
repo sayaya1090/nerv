@@ -55,8 +55,8 @@
   outline: none;
 }
 .lineage-node[data-tone="done"] {
-  border-color: color-mix(in srgb, var(--nerv-tone-done) 48%, transparent);
-  background: color-mix(in srgb, var(--nerv-tone-done) 12%, transparent);
+  border-color: color-mix(in srgb, var(--nerv-status-success-accent) 48%, transparent);
+  background: color-mix(in srgb, var(--nerv-status-success-accent) 12%, transparent);
 }
 .lineage-node[data-tone="warn"] {
   border-color: color-mix(in srgb, var(--nerv-amber, var(--md-sys-color-primary)) 50%, transparent);
@@ -191,10 +191,10 @@
   background: var(--md-sys-color-on-surface-variant);
 }
 .cluster-topo-node.is-online .cluster-topo-dot {
-  background: var(--nerv-tone-done);
+  background: var(--nerv-status-success-accent);
 }
 .cluster-topo-node.is-offline .cluster-topo-dot {
-  background: var(--nerv-tone-error);
+  background: var(--nerv-status-error-accent);
 }
 .cluster-topo-handoff {
   margin-left: auto;
@@ -317,7 +317,7 @@
   display: none;
 }
 .release-plan-progress-banner.is-done {
-  border-color: color-mix(in srgb, var(--nerv-color-success, #2e7d32) 45%, var(--md-sys-color-outline-variant));
+  border-color: color-mix(in srgb, var(--nerv-status-success-accent) 45%, var(--md-sys-color-outline-variant));
 }
 .release-plan-progress-banner.is-error {
   border-color: color-mix(in srgb, var(--md-sys-color-error) 55%, var(--md-sys-color-outline-variant));
@@ -362,7 +362,7 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(0, 0, 0, 0.56);
+  background: var(--nerv-scrim-strong);
   box-sizing: border-box;
 }
 .release-plan-progress-dialog[hidden] {
@@ -381,7 +381,7 @@
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
-  box-shadow: var(--md-sys-elevation-level3, 0 12px 32px rgba(0, 0, 0, 0.32));
+  box-shadow: var(--md-sys-elevation-level3);
 }
 .release-plan-progress-dialog.is-error .release-plan-dialog-card {
   border-color: color-mix(in srgb, var(--md-sys-color-error) 60%, var(--md-sys-color-outline-variant));
@@ -492,7 +492,7 @@
   border-radius: var(--md-sys-shape-corner-small, 4px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-high);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--md-sys-color-shadow, #000) 18%, transparent);
+  box-shadow: var(--nerv-elev-3);
   overflow: hidden;
 }
 /* The workspace picker pushes the controls to the right edge of the toolbar. */
@@ -646,7 +646,7 @@
 }
 .inbox-drawer-badge.has-pending {
   background: var(--nerv-amber, var(--md-sys-color-primary));
-  color: var(--md-sys-color-on-primary, #111);
+  color: var(--md-sys-color-on-primary);
 }
 .inbox-drawer {
   position: fixed;
@@ -659,7 +659,7 @@
   flex-direction: column;
   background: var(--md-sys-color-surface-container-high);
   border-left: 1px solid var(--md-sys-color-outline-variant);
-  box-shadow: -6px 0 20px color-mix(in srgb, var(--md-sys-color-shadow, #000) 18%, transparent);
+  box-shadow: var(--nerv-elev-drawer);
   transition: right 200ms cubic-bezier(0.2, 0.9, 0.2, 1);
   animation: nerv-drawer-slide-in 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -826,7 +826,7 @@
     position: fixed;
     inset: 0;
     z-index: 47;
-    background: color-mix(in srgb, var(--md-sys-color-scrim, #000) 45%, transparent);
+    background: var(--nerv-scrim-light);
     backdrop-filter: blur(2px);
     -webkit-backdrop-filter: blur(2px);
   }
@@ -1182,7 +1182,7 @@ md-filter-chip.release-scope-chip {
 }
 /* Material swaps the leading icon for its checkmark on selection. */
 .release-scope-chip[data-tone="active"] { --scope-dot: var(--md-sys-color-primary); }
-.release-scope-chip[data-tone="done"] { --scope-dot: var(--nerv-tone-done, var(--md-sys-color-tertiary)); }
+.release-scope-chip[data-tone="done"] { --scope-dot: var(--nerv-status-success-accent); }
 .release-scope-chip[data-tone="error"] { --scope-dot: var(--md-sys-color-error); }
 .release-scope-dot,
 .release-scope-chip[selected][data-tone]::after {
@@ -1225,7 +1225,7 @@ md-filter-chip.release-scope-chip {
   border-radius: var(--md-sys-shape-corner-small, 4px);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-high);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+  box-shadow: var(--nerv-elev-3);
 }
 .release-scope-archive-results[hidden] {
   display: none;

@@ -420,15 +420,18 @@ test('CASE-NERV-1283: dashboard cards adopt NERV HUD sharp shape tokens, corner 
 
 test('CASE-NERV-1575: dashboard unifies semantic status colors (--dash-info/success/warn/error) across flow-node, workload-kcard, and dashboard cards', () => {
   const cssDir = path.join(__dirname, '../shell-ui/src/main/webapp/css');
+  const tokensCss = fs.readFileSync(path.join(cssDir, '00-tokens.css'), 'utf8');
   const dashCss = fs.readFileSync(path.join(cssDir, '23-dashboard.css'), 'utf8');
   const graphCss = fs.readFileSync(path.join(cssDir, '10-graphs-and-matrix.css'), 'utf8');
   const workloadCss = fs.readFileSync(path.join(cssDir, '25-settings-peers-and-routines.css'), 'utf8');
 
-  // Distinct blue/cyan info accent vs green success accent in both light and dark themes
-  assert.match(dashCss, /--dash-info-accent:#1565c0;/);
-  assert.match(dashCss, /--dash-info-accent:#64b5f6;/);
-  assert.match(dashCss, /--dash-success-accent:#1d7a46;/);
-  assert.match(dashCss, /--dash-success-accent:#52c77b;/);
+  // CASE-NERV-1578: Single Source of Truth in 00-tokens.css; --dash-* delegates to --nerv-status-*
+  assert.match(tokensCss, /--nerv-status-info-accent:\s*#1565c0;/);
+  assert.match(tokensCss, /--nerv-status-info-accent:\s*#64b5f6;/);
+  assert.match(tokensCss, /--nerv-status-success-accent:\s*#1d7a46;/);
+  assert.match(tokensCss, /--nerv-status-success-accent:\s*#52c77b;/);
+  assert.match(dashCss, /--dash-info-accent:\s*var\(--nerv-status-info-accent\);/);
+  assert.match(dashCss, /--dash-success-accent:\s*var\(--nerv-status-success-accent\);/);
 
   // Flow graph nodes & edges inherit unified --dash-* semantic tokens inside .dash
   assert.match(graphCss, /\.flow-node\[data-tone="active"\] \.flow-node-box \{ stroke: var\(--dash-info-accent,/);
@@ -536,11 +539,16 @@ test('CASE-NERV-1211: dashboard flow KPI palette uses calm MD3 tonal surface tok
     assert.ok(!dashCss.includes(glaring), `glaring legacy KPI color ${glaring} must not remain in 23-dashboard.css`);
   }
 
-  // Calm tonal surface tokens + left semantic accent bar (CASE-NERV-1575: info uses distinct blue hue separate from green success)
-  assert.match(dashCss, /--dash-info-bg:\s*#eef5fc;/);
-  assert.match(dashCss, /--dash-warn-bg:\s*#f9f6f0;/);
-  assert.match(dashCss, /--dash-error-bg:\s*#faf2f2;/);
-  assert.match(dashCss, /--dash-info-accent:\s*#1565c0;/);
+  // Calm tonal surface tokens + left semantic accent bar (CASE-NERV-1575 / CASE-NERV-1578: single source in 00-tokens.css)
+  const tokensCss = fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/webapp/css/00-tokens.css'), 'utf8');
+  assert.match(tokensCss, /--nerv-status-info-bg:\s*#eef5fc;/);
+  assert.match(tokensCss, /--nerv-status-warn-bg:\s*#f9f6f0;/);
+  assert.match(tokensCss, /--nerv-status-error-bg:\s*#faf2f2;/);
+  assert.match(tokensCss, /--nerv-status-info-accent:\s*#1565c0;/);
+  assert.match(dashCss, /--dash-info-bg:\s*var\(--nerv-status-info-bg\);/);
+  assert.match(dashCss, /--dash-warn-bg:\s*var\(--nerv-status-warn-bg\);/);
+  assert.match(dashCss, /--dash-error-bg:\s*var\(--nerv-status-error-bg\);/);
+  assert.match(dashCss, /--dash-info-accent:\s*var\(--nerv-status-info-accent\);/);
   assert.match(dashCss, /border-inline-start:\s*3px solid var\(--md-sys-color-outline-variant\);/);
   assert.match(dashCss, /border-inline-start-color:\s*var\(--dash-info-accent\);/);
   assert.match(dashCss, /border-inline-start-color:\s*var\(--dash-warn-accent\);/);

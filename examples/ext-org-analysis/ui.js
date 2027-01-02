@@ -200,12 +200,12 @@ async function mount(root, {read, t, onCleanup, capabilities}) {
       font-size: .9rem;
     }
     .notice[data-tone="warn"] {
-      border-color: light-dark(#9a5b00, #f6c46a);
-      color: light-dark(#7a4700, #ffd88a);
+      border-color: var(--nerv-status-warn-border, light-dark(#e3d3b8, #473b27));
+      color: var(--nerv-status-warn-fg, light-dark(#8a4b08, #f2c97d));
     }
     .status-msg[data-analysis-state="failure"] {
-      border-color: light-dark(#b42318, #ff8f85);
-      color: light-dark(#911c13, #ffb4ac);
+      border-color: var(--nerv-status-error-border, light-dark(#e6c7c7, #4e2f31));
+      color: var(--nerv-status-error-fg, light-dark(#9e2424, #ffb4ab));
     }
     .cards { display: flex; flex-wrap: wrap; gap: .65rem; margin: .8rem 0 1rem; }
     .card, article, details {
@@ -219,9 +219,9 @@ async function mount(root, {read, t, onCleanup, capabilities}) {
       border-radius: 999px; font-size: .82rem; font-weight: 600;
       border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
     }
-    .badge[data-tone="ok"] { color: light-dark(#0a6c4d, #70dfbf); border-color: currentColor; }
-    .badge[data-tone="warn"] { color: light-dark(#9a5b00, #f6c46a); border-color: currentColor; }
-    .badge[data-tone="err"] { color: light-dark(#b42318, #ff8f85); border-color: currentColor; }
+    .badge[data-tone="ok"] { color: var(--nerv-status-success-fg, light-dark(#175c35, #8ee3a8)); border-color: currentColor; }
+    .badge[data-tone="warn"] { color: var(--nerv-status-warn-fg, light-dark(#8a4b08, #f2c97d)); border-color: currentColor; }
+    .badge[data-tone="err"] { color: var(--nerv-status-error-fg, light-dark(#9e2424, #ffb4ab)); border-color: currentColor; }
     .compare-grid {
       display: grid; grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
       gap: .45rem .7rem; align-items: center; font-size: .88rem;

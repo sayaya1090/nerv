@@ -251,7 +251,7 @@
   background: var(--md-sys-color-surface-container-high);
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-medium, 12px);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
+  box-shadow: var(--nerv-elev-2);
 }
 .work-tools input[type=search], .work-tools select, .work-tools button, .work-tools a {
   box-sizing: border-box;

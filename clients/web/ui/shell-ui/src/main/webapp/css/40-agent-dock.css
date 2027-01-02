@@ -72,7 +72,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   gap: 0;
   background: var(--md-sys-color-surface-container-low);
   border-left: 1px solid var(--md-sys-color-outline-variant);
-  box-shadow: -4px 0 20px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--nerv-elev-drawer);
   transition: width 200ms cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 .agent-dock.pos-right:not(.collapsed).is-opening {
@@ -242,7 +242,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 96%, transparent);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--nerv-elev-3);
   overflow: hidden;
   transform-origin: bottom center;
   transition: height 200ms cubic-bezier(0.2, 0.9, 0.2, 1), opacity 180ms ease;
@@ -418,7 +418,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--nerv-elev-2);
   font-size: var(--md-sys-typescale-body-medium-size);
   font-weight: var(--md-sys-typescale-title-small-weight);
 }
@@ -765,7 +765,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   color: var(--md-sys-color-on-surface);
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid var(--md-sys-color-outline-variant);
-  border-left: 3px solid var(--md-sys-color-tertiary, #116e3a);
+  border-left: 3px solid var(--md-sys-color-tertiary);
   font-variant-numeric: tabular-nums;
 }
 .dock-compaction-row.is-active {
@@ -805,8 +805,8 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   border-radius: 6px;
   font-size: var(--md-sys-typescale-label-small-size);
   font-weight: var(--md-sys-typescale-title-small-weight);
-  color: var(--nerv-ok, #116e3a);
-  background: color-mix(in srgb, var(--nerv-ok, #116e3a) 14%, transparent);
+  color: var(--nerv-status-success-fg);
+  background: var(--nerv-status-success-bg);
 }
 .dock-compaction-progress {
   position: relative;
@@ -819,7 +819,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
 .dock-compaction-progress-fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--md-sys-color-primary), color-mix(in srgb, var(--md-sys-color-primary) 65%, #fff));
+  background: linear-gradient(90deg, var(--md-sys-color-primary), color-mix(in srgb, var(--md-sys-color-primary) 65%, var(--md-sys-color-on-primary)));
   transition: width 240ms cubic-bezier(0.2, 0, 0, 1);
 }
 .dock-compaction-progress.is-indeterminate .dock-compaction-progress-fill {
@@ -849,7 +849,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: 999px;
-  background: var(--nerv-ok, #116e3a);
+  background: var(--nerv-status-success-accent);
 }
 .dock-compaction-meter-labels {
   display: flex;
@@ -1501,7 +1501,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(0, 0, 0, 0.62);
+  background: var(--nerv-scrim-strong);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   display: flex;
@@ -1515,7 +1515,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   border-radius: var(--md-sys-shape-corner-large);
   border: 1px solid var(--md-sys-color-outline-variant);
   background: var(--md-sys-color-surface-container-low);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--nerv-elev-4);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1631,7 +1631,7 @@ body.dock-side-right:not(.dock-collapsed) .toolbar {
   background: color-mix(in srgb, var(--md-sys-color-surface-container-low) 96%, transparent);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--nerv-elev-3);
 }
 .dock-toggle {
   position: relative;
@@ -1961,7 +1961,7 @@ md-outlined-select.dock-seat[hidden],
   transition: opacity 160ms ease;
 }
 .guide-overlay-root.style-spotlight .guide-spotlight-hole {
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.52), 0 0 0 4px color-mix(in srgb, var(--md-sys-color-primary) 45%, transparent);
+  box-shadow: 0 0 0 9999px var(--nerv-scrim-medium), 0 0 0 4px color-mix(in srgb, var(--md-sys-color-primary) 45%, transparent);
 }
 .guide-overlay-root.style-coachmark .guide-spotlight-hole {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent);
@@ -1975,7 +1975,7 @@ md-outlined-select.dock-seat[hidden],
   border: 1px solid var(--md-sys-color-primary);
   background: var(--md-sys-color-surface-container-low);
   color: var(--md-sys-color-on-surface);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.24);
+  box-shadow: var(--nerv-elev-3);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2145,7 +2145,7 @@ md-outlined-select.dock-seat[hidden],
     padding: 4px;
     gap: 0;
     border-radius: 999px;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
+    box-shadow: var(--nerv-elev-2);
   }
   .agent-dock.collapsed .dock-seat,
   .agent-dock.collapsed .dock-context,

@@ -51,7 +51,7 @@
 }
 .agent-runtime-badge[data-runtime-state="idle"] .agent-runtime-dot,
 .session-tab[data-runtime-state="idle"] .agent-runtime-dot {
-  background: #22c55e;
+  background: var(--nerv-status-success-accent);
 }
 .inbox-summary-agent-val {
   display: inline-flex;
@@ -525,8 +525,8 @@ md-switch.scanline-switch {
   font-size: var(--md-sys-typescale-body-medium-size);
 }
 .org-impact-rec[data-tone="warn"] {
-  border-color: color-mix(in srgb, var(--nerv-warn, #d97706) 45%, transparent);
-  background: color-mix(in srgb, var(--nerv-warn, #d97706) 10%, var(--md-sys-color-surface-container-low));
+  border-color: color-mix(in srgb, var(--nerv-status-warn-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--nerv-status-warn-accent) 10%, var(--md-sys-color-surface-container-low));
 }
 .org-impact-grid {
   display: grid;
@@ -550,8 +550,8 @@ md-switch.scanline-switch {
 .org-impact-confounder {
   padding: 8px 10px;
   border-radius: var(--md-sys-shape-corner-small);
-  background: color-mix(in srgb, var(--nerv-warn, #d97706) 10%, var(--md-sys-color-surface-container-lowest));
-  border-left: 3px solid var(--nerv-warn, #d97706);
+  background: color-mix(in srgb, var(--nerv-status-warn-accent) 10%, var(--md-sys-color-surface-container-lowest));
+  border-left: 3px solid var(--nerv-status-warn-accent);
   font-size: var(--md-sys-typescale-body-small-size);
 }
 .org-impact-session-chip {
@@ -683,7 +683,7 @@ md-switch.scanline-switch {
 .scheduler-routines-section {
   margin-top: 1.25rem;
   padding-top: 1rem;
-  border-top: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.12));
+  border-top: 1px solid var(--md-sys-color-outline-variant);
 }
 .scheduler-routines-section.scheduler-summary-bar {
   margin-top: 0;
@@ -732,12 +732,12 @@ md-switch.scanline-switch {
   color: var(--md-sys-color-on-surface-variant);
 }
 .scheduler-summary-pill[data-tone="active"] {
-  border-color: color-mix(in srgb, var(--nerv-ok, #34d399) 45%, transparent);
-  color: var(--nerv-ok, #34d399);
+  border-color: color-mix(in srgb, var(--nerv-status-success-accent) 45%, transparent);
+  color: var(--nerv-status-success-fg);
 }
 .scheduler-summary-pill[data-tone="warn"] {
-  border-color: color-mix(in srgb, var(--nerv-warn, #f59e0b) 50%, transparent);
-  color: var(--nerv-warn, #f59e0b);
+  border-color: color-mix(in srgb, var(--nerv-status-warn-accent) 50%, transparent);
+  color: var(--nerv-status-warn-fg);
 }
 .scheduler-summary-actions {
   display: flex;
@@ -790,8 +790,8 @@ md-switch.scanline-switch {
   padding: 1rem;
   margin-bottom: 1rem;
   border-radius: 12px;
-  border: 1px solid var(--md-sys-color-outline-variant, rgba(255, 255, 255, 0.14));
-  background: var(--md-sys-color-surface-container-low, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
 }
 .routine-editor-form h5 {
   margin: 0;
@@ -1163,12 +1163,12 @@ md-filter-chip.workload-range-btn {
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--nerv-elev-1);
   transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms ease, box-shadow 170ms ease, background-color 150ms ease;
 }
 .workload-kcard:hover {
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 48%, var(--md-sys-color-outline-variant));
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--nerv-elev-2);
 }
 .workload-kcard.is-running {
   border-color: color-mix(in srgb, var(--dash-info-accent, var(--md-sys-color-primary)) 42%, var(--md-sys-color-outline-variant));
@@ -1380,25 +1380,25 @@ md-filter-chip.workload-range-btn {
   border-radius: var(--md-sys-shape-corner-small, 10px);
   border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 82%, transparent);
   background: var(--md-sys-color-surface-container);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.09);
+  box-shadow: var(--nerv-elev-1);
   pointer-events: none;
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, border-color 160ms ease;
 }
 .workload-deck[data-deck-tone="running"] .workload-deck-layer {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 34%, var(--md-sys-color-outline-variant));
-  background: color-mix(in srgb, var(--md-sys-color-primary) 6%, var(--md-sys-color-surface-container));
+  border-color: color-mix(in srgb, var(--nerv-status-info-accent) 34%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--nerv-status-info-accent) 6%, var(--md-sys-color-surface-container));
 }
 .workload-deck[data-deck-tone="queued"] .workload-deck-layer {
-  border-color: color-mix(in srgb, var(--nerv-amber, #d97706) 30%, var(--md-sys-color-outline-variant));
-  background: color-mix(in srgb, var(--nerv-amber, #d97706) 5%, var(--md-sys-color-surface-container));
+  border-color: var(--nerv-status-neutral-border);
+  background: var(--nerv-status-neutral-bg);
 }
 .workload-deck[data-deck-tone="done"] .workload-deck-layer {
-  border-color: color-mix(in srgb, var(--nerv-green, #16a34a) 28%, var(--md-sys-color-outline-variant));
-  background: color-mix(in srgb, var(--nerv-green, #16a34a) 5%, var(--md-sys-color-surface-container));
+  border-color: color-mix(in srgb, var(--nerv-status-success-accent) 28%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--nerv-status-success-accent) 5%, var(--md-sys-color-surface-container));
 }
 .workload-deck[data-deck-tone="error"] .workload-deck-layer {
-  border-color: color-mix(in srgb, var(--md-sys-color-error) 36%, var(--md-sys-color-outline-variant));
-  background: color-mix(in srgb, var(--md-sys-color-error) 6%, var(--md-sys-color-surface-container));
+  border-color: color-mix(in srgb, var(--nerv-status-error-accent) 36%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--nerv-status-error-accent) 6%, var(--md-sys-color-surface-container));
 }
 .workload-deck-layer.layer-2 {
   z-index: 1;
@@ -1421,11 +1421,11 @@ md-filter-chip.workload-range-btn {
   position: relative;
   z-index: 2;
   min-height: 108px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--nerv-elev-2);
 }
 .workload-deck-trigger:hover .workload-deck-top {
   transform: translateY(-3px);
-  box-shadow: 0 7px 18px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--nerv-elev-3);
 }
 .workload-deck-trigger:hover .workload-deck-layer.layer-2 {
   transform: translateY(2px) scale(0.98);
@@ -1683,7 +1683,7 @@ md-filter-chip.workload-range-btn {
 .workload-bar-routines {
   display: block;
   height: 100%;
-  background: var(--nerv-green, #16a34a);
+  background: var(--nerv-status-success-accent);
   transition: width 180ms ease;
 }
 .workload-ratio-legend {
@@ -1712,7 +1712,7 @@ md-filter-chip.workload-range-btn {
   background: var(--md-sys-color-primary);
 }
 .workload-ratio-dot.is-routine {
-  background: var(--nerv-green, #16a34a);
+  background: var(--nerv-status-success-accent);
 }
 .workload-ratio-empty {
   font-size: var(--md-sys-typescale-label-small-size);
@@ -1746,9 +1746,9 @@ md-filter-chip.workload-range-btn {
   color: var(--md-sys-color-primary);
 }
 .workload-kind-tag[data-work-kind="routine"] {
-  border-color: color-mix(in srgb, var(--md-sys-color-tertiary, #7c3aed) 32%, transparent);
-  background: color-mix(in srgb, var(--md-sys-color-tertiary, #7c3aed) 13%, transparent);
-  color: var(--md-sys-color-tertiary, #7c3aed);
+  border-color: color-mix(in srgb, var(--md-sys-color-tertiary) 32%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-tertiary) 13%, transparent);
+  color: var(--md-sys-color-tertiary);
 }
 /* CASE-NERV-1454: Shared /cost screen layout & .scheduler-grid in core console.css so cold-start /cost never falls back to 1-column block layout */
 #nerv-view[data-screen="cost"] {

@@ -94,8 +94,8 @@
 .dep-state-pill[data-dep-state="waiting"],
 .work-dep-badge[data-dep-state="pr_pending"],
 .work-dep-badge[data-dep-state="waiting"] {
-  border-color: color-mix(in srgb, var(--nerv-orange, #d97706) 60%, transparent);
-  color: var(--nerv-orange, #b45309);
+  border-color: color-mix(in srgb, var(--nerv-status-warn-accent) 60%, transparent);
+  color: var(--nerv-status-warn-fg);
 }
 .dep-state-pill[data-dep-state="failed"],
 .dep-state-pill[data-dep-state="blocked"],
@@ -129,8 +129,8 @@
   color: var(--md-sys-color-primary);
 }
 .dep-meta-chip.is-external {
-  border-color: color-mix(in srgb, var(--nerv-orange, #d97706) 65%, transparent);
-  color: var(--nerv-orange, #b45309);
+  border-color: color-mix(in srgb, var(--nerv-status-warn-accent) 65%, transparent);
+  color: var(--nerv-status-warn-fg);
 }
 .dep-meta-chip.is-topo {
   font-family: var(--nerv-font-mono);
@@ -183,7 +183,7 @@
   stroke: var(--md-sys-color-primary);
 }
 .dep-edge-line.is-pending {
-  stroke: var(--nerv-orange, #d97706);
+  stroke: var(--nerv-status-warn-accent);
   stroke-dasharray: 5 4;
 }
 .dep-edge-line.is-blocking {
@@ -194,7 +194,7 @@
   fill: var(--md-sys-color-primary);
 }
 .dep-arrow-head.is-pending {
-  fill: var(--nerv-orange, #d97706);
+  fill: var(--nerv-status-warn-accent);
 }
 .dep-node {
   position: absolute;
@@ -206,7 +206,7 @@
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: 3px;
   background: var(--md-sys-color-surface-container-lowest, var(--md-sys-color-surface));
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--nerv-elev-1);
 }
 .dep-node.is-current {
   border-color: var(--md-sys-color-primary);
@@ -215,7 +215,7 @@
 }
 .dep-node.is-external {
   border-style: dashed;
-  border-color: var(--nerv-orange, #d97706);
+  border-color: var(--nerv-status-warn-accent);
 }
 .dep-node-head {
   display: flex;

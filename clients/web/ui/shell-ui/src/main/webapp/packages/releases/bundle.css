@@ -3,7 +3,7 @@
   position: fixed;
   inset: 0;
   z-index: 2000;
-  background: rgba(15, 23, 42, 0.45);
+  background: var(--nerv-scrim-light);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -17,7 +17,7 @@
   border-radius: 16px;
   background: var(--md-sys-color-surface-container-low);
   border: 1px solid var(--md-sys-color-outline-variant);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--nerv-elev-4);
   display: flex;
   flex-direction: column;
 }
@@ -83,8 +83,8 @@
   color: var(--md-sys-color-on-surface-variant);
 }
 .ms-failure-section {
-  border: 1px solid color-mix(in srgb, var(--danger, #e53935) 35%, transparent);
-  background: color-mix(in srgb, var(--danger, #e53935) 6%, transparent);
+  border: 1px solid var(--nerv-status-error-border);
+  background: var(--nerv-status-error-bg);
   border-radius: 10px;
   padding: 10px 12px;
 }
@@ -92,7 +92,7 @@
   margin: 0;
   font-size: var(--md-sys-typescale-body-small-size);
   font-weight: 600;
-  color: var(--danger, #e53935);
+  color: var(--nerv-status-error-fg);
   word-break: break-word;
 }
 .ms-failure-details summary {
@@ -105,7 +105,7 @@
   margin: 8px 0 0;
   padding: 10px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest, #1e1e1e) 92%, black);
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-highest) 92%, var(--md-sys-color-scrim));
   color: var(--md-sys-color-on-surface);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: var(--md-sys-typescale-body-small-size);
@@ -468,7 +468,7 @@
   border-radius: var(--md-sys-shape-corner-medium, 12px);
   background: var(--md-sys-color-surface-container-low);
   border: 1.5px solid var(--md-sys-color-outline-variant);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--md-sys-color-shadow, #000) 8%, transparent);
+  box-shadow: var(--nerv-elev-1);
   transition: border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
 }
 .rel-pipe-source {
@@ -491,7 +491,7 @@
   background: color-mix(in srgb, var(--nerv-green, var(--md-sys-color-primary)) 5%, var(--md-sys-color-surface-container-low));
 }
 .rel-pipe-stage.tone-active { border-left: 4px solid var(--md-sys-color-tertiary); }
-.rel-pipe-stage.tone-warn { border-left: 4px solid var(--nerv-orange, #d97706); }
+.rel-pipe-stage.tone-warn { border-left: 4px solid var(--nerv-status-warn-accent); }
 .rel-pipe-stage.tone-error {
   border-left: 4px solid var(--md-sys-color-error);
   background: color-mix(in srgb, var(--md-sys-color-error) 6%, var(--md-sys-color-surface-container-low));
@@ -519,7 +519,7 @@
 }
 .rel-pipe-status-dot.tone-done { background: var(--md-sys-color-primary); }
 .rel-pipe-status-dot.tone-active { background: var(--md-sys-color-tertiary); }
-.rel-pipe-status-dot.tone-warn { background: var(--nerv-orange, #d97706); }
+.rel-pipe-status-dot.tone-warn { background: var(--nerv-status-warn-accent); }
 .rel-pipe-status-dot.tone-error { background: var(--md-sys-color-error); }
 .rel-pipe-node-sub {
   margin: 0;
@@ -594,9 +594,9 @@
   flex: 0 0 auto;
   background: var(--md-sys-color-outline);
 }
-.rel-pipe-gate-dot.tone-done { background: var(--nerv-green, #16a34a); }
+.rel-pipe-gate-dot.tone-done { background: var(--nerv-status-success-accent); }
 .rel-pipe-gate-dot.tone-active { background: var(--md-sys-color-primary); }
-.rel-pipe-gate-dot.tone-warn { background: var(--nerv-orange, #d97706); }
+.rel-pipe-gate-dot.tone-warn { background: var(--nerv-status-warn-accent); }
 .rel-pipe-gate-dot.tone-error { background: var(--md-sys-color-error); }
 .rel-pipe-gate-dot.tone-locked { background: var(--md-sys-color-outline); opacity: 0.65; }
 .rel-pipe-gate-name {
@@ -617,8 +617,8 @@
   color: var(--md-sys-color-on-surface-variant);
 }
 .rel-pipe-gate-st.tone-done {
-  background: color-mix(in srgb, var(--nerv-green, #16a34a) 16%, transparent);
-  color: var(--nerv-green, #15803d);
+  background: color-mix(in srgb, var(--nerv-status-success-accent) 16%, transparent);
+  color: var(--nerv-status-success-fg);
 }
 .rel-pipe-gate-st.tone-active {
   background: color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
@@ -629,19 +629,19 @@
   color: var(--md-sys-color-error);
 }
 .rel-pipe-detail-card-host > md-outlined-card.card-stage-done {
-  border-left: 4px solid var(--nerv-green, #16a34a);
-  --md-outlined-card-container-color: color-mix(in srgb, var(--nerv-green, #16a34a) 5%, var(--md-sys-color-surface-container-low));
+  border-left: 4px solid var(--nerv-status-success-accent);
+  --md-outlined-card-container-color: color-mix(in srgb, var(--nerv-status-success-accent) 5%, var(--md-sys-color-surface-container-low));
 }
 .rel-pipe-detail-card-host > md-outlined-card.card-stage-ready {
   border-left: 4px solid var(--md-sys-color-primary);
   --md-outlined-card-container-color: color-mix(in srgb, var(--md-sys-color-primary) 5%, var(--md-sys-color-surface-container-low));
 }
 .rel-pipe-detail-card-host > md-outlined-card.card-stage-locked {
-  border-left: 4px dashed var(--nerv-orange, #d97706);
+  border-left: 4px dashed var(--nerv-status-warn-accent);
   opacity: 0.92;
 }
 .rel-pipe-detail-card-host > md-outlined-card.card-stage-pending {
-  border-left: 4px solid var(--nerv-orange, #d97706);
+  border-left: 4px solid var(--nerv-status-warn-accent);
 }
 .rel-pipe-detail-card-host > md-outlined-card.card-stage-error {
   border-left: 4px solid var(--md-sys-color-error);
@@ -1072,7 +1072,7 @@ md-outlined-text-field.proj-desc-textarea {
   stroke: var(--md-sys-color-primary);
 }
 .flow-node-check-mark {
-  stroke: var(--md-sys-color-on-primary, #ffffff);
+  stroke: var(--md-sys-color-on-primary);
   opacity: 0;
   transition: opacity 0.12s ease;
 }
@@ -1100,11 +1100,11 @@ md-outlined-text-field.proj-desc-textarea {
   fill: var(--md-sys-color-primary);
 }
 .flow-node-chip[data-chip-tone="done"] .flow-node-chip-bg {
-  fill: color-mix(in srgb, var(--nerv-ok, #16a34a) 16%, var(--md-sys-color-surface));
-  stroke: color-mix(in srgb, var(--nerv-ok, #16a34a) 45%, transparent);
+  fill: color-mix(in srgb, var(--nerv-status-success-accent) 16%, var(--md-sys-color-surface));
+  stroke: color-mix(in srgb, var(--nerv-status-success-accent) 45%, transparent);
 }
 .flow-node-chip[data-chip-tone="done"] .flow-node-chip-txt {
-  fill: var(--nerv-ok, #16a34a);
+  fill: var(--nerv-status-success-accent);
 }
 .flow-node-chip[data-chip-tone="warn"] .flow-node-chip-bg {
   fill: color-mix(in srgb, var(--md-sys-color-tertiary) 18%, var(--md-sys-color-surface));
@@ -1178,7 +1178,7 @@ md-outlined-text-field.proj-desc-textarea {
   letter-spacing: 0.06em;
   color: var(--md-sys-color-on-error);
   background: var(--md-sys-color-error);
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 75%, #000);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 75%, var(--md-sys-color-scrim));
 }
 
 /* CASE-NERV-1182: Dedicated Back-Merge Tracking Panel & Scope Cue */
@@ -1808,16 +1808,16 @@ md-filter-chip.ms-label-chip.tone-blue {
   --md-filter-chip-selected-label-text-color: var(--md-sys-color-primary);
 }
 md-filter-chip.ms-label-chip.tone-amber {
-  --md-filter-chip-selected-container-color: color-mix(in srgb, var(--nerv-orange, #d97706) 18%, transparent);
-  --md-filter-chip-selected-label-text-color: var(--nerv-orange, #b45309);
+  --md-filter-chip-selected-container-color: color-mix(in srgb, var(--nerv-status-warn-accent) 18%, transparent);
+  --md-filter-chip-selected-label-text-color: var(--nerv-status-warn-fg);
 }
 md-filter-chip.ms-label-chip.tone-purple {
-  --md-filter-chip-selected-container-color: color-mix(in srgb, #7c3aed 16%, transparent);
-  --md-filter-chip-selected-label-text-color: #7c3aed;
+  --md-filter-chip-selected-container-color: color-mix(in srgb, var(--nerv-cat-purple-accent) 16%, transparent);
+  --md-filter-chip-selected-label-text-color: var(--nerv-cat-purple-accent);
 }
 md-filter-chip.ms-label-chip.tone-teal {
-  --md-filter-chip-selected-container-color: color-mix(in srgb, #0d9488 16%, transparent);
-  --md-filter-chip-selected-label-text-color: #0d9488;
+  --md-filter-chip-selected-container-color: color-mix(in srgb, var(--nerv-cat-teal-accent) 16%, transparent);
+  --md-filter-chip-selected-label-text-color: var(--nerv-cat-teal-accent);
 }
 
 /* CASE-NERV-1444: Release Tabs Bar & CTA Button (owned by releases bundle) */

@@ -480,8 +480,8 @@ body.dock-side-right:not(.dock-collapsed) .lanes {
   background: color-mix(in srgb, var(--md-sys-color-outline-variant) 45%, transparent);
 }
 .ms-chk-ratio.is-done {
-  background: color-mix(in srgb, var(--nerv-green, #16a34a) 18%, transparent);
-  color: var(--nerv-green, #15803d);
+  background: color-mix(in srgb, var(--nerv-status-success-accent) 18%, transparent);
+  color: var(--nerv-status-success-fg);
 }
 .ms-chk-list {
   display: flex;
@@ -608,16 +608,16 @@ span.ms-label-chip.tone-blue {
   color: var(--md-sys-color-primary);
 }
 span.ms-label-chip.tone-amber {
-  background: color-mix(in srgb, var(--nerv-orange, #d97706) 18%, transparent);
-  color: var(--nerv-orange, #b45309);
+  background: color-mix(in srgb, var(--nerv-status-warn-accent) 18%, transparent);
+  color: var(--nerv-status-warn-fg);
 }
 span.ms-label-chip.tone-purple {
-  background: color-mix(in srgb, #7c3aed 16%, transparent);
-  color: #7c3aed;
+  background: color-mix(in srgb, var(--nerv-cat-purple-accent) 16%, transparent);
+  color: var(--nerv-cat-purple-accent);
 }
 span.ms-label-chip.tone-teal {
-  background: color-mix(in srgb, #0d9488 16%, transparent);
-  color: #0d9488;
+  background: color-mix(in srgb, var(--nerv-cat-teal-accent) 16%, transparent);
+  color: var(--nerv-cat-teal-accent);
 }
 .ms-due-chip {
   display: inline-flex;
@@ -635,8 +635,8 @@ span.ms-label-chip.tone-teal {
   color: var(--md-sys-color-error);
 }
 .ms-due-chip.is-soon {
-  background: color-mix(in srgb, var(--nerv-orange, #d97706) 20%, transparent);
-  color: var(--nerv-orange, #b45309);
+  background: color-mix(in srgb, var(--nerv-status-warn-accent) 20%, transparent);
+  color: var(--nerv-status-warn-fg);
 }
 .ms-trello-bar {
   display: flex;
@@ -661,8 +661,8 @@ span.ms-label-chip.tone-teal {
   color: var(--md-sys-color-on-surface-variant);
 }
 .ms-meta-pill.is-done {
-  background: color-mix(in srgb, var(--nerv-green, #16a34a) 16%, transparent);
-  color: var(--nerv-green, #15803d);
+  background: color-mix(in srgb, var(--nerv-status-success-accent) 16%, transparent);
+  color: var(--nerv-status-success-fg);
 }
 .ms-meta-link,
 .ms-meta-btn {

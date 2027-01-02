@@ -700,9 +700,9 @@ md-icon-button.chat-retry-btn {
   color: var(--nerv-green, var(--md-sys-color-primary));
 }
 .pkg-admin-badge.is-warn {
-  border-color: color-mix(in srgb, var(--nerv-amber, #c68400) 55%, var(--md-sys-color-outline-variant));
-  background: color-mix(in srgb, var(--nerv-amber, #c68400) 14%, var(--md-sys-color-surface));
-  color: var(--nerv-amber, #c68400);
+  border-color: color-mix(in srgb, var(--nerv-status-warn-accent) 55%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--nerv-status-warn-accent) 14%, var(--md-sys-color-surface));
+  color: var(--nerv-status-warn-fg);
 }
 .pkg-admin-badge.is-error {
   border-color: var(--md-sys-color-error);
@@ -734,9 +734,9 @@ md-icon-button.chat-retry-btn {
   color: var(--md-sys-color-on-primary-container);
 }
 .pkg-admin-perms .settings-cap-perm-chip.is-added {
-  background: color-mix(in srgb, var(--nerv-amber, #c68400) 18%, var(--md-sys-color-surface));
-  color: var(--nerv-amber, #c68400);
-  border: 1px solid color-mix(in srgb, var(--nerv-amber, #c68400) 50%, transparent);
+  background: color-mix(in srgb, var(--nerv-status-warn-accent) 18%, var(--md-sys-color-surface));
+  color: var(--nerv-status-warn-fg);
+  border: 1px solid color-mix(in srgb, var(--nerv-status-warn-accent) 50%, transparent);
 }
 .pkg-admin-perms .settings-cap-perm-chip.is-removed {
   background: color-mix(in srgb, var(--md-sys-color-outline) 14%, var(--md-sys-color-surface));
@@ -800,8 +800,8 @@ md-icon-button.chat-retry-btn {
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--md-sys-shape-corner-small, 8px);
-  border: 1px solid color-mix(in srgb, var(--nerv-amber, #c68400) 60%, var(--md-sys-color-outline-variant));
-  background: color-mix(in srgb, var(--nerv-amber, #c68400) 10%, var(--md-sys-color-surface));
+  border: 1px solid color-mix(in srgb, var(--nerv-status-warn-accent) 60%, var(--md-sys-color-outline-variant));
+  background: color-mix(in srgb, var(--nerv-status-warn-accent) 10%, var(--md-sys-color-surface));
   cursor: pointer;
 }
 .pkg-admin-reapprove input[type="checkbox"] {
