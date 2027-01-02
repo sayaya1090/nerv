@@ -136,5 +136,5 @@ func (s *Service) managedInquiry(ctx context.Context, ws string, req port.Consul
 			return original(call, name, body)
 		}
 	}
-	return (*m).Research(port.WithPeerTools(ctx, publish), b, *req.Endpoint, req.Prompt, check)
+	return (*m).Research(port.WithOutputCallback(port.WithPeerTools(ctx, publish), req.OnOutput), b, *req.Endpoint, req.Prompt, check)
 }
