@@ -13,6 +13,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
@@ -344,5 +345,247 @@ func TestCaseAssignee1592_IdleQueuedRunningCASAndPersistence(t *testing.T) {
 	recRep := postAssigneeJSON(t, srv, cRemerge.ID, map[string]any{"seat_id": "seat-ui"}, map[string]string{"Authorization": "Bearer tok-admin"}, nil)
 	if recRep.Code != http.StatusConflict {
 		t.Fatalf("pending release remerge case reassign expected 409, got %d body=%s", recRep.Code, recRep.Body.String())
+	}
+}
+
+func TestCaseAssignee1592_PreservesHistoryArtifactsReleaseApprovalCheckpointAndFourProjections(t *testing.T) {
+	t.Parallel()
+	srv, svc, st, ledgerDir := setupAssignee1592Server(t)
+	ctx := context.Background()
+
+	// Plan a release in ws-a so TargetReleaseID + AutoMergeOnVerify are bound.
+	rel, err := svc.PlanRelease(ctx, delivery.Release{
+		ReleaseID:     "REL-1592-KEEP",
+		Version:       "v0.10.114",
+		WorkspaceID:   "ws-a",
+		Zone:          zone.Secure,
+		ReleaseBranch: "release/v0.10.114",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := svc.OpenCaseWithOptions(ctx, app.OpenCaseOptions{
+		ID:                "CASE-1592-PRESERVE",
+		WorkspaceID:       "ws-a",
+		Goal:              "Preserve history, artifacts, release, approval, checkpoint",
+		Zone:              zone.Secure,
+		AssignedSeat:      "seat-core",
+		AssignedSession:   "sess-core-orig",
+		TargetReleaseID:   rel.ReleaseID,
+		AutoMergeOnVerify: true,
+		MaxMinutes:        30,
+		MaxCostUSD:        2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Record prior run history, submitted artifact result, resolved approval decision, and cell checkpoint owned by seat-core.
+	if err := svc.RecordCaseAgentOutput(zone.Secure, app.CaseAgentOutputEntry{
+		CaseID: c.ID, RunID: "run-prev-core", Zone: zone.Secure, TaskID: "case_solve",
+		SeatID: "seat-core", SessionID: "sess-core-orig", Mode: "execute",
+		Status: app.OutputStatusCompleted, RequestSummary: "initial core run", Excerpt: "core work output",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []ledger.Event{
+		{
+			Type: ledger.AssignmentResultSubmitted, CaseID: c.ID, Zone: zone.Secure,
+			Actor: ledger.Actor{Kind: "seat", ID: "seat-core"},
+			Data:  []byte(`{"result_id":"res-core-1","seat":"seat-core","session":"sess-core-orig","run_id":"run-prev-core","step":"case_solve","report":"core artifact report"}`),
+		},
+		{
+			Type: ledger.DecisionRequested, CaseID: c.ID, Zone: zone.Secure,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
+			Data:  []byte(`{"decision_id":"dec-1592","case_id":"CASE-1592-PRESERVE","kind":"approval","headline":"Approve scope","blocking":true}`),
+		},
+		{
+			Type: ledger.DecisionResolved, CaseID: c.ID, Zone: zone.Secure,
+			Actor: ledger.Actor{Kind: "manager", ID: "admin"},
+			Data:  []byte(`{"decision_id":"dec-1592","action":"approve"}`),
+		},
+		{
+			Type: ledger.CellCheckpoint, CaseID: c.ID, Zone: zone.Secure,
+			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"},
+			Data:  []byte(`{"step":"case_solve","seat":"seat-core","session":"sess-core-orig","repo":"nerv","branch":"nerv/case-1592","base":"d57cda6b","head":"ckpt123456"}`),
+		},
+	} {
+		if _, err := st.AppendCase(ctx, c.ID, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Queue on seat-core (both seats busy so case remains queued and never starts executing).
+	srv.caseExecMu.Lock()
+	srv.seatRunning["seat-core"] = "CASE-BUSY-CORE"
+	srv.seatRunning["seat-ui"] = "CASE-BUSY-UI"
+	srv.seatQueues["seat-core"] = []*queuedCaseSolve{{
+		c:         c,
+		seatKey:   "seat-core",
+		requestID: "req-preserve-1",
+		req: app.AutonomousSolveRequest{
+			CaseID:       c.ID,
+			SeatID:       "seat-core",
+			SessionID:    "sess-core-orig",
+			TargetBranch: "release/v0.10.114",
+			Dispatch:     app.CaseDispatch{Request: "req-preserve-1", Seat: "seat-core", Phase: "queued", Position: 1, Source: "manual"},
+		},
+	}}
+	srv.caseQueued[c.ID] = "seat-core"
+	srv.caseExecMu.Unlock()
+
+	// Reception failures (404 nonexistent seat & 409 CAS mismatch) MUST NOT lose or duplicate existing queued request.
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+		want int
+	}{
+		{"unknown_seat_404", map[string]any{"seat_id": "seat-nonexistent", "expected_assigned_seat": "seat-core"}, http.StatusNotFound},
+		{"cas_conflict_409", map[string]any{"seat_id": "seat-ui", "expected_assigned_seat": "seat-stale"}, http.StatusConflict},
+	} {
+		recFail := postAssigneeJSON(t, srv, c.ID, tc.body, map[string]string{"Authorization": "Bearer tok-admin"}, nil)
+		if recFail.Code != tc.want {
+			t.Fatalf("%s: expected %d, got %d body=%s", tc.name, tc.want, recFail.Code, recFail.Body.String())
+		}
+		srv.caseExecMu.Lock()
+		if srv.caseQueued[c.ID] != "seat-core" || len(srv.seatQueues["seat-core"]) != 1 || srv.seatQueues["seat-core"][0].requestID != "req-preserve-1" || len(srv.seatQueues["seat-ui"]) != 0 {
+			srv.caseExecMu.Unlock()
+			t.Fatalf("%s: existing queued request lost or duplicated", tc.name)
+		}
+		srv.caseExecMu.Unlock()
+	}
+
+	// Valid reassignment: seat-core -> seat-ui (queued -> queued on seat-ui, execution NOT started).
+	recOK := postAssigneeJSON(t, srv, c.ID, map[string]any{
+		"seat_id":                "seat-ui",
+		"expected_assigned_seat": "seat-core",
+	}, map[string]string{"Authorization": "Bearer tok-admin"}, nil)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("reassign expected 200, got %d body=%s", recOK.Code, recOK.Body.String())
+	}
+
+	// Verify ALL 4 HTTP projections immediately reflect seat-ui + queue_position=1 BEFORE execution starts.
+	getJSON := func(path string) []byte {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil)
+		req.Header.Set("Authorization", "Bearer tok-admin")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d body=%s", path, rec.Code, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+
+	// (1) Detail: /api/cases/{id}
+	var detailResp struct {
+		Cases []struct {
+			CaseID            string `json:"case_id"`
+			AssignedSeat      string `json:"assigned_seat"`
+			AssignedSession   string `json:"assigned_session"`
+			QueuePosition     int    `json:"queue_position"`
+			TargetReleaseID   string `json:"target_release_id"`
+			AutoMergeOnVerify bool   `json:"auto_merge_on_verify"`
+			RecentOutputs     []struct {
+				SeatID string `json:"seat_id"`
+			} `json:"recent_outputs"`
+			SubmittedResults []struct {
+				Seat string `json:"seat"`
+			} `json:"submitted_results"`
+		} `json:"cases"`
+	}
+	_ = json.Unmarshal(getJSON("/api/cases/"+c.ID+"?zone=secure"), &detailResp)
+	if len(detailResp.Cases) != 1 {
+		t.Fatalf("detail expected 1 case, got %d", len(detailResp.Cases))
+	}
+	dc := detailResp.Cases[0]
+	if dc.AssignedSeat != "seat-ui" || dc.AssignedSession != "" || dc.QueuePosition != 1 || dc.TargetReleaseID != rel.ReleaseID || !dc.AutoMergeOnVerify {
+		t.Fatalf("detail projection mismatch: %+v", dc)
+	}
+	if len(dc.RecentOutputs) == 0 || dc.RecentOutputs[0].SeatID != "seat-core" {
+		t.Fatalf("prior run history owner not preserved: %+v", dc.RecentOutputs)
+	}
+	if len(dc.SubmittedResults) == 0 || dc.SubmittedResults[0].Seat != "seat-core" {
+		t.Fatalf("prior artifact/submitted_result owner not preserved: %+v", dc.SubmittedResults)
+	}
+
+	// (2) List: /api/cases & (3) Dashboard: /api/cases?dashboard=1
+	for _, ep := range []string{"/api/cases?zone=secure", "/api/cases?zone=secure&dashboard=1"} {
+		var listResp struct {
+			Cases []struct {
+				CaseID        string `json:"case_id"`
+				AssignedSeat  string `json:"assigned_seat"`
+				QueuePosition int    `json:"queue_position"`
+			} `json:"cases"`
+		}
+		_ = json.Unmarshal(getJSON(ep), &listResp)
+		found := false
+		for _, row := range listResp.Cases {
+			if row.CaseID == c.ID {
+				found = true
+				if row.AssignedSeat != "seat-ui" || row.QueuePosition != 1 {
+					t.Fatalf("%s mismatch: %+v", ep, row)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing case %s", ep, c.ID)
+		}
+	}
+
+	// (4) Seat workloads/queues: /api/agents?zone=secure
+	var agentsResp struct {
+		Workloads []struct {
+			SeatID string `json:"seat_id"`
+			Queued []struct {
+				CaseID        string `json:"case_id"`
+				QueuePosition int    `json:"queue_position"`
+			} `json:"queued"`
+		} `json:"workloads"`
+	}
+	_ = json.Unmarshal(getJSON("/api/agents?zone=secure"), &agentsResp)
+	var coreHasQueued, uiHasQueued bool
+	for _, w := range agentsResp.Workloads {
+		for _, q := range w.Queued {
+			if q.CaseID == c.ID {
+				if w.SeatID == "seat-core" {
+					coreHasQueued = true
+				}
+				if w.SeatID == "seat-ui" && q.QueuePosition == 1 {
+					uiHasQueued = true
+				}
+			}
+		}
+	}
+	if coreHasQueued || !uiHasQueued {
+		t.Fatalf("/api/agents workloads mismatch: coreHasQueued=%v uiHasQueued=%v", coreHasQueued, uiHasQueued)
+	}
+
+	// Verify fresh ledger reload preserves assignee, empty session, release, auto-merge, resolved approval, and checkpoint event.
+	st2, err := jsonl.New(ledgerDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc2 := app.NewService(st2, declass.New())
+	reloaded, evs, err := svc2.LoadCaseWithEvents(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.AssignedSeat != "seat-ui" || reloaded.AssignedSession != "" || reloaded.TargetReleaseID != rel.ReleaseID || !reloaded.AutoMergeOnVerify {
+		t.Fatalf("reloaded case metadata mismatch: %+v", reloaded)
+	}
+	dec, ok := reloaded.Decisions["dec-1592"]
+	if !ok || !dec.Resolved {
+		t.Fatalf("resolved approval decision not preserved: %+v", reloaded.Decisions)
+	}
+	hasCheckpoint := false
+	for _, ev := range evs {
+		if ev.Type == ledger.CellCheckpoint && bytes.Contains(ev.Data, []byte(`"head":"ckpt123456"`)) && bytes.Contains(ev.Data, []byte(`"seat":"seat-core"`)) {
+			hasCheckpoint = true
+			break
+		}
+	}
+	if !hasCheckpoint {
+		t.Fatalf("prior CellCheckpoint event not preserved after reassignment")
 	}
 }
