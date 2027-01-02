@@ -149,6 +149,16 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 		return "", false, 0, false
 	}
 	requestID = rand.Text()
+	position := len(s.seatQueues[seatKey])
+	if req.Dispatch.Priority {
+		position = 0
+		for _, q := range s.seatQueues[seatKey] {
+			if !q.req.Dispatch.Priority {
+				break
+			}
+			position++
+		}
+	}
 	busy := seatKey != "" && (s.seatRunning[seatKey] != "" || activeSeats[seatKey])
 	if s.svc != nil && s.bgCtx != nil && seatKey != "" && (seatKey != strings.TrimSpace(c.AssignedSeat) || (strings.TrimSpace(req.SessionID) != "" && strings.TrimSpace(req.SessionID) != strings.TrimSpace(c.AssignedSession))) {
 		if reassigned, rErr := s.svc.ReassignCase(s.bgCtx, app.ReassignCaseRequest{
@@ -171,7 +181,7 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 		d.Phase = "accepted"
 		if busy {
 			d.Phase = "queued"
-			d.Position = len(s.seatQueues[seatKey]) + 1
+			d.Position = position + 1
 		}
 		if d.Source == "" {
 			d.Source = "assignment"
@@ -187,9 +197,9 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 	}
 	if busy {
 		item := &queuedCaseSolve{c: c, req: req, seatKey: seatKey, requestID: requestID}
-		s.seatQueues[seatKey] = append(s.seatQueues[seatKey], item)
+		s.seatQueues[seatKey] = slices.Insert(s.seatQueues[seatKey], position, item)
 		s.caseQueued[c.ID] = seatKey
-		queuePos = len(s.seatQueues[seatKey])
+		queuePos = position + 1
 		wasSeatRunning := s.seatRunning[seatKey] != ""
 		s.caseExecMu.Unlock()
 		// Close the TOCTOU window where an active run on seatKey finished and ran
@@ -443,7 +453,8 @@ func (s *Server) ResumeConsultations(ctx context.Context) {
 				return
 			}
 		}
-		s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: seat, SessionID: session, Dispatch: app.CaseDispatch{Source: "dependencies", DependencySeq: seq}})
+		priority := s.svc.DefectPriority(ctx, c, seq)
+		s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: seat, SessionID: session, Dispatch: app.CaseDispatch{Source: "dependencies", Priority: priority, DependencySeq: seq}})
 	})
 	if err := s.svc.VisitConsultResumes(ctx, func(c *caseflow.Case, seq int64) {
 		for _, r := range s.svc.ListActiveRuns(c.Zone) {
