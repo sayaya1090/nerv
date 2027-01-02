@@ -688,17 +688,17 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	}
 	executionAction := ""
 	if decItem.Kind == caseflow.KindAgentClarify && strings.HasPrefix(option, "answer_") {
-		answer := replyNote
+		executionAction = answerAction(replyNote)
 		for _, o := range decItem.Options {
 			if o.OptionID == option && option != "answer_text" {
-				answer = o.Label
+				executionAction = o.ExecutionAction
+				if executionAction != "hold" && executionAction != "continue" {
+					executionAction = answerAction(o.Label)
+				}
 				break
 			}
 		}
-		executionAction = "continue"
-		if holdAnswer(answer) {
-			executionAction = "hold"
-		}
+
 	}
 	resData, _ := json.Marshal(decisionResolvedPayload{ExecutionAction: executionAction, CorrectionNote: replyNote,
 		DecisionID:           decisionID,

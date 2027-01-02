@@ -127,6 +127,7 @@ func DefaultRiskTier(kind DecisionKind) RiskTier {
 
 // DecisionOption represents one actionable choice presented to the manager.
 type DecisionOption struct {
+	ExecutionAction string `json:"execution_action,omitempty"`
 	OptionID        string `json:"option_id"`
 	Label           string `json:"label"`
 	ExpectedOutcome string `json:"expected_outcome"`

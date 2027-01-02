@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -118,6 +119,9 @@ func priorComplete(events []ledger.Event, c *caseflow.Case, t completionTurn, ke
 		if a.Step != t.step || a.Seat != t.seat || a.Session != t.session {
 			continue
 		}
+		if age := time.Since(ev.TS); age < 0 || age >= time.Hour || a.Digest == "" || a.Digest != a.digest() {
+			return nil, "expired_or_invalid_receipt"
+		}
 		if a.ID == "" || a.Verdict != "complete" || a.WithoutHistory || a.Fingerprint != key {
 			return nil, "verdict_or_inputs_changed"
 		}
@@ -134,4 +138,13 @@ func priorComplete(events []ledger.Event, c *caseflow.Case, t completionTurn, ke
 		return a, "same_candidate_tree_evidence_criteria_approvals_policy"
 	}
 	return nil, "no_prior_assessment"
+}
+
+func (a completionAudit) digest() string {
+	a.Digest = ""
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return ""
+	}
+	return sha256Hex(raw)
 }

@@ -263,8 +263,8 @@ func (s *Service) requestTurnClarification(
 		for i, label := range extracted {
 			optID := fmt.Sprintf("answer_%d", i+1)
 			opts = append(opts, caseflow.DecisionOption{
-				OptionID: optID,
-				Label:    label,
+				OptionID: optID, ExecutionAction: answerAction(label),
+				Label: label,
 			})
 			approveOpts = append(approveOpts, optID)
 		}

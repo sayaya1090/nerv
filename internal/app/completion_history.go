@@ -317,6 +317,7 @@ func repeatedAssessment(events []ledger.Event, t completionTurn, reason string) 
 }
 
 type completionAudit struct {
+	Digest         string               `json:"receipt_digest,omitempty"`
 	Fingerprint    string               `json:"input_fingerprint,omitempty"`
 	ReusedFrom     string               `json:"original_assessment_id,omitempty"`
 	Basis          string               `json:"assessment_basis,omitempty"`
@@ -536,6 +537,7 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 	audit.Verdict, audit.Reason, audit.Classification = v.Verdict, v.Reason, classification
 	key, _ := json.Marshal([]any{c.ID, t.seat, t.session, t.step, seq, cell.HeadSHA, h, steps, report, audit.Fingerprint, audit.ReusedFrom})
 	audit.ID = sha256Hex(key)
+	audit.Digest = audit.digest()
 	for attempt := 0; attempt < 2; attempt++ {
 		data, _ := json.Marshal(retryUpdate{Completion: audit})
 		err = s.appendCaseIfSeq(ctx, c.ID, seq, ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "completion"}, Data: data})
