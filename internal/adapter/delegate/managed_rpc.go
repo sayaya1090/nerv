@@ -175,6 +175,7 @@ func cleanManaged(text string) string {
 
 func (r *nativeRPC) researchFrames(ctx context.Context, thread, turn string, ep zone.EndpointProfile, authorized func() bool) (port.RunOutput, error) {
 	var out port.RunOutput
+	onOutput := port.OutputCallbackFrom(ctx)
 	tick := time.NewTicker(3 * time.Second)
 	defer tick.Stop()
 	for {
@@ -190,11 +191,11 @@ func (r *nativeRPC) researchFrames(ctx context.Context, thread, turn string, ep 
 				return port.RunOutput{}, errLoginUnavailable
 			}
 			var p struct {
-				ThreadID, TurnID, Tool string
-				Arguments              json.RawMessage
-				Item                   struct{ Type, Text string }
-				Turn                   struct{ ID, Status string }
-				TokenUsage             struct{ Total struct{ TotalTokens int } }
+				ThreadID, TurnID, Tool, Delta string
+				Arguments                     json.RawMessage
+				Item                          struct{ Type, Text string }
+				Turn                          struct{ ID, Status string }
+				TokenUsage                    struct{ Total struct{ TotalTokens int } }
 			}
 			if json.Unmarshal(msg.Params, &p) != nil || p.ThreadID != thread {
 				if len(msg.ID) > 0 {
@@ -207,22 +208,38 @@ func (r *nativeRPC) researchFrames(ctx context.Context, thread, turn string, ep 
 				if p.TurnID != turn || !authorized() {
 					return port.RunOutput{}, errManagedScope
 				}
+				if onOutput != nil && strings.TrimSpace(p.Tool) != "" {
+					onOutput("[tool] " + strings.TrimSpace(p.Tool) + "\n")
+				}
 				text, ok := researchTool(ctx, p.Tool, p.Arguments, ep)
 				if !ok && text == "codex_domain_denied" {
+					if onOutput != nil && strings.TrimSpace(p.Tool) != "" {
+						onOutput("[tool:fail] " + strings.TrimSpace(p.Tool) + "\n")
+					}
 					return port.RunOutput{}, errors.New("codex_domain_denied")
 				}
 				if !authorized() {
 					return port.RunOutput{}, errManagedScope
 				}
+				if !ok && onOutput != nil && strings.TrimSpace(p.Tool) != "" {
+					onOutput("[tool:fail] " + strings.TrimSpace(p.Tool) + "\n")
+				}
 				result := map[string]any{"success": ok, "contentItems": []any{map[string]string{"type": "inputText", "text": cleanManaged(text)}}}
 				if r.input.Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": result}) != nil {
 					return port.RunOutput{}, errLoginUnavailable
+				}
+			case "item/agentMessage/delta":
+				if p.TurnID == turn && p.Delta != "" && onOutput != nil {
+					onOutput(cleanManaged(p.Delta))
 				}
 			case "thread/tokenUsage/updated":
 				out.TokensUsed = p.TokenUsage.Total.TotalTokens
 			case "item/completed":
 				if p.TurnID == turn && p.Item.Type == "agentMessage" {
 					out.Text = cleanManaged(p.Item.Text)
+					if onOutput != nil && out.Text != "" {
+						onOutput(out.Text + "\n")
+					}
 				}
 			case "turn/completed":
 				if p.Turn.ID != turn || !authorized() {

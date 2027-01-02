@@ -16,3 +16,20 @@ func CasePeerTools(ctx context.Context) PeerTools {
 	fn, _ := ctx.Value(peerToolsKey{}).(PeerTools)
 	return fn
 }
+
+type outputCallbackKey struct{}
+
+// WithOutputCallback attaches a streaming public output callback to ctx so
+// managed/isolated delegate paths can forward sanitized output and tool events.
+func WithOutputCallback(ctx context.Context, fn func(string)) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, outputCallbackKey{}, fn)
+}
+
+// OutputCallbackFrom retrieves the streaming output callback from ctx, if any.
+func OutputCallbackFrom(ctx context.Context) func(string) {
+	fn, _ := ctx.Value(outputCallbackKey{}).(func(string))
+	return fn
+}

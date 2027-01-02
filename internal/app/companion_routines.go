@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
@@ -109,6 +110,7 @@ type RoutineExecutionResult struct {
 	diagnostic      *RoutineDiagnostic
 	Reason          string
 	Summary         string
+	FinalAnswer     string
 	ArtifactURI     string
 	ArtifactVersion int
 	TokensUsed      int
@@ -783,17 +785,21 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	rtSnap := *rt
 	execFn := sc.routineExec
 	defaultExecutor := execFn == nil
+	reqSummary, reqPrompt := summarizeRoutineRequest(rtSnap.Prompt)
 	record := RoutineRunRecord{
 		Attempt: attempt, PreviousRunID: previous,
-		RunID:        runID,
-		RoutineID:    rtSnap.ID,
-		RoutineTitle: rtSnap.Title,
-		SeatID:       rtSnap.SeatID,
-		WorkspaceID:  rtSnap.WorkspaceID,
-		Zone:         rtSnap.Zone,
-		Trigger:      trigger,
-		StartedAt:    startedAt.Format(time.RFC3339),
-		Status:       RoutineStatusRunning,
+		RunID:          runID,
+		RoutineID:      rtSnap.ID,
+		RoutineTitle:   rtSnap.Title,
+		SeatID:         rtSnap.SeatID,
+		WorkspaceID:    rtSnap.WorkspaceID,
+		Zone:           rtSnap.Zone,
+		Trigger:        trigger,
+		StartedAt:      startedAt.Format(time.RFC3339),
+		Status:         RoutineStatusRunning,
+		Stage:          "queued",
+		RequestSummary: reqSummary,
+		RequestPrompt:  reqPrompt,
 	}
 	sc.upsertRoutineRunLocked(record)
 	sc.mu.Unlock()
@@ -810,6 +816,33 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		RoutineID:      rtSnap.ID,
 		RunID:          runID,
 		WorkspaceID:    rtSnap.WorkspaceID,
+		stage:          "running",
+	}
+	var liveRecMu sync.Mutex
+	rc.onLiveUpdate = func() {
+		stage, acts, outText := rc.snapshotLive()
+		arts := rc.snapshotArtifacts()
+		liveRecMu.Lock()
+		if stage != "" {
+			record.Stage = stage
+		}
+		record.Activities = acts
+		record.LatestOutput = outText
+		if len(arts) > 0 {
+			record.Artifacts = arts
+		}
+		snapRec := record
+		liveRecMu.Unlock()
+		sc.mu.Lock()
+		sc.upsertRoutineRunLocked(snapRec)
+		notify := sc.onNotify
+		sc.mu.Unlock()
+		if notify != nil {
+			notify(zone.Secure)
+			if rtSnap.Zone == zone.Open {
+				notify(zone.Open)
+			}
+		}
 	}
 	execCtx := withRoutineRunContext(ctx, rc)
 	if rtSnap.WorkspaceID != "" {
@@ -818,13 +851,27 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	execReq, err := sc.prepareRoutineExecution(execCtx, rtSnap)
 	execReq.RunID = runID
 	execReq.Trigger = trigger
+	if err == nil && strings.TrimSpace(execReq.Prompt) != "" {
+		ps, pf := summarizeRoutineRequest(execReq.Prompt)
+		liveRecMu.Lock()
+		record.RequestSummary, record.RequestPrompt = ps, pf
+		record.Stage = "running"
+		snapRec := record
+		liveRecMu.Unlock()
+		sc.mu.Lock()
+		sc.upsertRoutineRunLocked(snapRec)
+		sc.mu.Unlock()
+	}
 	var execRes RoutineExecutionResult
 	if err == nil {
 		capture := func(inquiryID, sessionID, delegate, model string) {
+			liveRecMu.Lock()
 			record.InquiryID, record.SessionID = inquiryID, sessionID
 			record.Delegate, record.Model = delegate, model
+			snapRec := record
+			liveRecMu.Unlock()
 			sc.mu.Lock()
-			sc.upsertRoutineRunLocked(record)
+			sc.upsertRoutineRunLocked(snapRec)
 			sc.mu.Unlock()
 		}
 		if defaultExecutor {
@@ -964,13 +1011,32 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		}
 	}
 	// Keep the original seat, zone and workspace even if the definition changed mid-run.
+	_, finalActs, finalOut := rc.snapshotLive()
+	liveRecMu.Lock()
 	record.FinishedAt = now.Format(time.RFC3339)
 	record.DurationMS = durationMS
 	record.Status = live.LastStatus
+	record.Activities = finalActs
+	record.LatestOutput = finalOut
 	if err != nil {
 		record.Reason = "failed"
+		record.Stage = "failed"
 		if workInterrupted(ctx, err) {
 			record.Reason = "interrupted"
+			record.Stage = "aborted"
+		}
+		if live.AutoPaused {
+			record.Stage = "paused"
+			record.NextAction = "연속 실패로 자동 일시정지되었습니다. 원인을 확인한 뒤 루틴을 재개하거나 수동 실행으로 검증하세요."
+		} else if record.Stage == "aborted" {
+			record.NextAction = "실행이 중단되었습니다. 필요 시 수동 실행으로 다시 시도하세요."
+		} else {
+			record.NextAction = "오류 원인을 확인한 뒤 수동 실행으로 다시 시도하세요."
+		}
+	} else {
+		record.Stage = "completed"
+		if strings.TrimSpace(execRes.FinalAnswer) != "" {
+			record.FinalAnswer = sanitizeRoutinePublicText(execRes.FinalAnswer)
 		}
 	}
 	if errors.Is(err, errWorkQuota) {
@@ -980,10 +1046,17 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		record.Reason = execRes.Reason
 	}
 	record.Diagnostic = execRes.diagnostic
-	record.Summary, record.Error = live.LastSummary, live.LastError
+	record.Summary = sanitizeRoutinePublicText(live.LastSummary)
+	if err != nil {
+		record.Error = sanitizeRoutinePublicText(err.Error())
+	} else {
+		record.Error = ""
+	}
 	record.TokensUsed, record.CostUSD = execRes.TokensUsed, execRes.CostUSD
 	record.Artifacts = publishedArtifacts
-	sc.upsertRoutineRunLocked(record)
+	finalRec := record
+	liveRecMu.Unlock()
+	sc.upsertRoutineRunLocked(finalRec)
 	_ = sc.persistRoutinesLocked()
 	snap := *live
 	notify := sc.onNotify
@@ -1102,11 +1175,12 @@ func (s *Service) defaultRoutineExecutor(ctx context.Context, req RoutineExecuti
 		return RoutineExecutionResult{diagnostic: inq.Diagnostic, Reason: reason, TokensUsed: inq.TokensUsed}, failure
 	}
 	summary := strings.TrimSpace(inq.Answer)
+	fullAnswer := sanitizeRoutinePublicText(inq.Answer)
 	if idx := strings.IndexByte(summary, '\n'); idx > 0 {
 		summary = strings.TrimSpace(summary[:idx])
 	}
 	summary = trimUTF8Head(summary, 180)
-	return RoutineExecutionResult{Summary: summary, TokensUsed: inq.TokensUsed}, nil
+	return RoutineExecutionResult{Summary: summary, FinalAnswer: fullAnswer, TokensUsed: inq.TokensUsed}, nil
 }
 
 // A direct inquiry can return a displayable fallback with nil error. Never

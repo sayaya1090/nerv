@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,33 +36,51 @@ const (
 // RoutineRunArtifactRef links a routine run to a published Artifact Hub version.
 type RoutineRunArtifactRef = work.Artifact
 
+// RoutineRunActivity represents a single public-safe chronological stage, tool,
+// or artifact event recorded during a routine execution.
+type RoutineRunActivity struct {
+	ID     string `json:"id,omitempty"`
+	At     string `json:"at,omitempty"`
+	Kind   string `json:"kind"`             // "stage" | "tool" | "artifact" | "status"
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
+	Status string `json:"status,omitempty"` // "running" | "ok" | "error"
+}
+
 // RoutineRunRecord persists a single autonomous CompanionRoutine execution with
 // its unique RRUN ID, timing, outcome, cost, and published /hub artifacts.
 type RoutineRunRecord struct {
-	Diagnostic    *RoutineDiagnostic      `json:"diagnostic,omitempty"`
-	SessionID     string                  `json:"session_id,omitempty"`
-	InquiryID     string                  `json:"inquiry_id,omitempty"`
-	Attempt       work.Attempt            `json:"attempt,omitempty"`
-	PreviousRunID string                  `json:"previous_run_id,omitempty"`
-	Reason        string                  `json:"reason,omitempty"`
-	Delegate      string                  `json:"delegate,omitempty"`
-	Model         string                  `json:"model,omitempty"`
-	RunID         string                  `json:"run_id"`
-	RoutineID     string                  `json:"routine_id"`
-	RoutineTitle  string                  `json:"routine_title"`
-	SeatID        string                  `json:"seat_id"`
-	WorkspaceID   string                  `json:"workspace_id,omitempty"`
-	Zone          zone.Zone               `json:"zone"`
-	Trigger       RoutineRunTrigger       `json:"trigger"`
-	StartedAt     string                  `json:"started_at"`
-	FinishedAt    string                  `json:"finished_at,omitempty"`
-	DurationMS    int64                   `json:"duration_ms,omitempty"`
-	Status        RoutineStatus           `json:"status"`
-	Summary       string                  `json:"summary,omitempty"`
-	Error         string                  `json:"error,omitempty"`
-	TokensUsed    int                     `json:"tokens_used,omitempty"`
-	CostUSD       float64                 `json:"cost_usd,omitempty"`
-	Artifacts     []RoutineRunArtifactRef `json:"artifacts,omitempty"`
+	Diagnostic     *RoutineDiagnostic      `json:"diagnostic,omitempty"`
+	SessionID      string                  `json:"session_id,omitempty"`
+	InquiryID      string                  `json:"inquiry_id,omitempty"`
+	Attempt        work.Attempt            `json:"attempt,omitempty"`
+	PreviousRunID  string                  `json:"previous_run_id,omitempty"`
+	Reason         string                  `json:"reason,omitempty"`
+	Delegate       string                  `json:"delegate,omitempty"`
+	Model          string                  `json:"model,omitempty"`
+	RunID          string                  `json:"run_id"`
+	RoutineID      string                  `json:"routine_id"`
+	RoutineTitle   string                  `json:"routine_title"`
+	SeatID         string                  `json:"seat_id"`
+	WorkspaceID    string                  `json:"workspace_id,omitempty"`
+	Zone           zone.Zone               `json:"zone"`
+	Trigger        RoutineRunTrigger       `json:"trigger"`
+	StartedAt      string                  `json:"started_at"`
+	FinishedAt     string                  `json:"finished_at,omitempty"`
+	DurationMS     int64                   `json:"duration_ms,omitempty"`
+	Status         RoutineStatus           `json:"status"`
+	Summary        string                  `json:"summary,omitempty"`
+	Error          string                  `json:"error,omitempty"`
+	TokensUsed     int                     `json:"tokens_used,omitempty"`
+	CostUSD        float64                 `json:"cost_usd,omitempty"`
+	Artifacts      []RoutineRunArtifactRef `json:"artifacts,omitempty"`
+	RequestSummary string                  `json:"request_summary,omitempty"`
+	RequestPrompt  string                  `json:"request_prompt,omitempty"`
+	Stage          string                  `json:"stage,omitempty"`
+	Activities     []RoutineRunActivity    `json:"activities,omitempty"`
+	LatestOutput   string                  `json:"latest_output,omitempty"`
+	FinalAnswer    string                  `json:"final_answer,omitempty"`
+	NextAction     string                  `json:"next_action,omitempty"`
 }
 
 // RoutineRunQuery filters and paginates persisted RoutineRunRecords.
@@ -99,8 +118,187 @@ type routineRunContext struct {
 	RunID       string
 	WorkspaceID string
 
-	mu        sync.Mutex
-	artifacts []RoutineRunArtifactRef
+	mu           sync.Mutex
+	artifacts    []RoutineRunArtifactRef
+	stage        string
+	activities   []RoutineRunActivity
+	outputBuf    strings.Builder
+	lineRem      string
+	lastPushAt   time.Time
+	onLiveUpdate func()
+}
+
+var (
+	routineThoughtTagRe = regexp.MustCompile(`(?is)<(thought|thinking|reasoning)\b[^>]*>.*?</\s*(thought|thinking|reasoning)\s*>`)
+	routineJWTRe        = regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
+	routineAuthCodeRe   = regexp.MustCompile(`(?i)\b(user_code|device_code|verification_code|otp|auth_code)\s*[:=]\s*[A-Za-z0-9_-]{4,}`)
+)
+
+func sanitizeRoutinePublicText(raw string, secrets ...string) string {
+	s := routineThoughtTagRe.ReplaceAllString(raw, "")
+	s = zone.RedactSecrets(s, secrets...)
+	s = routineJWTRe.ReplaceAllString(s, "[REDACTED]")
+	s = routineAuthCodeRe.ReplaceAllString(s, "$1=[REDACTED]")
+	// Drop any [thinking] lines so private model reasoning never leaks.
+	if strings.Contains(s, "[thinking]") {
+		lines := strings.Split(s, "\n")
+		kept := make([]string, 0, len(lines))
+		for _, ln := range lines {
+			if strings.HasPrefix(strings.TrimSpace(ln), "[thinking]") {
+				continue
+			}
+			kept = append(kept, ln)
+		}
+		s = strings.Join(kept, "\n")
+	}
+	return strings.TrimSpace(s)
+}
+
+func summarizeRoutineRequest(prompt string, secrets ...string) (summary, full string) {
+	full = sanitizeRoutinePublicText(prompt, secrets...)
+	if full == "" {
+		return "", ""
+	}
+	firstLine := full
+	if idx := strings.IndexByte(firstLine, '\n'); idx > 0 {
+		firstLine = strings.TrimSpace(firstLine[:idx])
+	}
+	summary = trimUTF8Head(firstLine, 180)
+	full = trimUTF8Head(full, 8000)
+	return summary, full
+}
+
+func (rc *routineRunContext) recordActivity(kind, label, detail, status string) {
+	label = sanitizeRoutinePublicText(label)
+	detail = sanitizeRoutinePublicText(detail)
+	if label == "" && detail == "" {
+		return
+	}
+	if status == "" {
+		status = "ok"
+	}
+	rc.mu.Lock()
+	if kind == "tool" && status == "running" {
+		rc.stage = "tool"
+	} else if kind == "artifact" {
+		rc.stage = "publishing"
+	}
+	if len(rc.activities) < 80 {
+		rc.activities = append(rc.activities, RoutineRunActivity{
+			ID:     fmt.Sprintf("act-%d", len(rc.activities)+1),
+			At:     time.Now().UTC().Format(time.RFC3339),
+			Kind:   kind,
+			Label:  trimUTF8Head(label, 120),
+			Detail: trimUTF8Head(detail, 240),
+			Status: status,
+		})
+	}
+	cb := rc.onLiveUpdate
+	rc.lastPushAt = time.Now()
+	rc.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (rc *routineRunContext) appendOutput(chunk string, secrets ...string) {
+	if chunk == "" {
+		return
+	}
+	rc.mu.Lock()
+	rc.lineRem += chunk
+	immediate := false
+	for {
+		nl := strings.IndexByte(rc.lineRem, '\n')
+		if nl < 0 {
+			break
+		}
+		rawLine := rc.lineRem[:nl]
+		rc.lineRem = rc.lineRem[nl+1:]
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" || strings.HasPrefix(trimmed, "[thinking]") {
+			continue
+		}
+		clean := sanitizeRoutinePublicText(rawLine, secrets...)
+		if clean == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(clean, "[tool:fail] "):
+			lbl := strings.TrimSpace(strings.TrimPrefix(clean, "[tool:fail] "))
+			if len(rc.activities) < 80 {
+				rc.activities = append(rc.activities, RoutineRunActivity{
+					ID: fmt.Sprintf("act-%d", len(rc.activities)+1), At: time.Now().UTC().Format(time.RFC3339),
+					Kind: "tool", Label: trimUTF8Head(lbl, 120), Status: "error",
+				})
+			}
+			immediate = true
+		case strings.HasPrefix(clean, "[tool] "):
+			lbl := strings.TrimSpace(strings.TrimPrefix(clean, "[tool] "))
+			rc.stage = "tool"
+			if len(rc.activities) < 80 {
+				rc.activities = append(rc.activities, RoutineRunActivity{
+					ID: fmt.Sprintf("act-%d", len(rc.activities)+1), At: time.Now().UTC().Format(time.RFC3339),
+					Kind: "tool", Label: trimUTF8Head(lbl, 120), Status: "ok",
+				})
+			}
+			immediate = true
+		case strings.HasPrefix(clean, "[cmd] "):
+			lbl := strings.TrimSpace(strings.TrimPrefix(clean, "[cmd] "))
+			rc.stage = "tool"
+			if len(rc.activities) < 80 {
+				rc.activities = append(rc.activities, RoutineRunActivity{
+					ID: fmt.Sprintf("act-%d", len(rc.activities)+1), At: time.Now().UTC().Format(time.RFC3339),
+					Kind: "tool", Label: trimUTF8Head(lbl, 120), Status: "ok",
+				})
+			}
+			immediate = true
+		default:
+			if rc.stage == "" || rc.stage == "queued" {
+				rc.stage = "running"
+			}
+			if rc.outputBuf.Len() == 0 {
+				immediate = true
+			}
+			if rc.outputBuf.Len() > 0 {
+				rc.outputBuf.WriteByte('\n')
+			}
+			rc.outputBuf.WriteString(clean)
+			if rc.outputBuf.Len() > 16000 {
+				s := rc.outputBuf.String()
+				rc.outputBuf.Reset()
+				rc.outputBuf.WriteString(s[len(s)-12000:])
+			}
+		}
+	}
+	shouldPush := immediate || time.Since(rc.lastPushAt) >= 250*time.Millisecond
+	var cb func()
+	if shouldPush && rc.onLiveUpdate != nil {
+		rc.lastPushAt = time.Now()
+		cb = rc.onLiveUpdate
+	}
+	rc.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (rc *routineRunContext) snapshotLive() (stage string, activities []RoutineRunActivity, latestOutput string) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	stage = rc.stage
+	if len(rc.activities) > 0 {
+		activities = slices.Clone(rc.activities)
+	}
+	latestOutput = rc.outputBuf.String()
+	if rem := sanitizeRoutinePublicText(rc.lineRem); rem != "" && !strings.HasPrefix(rem, "[tool") && !strings.HasPrefix(rem, "[cmd]") {
+		if latestOutput != "" {
+			latestOutput += "\n" + rem
+		} else {
+			latestOutput = rem
+		}
+	}
+	return stage, activities, trimUTF8Head(strings.TrimSpace(latestOutput), 12000)
 }
 
 func withRoutineRunContext(ctx context.Context, rc *routineRunContext) context.Context {
