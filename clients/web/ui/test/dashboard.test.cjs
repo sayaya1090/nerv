@@ -347,17 +347,17 @@ test('CASE-NERV-1095 / CASE-NERV-1132: workloads-first layout, 4-KPI flow semant
   ]);
   assert.deepEqual(Array.from(ordered, r => r.id), ['fail', 'blk', 'act', 'done']);
 
-  // 3. CASE-NERV-1445: workloads slot precedes signals slot, which directly precedes overview slot; flow KPI section rendered on /work/runs; duplicate activeWork suppressed when hasWorkloads
+  // 3. CASE-NERV-1575: overview (Work Flow) slot sits directly below topbar, followed by workloads -> signals -> details -> extensions; duplicate activeWork suppressed when hasWorkloads
   const idxTopbarSlot = dashJs.indexOf('dataset.dashSlot = "topbar"');
+  const idxOverviewSlot = dashJs.indexOf('dataset.dashSlot = "overview"');
   const idxWorkloadsSlot = dashJs.indexOf('dataset.dashSlot = "workloads"');
   const idxSignalsSlot = dashJs.indexOf('dataset.dashSlot = "signals"');
-  const idxOverviewSlot = dashJs.indexOf('dataset.dashSlot = "overview"');
   const idxDetailsSlot = dashJs.indexOf('dataset.dashSlot = "details"');
   const idxExtensionsSlot = dashJs.indexOf('dataset.dashSlot = "extensions"');
   assert.ok(
-    idxTopbarSlot > 0 && idxWorkloadsSlot > idxTopbarSlot && idxSignalsSlot > idxWorkloadsSlot
-      && idxOverviewSlot > idxSignalsSlot && idxDetailsSlot > idxOverviewSlot && idxExtensionsSlot > idxDetailsSlot,
-    'CASE-NERV-1445: dashboard slots must follow topbar -> workloads -> signals -> overview -> details -> extensions'
+    idxTopbarSlot > 0 && idxOverviewSlot > idxTopbarSlot && idxWorkloadsSlot > idxOverviewSlot
+      && idxSignalsSlot > idxWorkloadsSlot && idxDetailsSlot > idxSignalsSlot && idxExtensionsSlot > idxDetailsSlot,
+    'CASE-NERV-1575: dashboard slots must follow topbar -> overview -> workloads -> signals -> details -> extensions'
   );
   assert.match(dashJs, /dash-box dash-flow/);
   assert.match(dashJs, /metric\.dataset\.tone\s*=\s*tone/);
@@ -408,7 +408,7 @@ test('CASE-NERV-1283: dashboard cards adopt NERV HUD sharp shape tokens, corner 
   assert.match(dashJs, /dashboard\.openInbox/, 'Action Required header must expose direct Decision Inbox shortcut');
   assert.match(dashJs, /dash-empty-state/, 'empty sections must render structured tactical empty state');
   assert.match(dashJs, /dash-error-state/, 'error sections must render structured error state with inline retry');
-  assert.match(dashCss, /@media\(max-width:880px\)[\s\S]*\.dash-grid\s*>\s*\.dash-actions\s*\{\s*order:\s*-1;\s*\}/, 'mobile must promote urgent Action Required above Work Flow & Releases');
+  assert.match(dashCss, /@media\(max-width:880px\)[\s\S]*\.dash-grid\s*>\s*\.dash-flow\s*\{\s*order:\s*-1;\s*\}/, 'CASE-NERV-1575: mobile must keep Work Flow at the top of overview grid');
 
   const ko = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, '../shell-ui/src/main/i18n/language.en.json'), 'utf8'));
@@ -416,6 +416,31 @@ test('CASE-NERV-1283: dashboard cards adopt NERV HUD sharp shape tokens, corner 
     assert.ok(ko[key] && ko[key].trim(), `missing ko key ${key}`);
     assert.ok(en[key] && en[key].trim(), `missing en key ${key}`);
   }
+});
+
+test('CASE-NERV-1575: dashboard unifies semantic status colors (--dash-info/success/warn/error) across flow-node, workload-kcard, and dashboard cards', () => {
+  const cssDir = path.join(__dirname, '../shell-ui/src/main/webapp/css');
+  const dashCss = fs.readFileSync(path.join(cssDir, '23-dashboard.css'), 'utf8');
+  const graphCss = fs.readFileSync(path.join(cssDir, '10-graphs-and-matrix.css'), 'utf8');
+  const workloadCss = fs.readFileSync(path.join(cssDir, '25-settings-peers-and-routines.css'), 'utf8');
+
+  // Distinct blue/cyan info accent vs green success accent in both light and dark themes
+  assert.match(dashCss, /--dash-info-accent:#1565c0;/);
+  assert.match(dashCss, /--dash-info-accent:#64b5f6;/);
+  assert.match(dashCss, /--dash-success-accent:#1d7a46;/);
+  assert.match(dashCss, /--dash-success-accent:#52c77b;/);
+
+  // Flow graph nodes & edges inherit unified --dash-* semantic tokens inside .dash
+  assert.match(graphCss, /\.flow-node\[data-tone="active"\] \.flow-node-box \{ stroke: var\(--dash-info-accent,/);
+  assert.match(graphCss, /\.flow-node\[data-tone="done"\] \.flow-node-pill \{ fill: var\(--dash-success-bg,/);
+  assert.match(graphCss, /\.flow-node\[data-tone="warn"\] \.flow-node-pill \{ fill: var\(--dash-warn-bg,/);
+  assert.match(graphCss, /\.flow-node\[data-tone="error"\] \.flow-node-pill \{ fill: var\(--dash-error-bg,/);
+
+  // Workload cards on /dashboard use unified --dash-* semantic tokens without hardcoded hex fallbacks
+  assert.match(workloadCss, /\.workload-kcard\.is-running[\s\S]*?border-left-color:\s*var\(--dash-info-accent,/);
+  assert.match(workloadCss, /\.workload-kcard\.is-queued[\s\S]*?border-left-color:\s*var\(--dash-warn-accent,/);
+  assert.match(workloadCss, /\.workload-kcard\.is-done[\s\S]*?border-left-color:\s*var\(--dash-success-accent,/);
+  assert.match(workloadCss, /\.workload-kcard\.is-error[\s\S]*?border-left-color:\s*var\(--dash-error-accent,/);
 });
 
 test('CASE-NERV-1279: dashboard and all shell CSS use color-theme attribute selectors with zero data-theme typos', () => {
@@ -510,11 +535,11 @@ test('CASE-NERV-1211: dashboard flow KPI palette uses calm MD3 tonal surface tok
     assert.ok(!dashCss.includes(glaring), `glaring legacy KPI color ${glaring} must not remain in 23-dashboard.css`);
   }
 
-  // Calm tonal surface tokens + left semantic accent bar
-  assert.match(dashCss, /--dash-info-bg:\s*#f1f6f4;/);
+  // Calm tonal surface tokens + left semantic accent bar (CASE-NERV-1575: info uses distinct blue hue separate from green success)
+  assert.match(dashCss, /--dash-info-bg:\s*#eef5fc;/);
   assert.match(dashCss, /--dash-warn-bg:\s*#f9f6f0;/);
   assert.match(dashCss, /--dash-error-bg:\s*#faf2f2;/);
-  assert.match(dashCss, /--dash-info-accent:\s*#1e6b54;/);
+  assert.match(dashCss, /--dash-info-accent:\s*#1565c0;/);
   assert.match(dashCss, /border-inline-start:\s*3px solid var\(--md-sys-color-outline-variant\);/);
   assert.match(dashCss, /border-inline-start-color:\s*var\(--dash-info-accent\);/);
   assert.match(dashCss, /border-inline-start-color:\s*var\(--dash-warn-accent\);/);
@@ -531,14 +556,18 @@ test('CASE-NERV-1211: dashboard flow KPI palette uses calm MD3 tonal surface tok
     return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
   };
   const pairs = [
-    ['light info fg', '#145945', '#f1f6f4'],
-    ['light info label', '#355349', '#f1f6f4'],
+    ['light info fg', '#0b4f8a', '#eef5fc'],
+    ['light info label', '#2c4c6b', '#eef5fc'],
+    ['light success fg', '#175c35', '#f1f7f3'],
+    ['light success label', '#2f5940', '#f1f7f3'],
     ['light warn fg', '#8a4b08', '#f9f6f0'],
     ['light warn label', '#5c4628', '#f9f6f0'],
     ['light error fg', '#9e2424', '#faf2f2'],
     ['light error label', '#633535', '#faf2f2'],
-    ['dark info fg', '#8ddcc0', '#172420'],
-    ['dark info label', '#b4cfc4', '#172420'],
+    ['dark info fg', '#90caf9', '#152230'],
+    ['dark info label', '#b6cde0', '#152230'],
+    ['dark success fg', '#8ee3a8', '#16241c'],
+    ['dark success label', '#b4d6be', '#16241c'],
     ['dark warn fg', '#f2c97d', '#231f18'],
     ['dark warn label', '#d6c4a8', '#231f18'],
     ['dark error fg', '#ffb4ab', '#261a1b'],

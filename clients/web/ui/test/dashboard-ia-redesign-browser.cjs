@@ -244,10 +244,26 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
         slotOrder,
         hasSignalStrip: Boolean(strip),
-        workloadsAboveFlow: !!(flowBox && wl && wl.getBoundingClientRect().bottom <= flowBox.getBoundingClientRect().top + 4),
+        flowAboveWorkloads: !!(flowBox && wl && flowBox.getBoundingClientRect().bottom <= wl.getBoundingClientRect().top + 4),
         flowAboveOverview: !!(flowBox && actionsBox && relBox
           && flowBox.getBoundingClientRect().bottom <= actionsBox.getBoundingClientRect().top + 4
           && flowBox.getBoundingClientRect().bottom <= relBox.getBoundingClientRect().top + 4),
+        semanticColors: (() => {
+          const dashEl = document.querySelector('.dash');
+          const csDash = dashEl ? getComputedStyle(dashEl) : null;
+          const runKpi = document.querySelector('.dash-flow .dash-kpi[data-flow="running"]');
+          const runCard = document.querySelector('#companion-workloads-panel .workload-kcard.is-running');
+          const delayKpi = document.querySelector('.dash-flow .dash-kpi[data-flow="delayed"]');
+          const queueCard = document.querySelector('#companion-workloads-panel .workload-kcard.is-queued');
+          return {
+            infoAccent: csDash?.getPropertyValue('--dash-info-accent').trim() || '',
+            successAccent: csDash?.getPropertyValue('--dash-success-accent').trim() || '',
+            runKpiBorder: runKpi ? getComputedStyle(runKpi).borderInlineStartColor : '',
+            runCardBorder: runCard ? getComputedStyle(runCard).borderLeftColor : '',
+            delayKpiBorder: delayKpi ? getComputedStyle(delayKpi).borderInlineStartColor : '',
+            queueCardBorder: queueCard ? getComputedStyle(queueCard).borderLeftColor : '',
+          };
+        })(),
         flowSelectCount: document.querySelectorAll('.dash-grid .dash-filter-select').length,
         kpis,
         hasFlowRatio: Boolean(document.querySelector('.dash-flow .dash-flow-ratio')),
@@ -277,10 +293,17 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     });
 
     assert.equal(d.overflowX, false, 'Desktop must not overflow horizontally');
-    assert.deepEqual(d.slotOrder, ['topbar', 'workloads', 'signals', 'overview', 'details', 'extensions']);
+    assert.deepEqual(d.slotOrder, ['topbar', 'overview', 'workloads', 'signals', 'details', 'extensions']);
     assert.equal(d.hasSignalStrip, false, 'CASE-NERV-1501: duplicate standalone signal strip must be removed');
-    assert.equal(d.workloadsAboveFlow, true, 'Companion Workloads must appear directly above Work Flow summary');
+    assert.equal(d.flowAboveWorkloads, true, 'CASE-NERV-1575: Work Flow must appear at top above Companion Workloads');
     assert.equal(d.flowAboveOverview, true, 'Work Flow summary must appear directly above Bottleneck Summary & Releases');
+    assert.notEqual(d.semanticColors.infoAccent, d.semanticColors.successAccent, 'CASE-NERV-1575: info accent must be visually distinct from success accent');
+    if (d.semanticColors.runKpiBorder && d.semanticColors.runCardBorder) {
+      assert.equal(d.semanticColors.runKpiBorder, d.semanticColors.runCardBorder, 'CASE-NERV-1575: running KPI and running workload card must share unified info accent');
+    }
+    if (d.semanticColors.delayKpiBorder && d.semanticColors.queueCardBorder) {
+      assert.equal(d.semanticColors.delayKpiBorder, d.semanticColors.queueCardBorder, 'CASE-NERV-1575: delayed KPI and queued workload card must share unified warn accent');
+    }
     assert.equal(d.flowSelectCount, 0, 'Heavy 3-dropdown Work Flow bar must not appear on /dashboard');
     assert.equal(d.kpis.delayed.count, '1');
     assert.match(d.kpis.delayed.href, /\/work\/runs\?flow=1&status=delayed(&|$)/);
@@ -404,13 +427,13 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
       return {
         overflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
         hasSignalStrip: Boolean(document.querySelector('.dash-signal-strip')),
-        mobileOrderOk: Boolean(wl && actions && flow && wl.bottom <= actions.top + 4 && actions.bottom <= flow.top + 4),
+        mobileOrderOk: Boolean(wl && actions && flow && flow.bottom <= actions.top + 4 && actions.bottom <= wl.top + 4),
         blockersVisible: [...document.querySelectorAll('.dash-releases .dash-blocker-item')].filter(el => getComputedStyle(el).display !== 'none').length
       };
     });
     assert.equal(m.overflowX, false, 'Mobile dashboard must not overflow horizontally');
     assert.equal(m.hasSignalStrip, false, 'Mobile must not render duplicate signal strip');
-    assert.equal(m.mobileOrderOk, true, 'Mobile must keep workloads -> actions -> flow order');
+    assert.equal(m.mobileOrderOk, true, 'CASE-NERV-1575: Mobile must keep flow -> actions -> workloads order');
     assert.equal(m.blockersVisible, 2, 'Mobile release blockers must be visible without hiding');
     if (CAPTURE_DIR) {
       await mob.page.screenshot({ path: path.join(CAPTURE_DIR, 'case-1501-after-mobile-top.png') });
@@ -443,7 +466,7 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
       skeletonCount: document.querySelectorAll('.dash-section-skeleton[aria-busy="true"]').length,
       kpiHasEllipsis: [...document.querySelectorAll('.dash-kpi-count')].some(el => el.textContent.trim() === '…')
     }));
-    assert.deepEqual(loadState.slotOrder, ['topbar', 'workloads', 'signals', 'overview', 'details', 'extensions'], 'Loading skeleton must preserve slot order');
+    assert.deepEqual(loadState.slotOrder, ['topbar', 'overview', 'workloads', 'signals', 'details', 'extensions'], 'CASE-NERV-1575: Loading skeleton must preserve slot order');
     assert.equal(loadState.flowBusy, true, 'Loading state must mark work flow card aria-busy=true');
     assert.ok(loadState.skeletonCount >= 1, 'Loading state must render section skeletons');
     assert.equal(loadState.kpiHasEllipsis, true, 'Loading state must show ellipsis while pending');

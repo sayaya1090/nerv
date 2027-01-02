@@ -140,10 +140,10 @@ async function check(browser, width) {
       const a = document.querySelector('.dash-actions')?.getBoundingClientRect();
       const r = document.querySelector('.dash-releases')?.getBoundingClientRect();
       if (!w || !f || !a || !r) return false;
-      // CASE-NERV-1501: Workloads sits on top; on mobile Action Required promotes above Work Flow & Releases, on desktop Work Flow spans above Actions/Releases.
+      // CASE-NERV-1575: Work Flow sits at the very top of overview (above Actions & Releases), and overview precedes Companion Workloads on both desktop and mobile.
       return vw <= 880
-        ? (w.top < a.top && a.top < f.top && f.top < r.top)
-        : (w.top < f.top && f.top < a.top && f.top < r.top);
+        ? (f.top < a.top && a.top < r.top && r.top < w.top)
+        : (f.top < a.top && f.top < r.top && a.top < w.top && r.top < w.top);
     }, {vw:width});
     assert.equal(topOrderOk, true, 'unexpected dashboard section order');
     assert.equal(await board.locator('.dash-actions .dash-bottleneck-summary').count(), 1, 'CASE-NERV-1528: pure bottleneck summary must render');

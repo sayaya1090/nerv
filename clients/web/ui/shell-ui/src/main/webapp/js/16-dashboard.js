@@ -1497,9 +1497,9 @@
     renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
       const shell = add(root, "div", "dash");
       add(shell, "div", "dash-slot").dataset.dashSlot = "topbar";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
       add(shell, "div", "dash-slot").dataset.dashSlot = "signals";
-      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "details";
       add(shell, "div", "dash-slot").dataset.dashSlot = "extensions";
     });
