@@ -94,6 +94,7 @@ func TestLateReleaseAssignmentBlocksWrongBase(t *testing.T) {
 	if cell.pushedBranch != "" {
 		t.Fatal(cell.pushedBranch)
 	}
+	moveCaseState1601(t, s.store.(*jsonl.Store), c.ID, caseflow.Investigating, caseflow.Verified)
 	for _, n := range []int{0, 1} {
 		_, err := s.MergeReleasePRs(ctx, r.ReleaseID, MergeReleasePRsRequest{PRNumber: n, OnConflictResolve: func(context.Context, string, delivery.ReleasePRStatus) ConflictResolvingPR {
 			t.Fatal("unexpected conflict retry")

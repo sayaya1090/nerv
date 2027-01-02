@@ -65,6 +65,7 @@ func TestReleasePRRepositoryScopeAndRecovery(t *testing.T) {
 			t.Fatal("resolved unrelated repository")
 		}
 	}
+	moveCaseState1601(t, store, c.ID, caseflow.Investigating, caseflow.Verified)
 	if _, err := s.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{PRNumber: 17}); err == nil {
 		t.Fatal("accepted ambiguous PR")
 	}

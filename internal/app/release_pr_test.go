@@ -233,6 +233,7 @@ func TestReleasePRGateInspectBlockMergeAndUpdateCandidateSHA(t *testing.T) {
 
 	// 4. MergeReleasePRs merges PR #16 (squash) and automatically updates candidate_sha to mergeSHA.
 	var progressEvents []ReleaseProgressEvent
+	moveCaseState1601(t, st, c.ID, caseflow.Investigating, caseflow.Verified)
 	mRes, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{
 		ActorID: "alice",
 		OnProgress: func(ev ReleaseProgressEvent) {
@@ -346,6 +347,7 @@ func TestReleasePRGateBlocksConflictAndDraft(t *testing.T) {
 	if prRep == nil || prRep.ConflictCount != 1 {
 		t.Fatalf("expected ConflictCount=1, got %+v", prRep)
 	}
+	moveCaseState1601(t, st, c.ID, caseflow.Investigating, caseflow.Verified)
 	if _, err := svc.MergeReleasePRs(ctx, rel.ReleaseID, MergeReleasePRsRequest{}); err == nil || !strings.Contains(err.Error(), "Merge 충돌") {
 		t.Fatalf("expected conflict error on MergeReleasePRs, got %v", err)
 	}
