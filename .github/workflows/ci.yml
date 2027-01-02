@@ -82,7 +82,7 @@ jobs:
           go version
           echo "Testing changed Go packages: ${GO_PACKAGES}"
           read -r -a packages <<< "$GO_PACKAGES"
-          time go test -race -p 1 -parallel 1 -timeout 20m "${packages[@]}"
+          time go test -race -p 2 -parallel 1 -timeout 20m "${packages[@]}"
 
   parallel:
     needs: [changes]
@@ -214,17 +214,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Smoke test demo in Chromium
-        run: python3 demo/ci-smoke.py
-
       - name: Build root-mounted demo for Playwright route tests
         run: node demo/build-demo.mjs build/console demo/dist /
 
-      - name: Run Playwright console E2E regression suite
-        working-directory: clients/web/ui/test
+      - name: Run demo smoke and Playwright E2E together
         env:
           UI_AREAS: ${{ needs.changes.outputs.ui_areas }}
-        run: python3 ../../../../scripts/ci-e2e.py
+        run: python3 demo/ci-smoke.py --with-e2e
 
   pr-gate:
     if: github.event_name == 'pull_request' && always()
@@ -331,17 +327,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Smoke test demo in Chromium
-        run: python3 demo/ci-smoke.py
-
       - name: Build root-mounted demo for Playwright route tests
         run: node demo/build-demo.mjs build/console demo/dist /
 
-      - name: Run Playwright console E2E regression suite
-        working-directory: clients/web/ui/test
+      - name: Run demo smoke and Playwright E2E together
         env:
           UI_AREAS: all
-        run: python3 ../../../../scripts/ci-e2e.py
+        run: python3 demo/ci-smoke.py --with-e2e
       - name: Record staging tool versions for back-merge
         id: environment
         working-directory: .
