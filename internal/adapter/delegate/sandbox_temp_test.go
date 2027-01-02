@@ -124,6 +124,8 @@ func TestDarwinShortTempSeatbelt(t *testing.T) {
 		sibling="` + sibling + `"
 		test "$TMPDIR" = "$MAC_CHROMIUM_TMPDIR"
 		echo ok > "$TMPDIR/own"
+		mkdir "$NERV_VERIFY_DIR/base/.github"
+		echo ok > "$NERV_VERIFY_GOMODCACHE/.gitattributes"
 		if cat "$sibling/secret" 2>/dev/null; then exit 11; fi
 		if touch "$sibling/write" 2>/dev/null; then exit 12; fi
 		if dir=$(mktemp -d /tmp/nerv-test.XXXXXX 2>/dev/null); then rmdir "$dir"; exit 13; fi
