@@ -254,6 +254,7 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
           const runKpi = document.querySelector('.dash-flow .dash-kpi[data-flow="running"]');
           const runCard = document.querySelector('#companion-workloads-panel .workload-kcard.is-running');
           const delayKpi = document.querySelector('.dash-flow .dash-kpi[data-flow="delayed"]');
+          const schedKpi = document.querySelector('.dash-flow .dash-kpi[data-flow="scheduled"]');
           const queueCard = document.querySelector('#companion-workloads-panel .workload-kcard.is-queued');
           return {
             infoAccent: csDash?.getPropertyValue('--dash-info-accent').trim() || '',
@@ -261,6 +262,7 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
             runKpiBorder: runKpi ? getComputedStyle(runKpi).borderInlineStartColor : '',
             runCardBorder: runCard ? getComputedStyle(runCard).borderLeftColor : '',
             delayKpiBorder: delayKpi ? getComputedStyle(delayKpi).borderInlineStartColor : '',
+            schedKpiBorder: schedKpi ? getComputedStyle(schedKpi).borderInlineStartColor : '',
             queueCardBorder: queueCard ? getComputedStyle(queueCard).borderLeftColor : '',
           };
         })(),
@@ -301,8 +303,11 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     if (d.semanticColors.runKpiBorder && d.semanticColors.runCardBorder) {
       assert.equal(d.semanticColors.runKpiBorder, d.semanticColors.runCardBorder, 'CASE-NERV-1575: running KPI and running workload card must share unified info accent');
     }
+    if (d.semanticColors.schedKpiBorder && d.semanticColors.queueCardBorder) {
+      assert.equal(d.semanticColors.schedKpiBorder, d.semanticColors.queueCardBorder, 'CASE-NERV-1575: scheduled KPI and queued workload card must share unified neutral accent');
+    }
     if (d.semanticColors.delayKpiBorder && d.semanticColors.queueCardBorder) {
-      assert.equal(d.semanticColors.delayKpiBorder, d.semanticColors.queueCardBorder, 'CASE-NERV-1575: delayed KPI and queued workload card must share unified warn accent');
+      assert.notEqual(d.semanticColors.delayKpiBorder, d.semanticColors.queueCardBorder, 'CASE-NERV-1575: queued workload card (neutral) must be visually distinct from delayed/warn KPI');
     }
     assert.equal(d.flowSelectCount, 0, 'Heavy 3-dropdown Work Flow bar must not appear on /dashboard');
     assert.equal(d.kpis.delayed.count, '1');
@@ -486,7 +491,117 @@ async function openDashboard(browser, { width, height, theme = 'dark', lang = 'k
     assert.equal(errOk, true, 'Error state must render structured .dash-error-state with inline Retry button');
     await errCtx.context.close();
 
-    console.log('CASE-NERV-1398 browser E2E PASSED (desktop dark/light KO/EN + mobile dark/light KO/EN + signal filter nav + blocked retry + inline #inbox-drawer + loading/empty/error states)');
+    // 6. CASE-NERV-1575: Full 8-matrix verification (1440/390 x ko/en x light/dark)
+    // Verifies slot order, flow-at-top alignment, 0px horizontal overflow, all 5 semantic tones consistent across sections, and pageerror=0
+    const matrix1575 = [
+      { width: 1440, height: 900, lang: 'ko', theme: 'light' },
+      { width: 1440, height: 900, lang: 'ko', theme: 'dark' },
+      { width: 1440, height: 900, lang: 'en', theme: 'light' },
+      { width: 1440, height: 900, lang: 'en', theme: 'dark' },
+      { width: 390, height: 844, lang: 'ko', theme: 'light' },
+      { width: 390, height: 844, lang: 'ko', theme: 'dark' },
+      { width: 390, height: 844, lang: 'en', theme: 'light' },
+      { width: 390, height: 844, lang: 'en', theme: 'dark' },
+    ];
+    for (const cfg of matrix1575) {
+      const mPageErrors = [];
+      const res = await openDashboard(browser, cfg);
+      res.page.on('pageerror', (e) => mPageErrors.push(String(e)));
+      const chk = await res.page.evaluate(() => {
+        const slotOrder = [...document.querySelectorAll('.dash > [data-dash-slot]')].map(el => el.dataset.dashSlot);
+        const flow = document.querySelector('.dash-flow')?.getBoundingClientRect();
+        const actions = document.querySelector('.dash-actions')?.getBoundingClientRect();
+        const rel = document.querySelector('.dash-releases')?.getBoundingClientRect();
+        const wl = document.querySelector('#companion-workloads-panel')?.getBoundingClientRect();
+        const resolveVar = (cssVar) => {
+          const probe = document.createElement('span');
+          probe.style.color = `var(${cssVar})`;
+          const dash = document.querySelector('.dash') || document.body;
+          dash.appendChild(probe);
+          const rgb = getComputedStyle(probe).color;
+          probe.remove();
+          return rgb;
+        };
+        const tInfo = resolveVar('--dash-info-accent');
+        const tSuccess = resolveVar('--dash-success-accent');
+        const tWarn = resolveVar('--dash-warn-accent');
+        const tError = resolveVar('--dash-error-accent');
+        const tNeutral = resolveVar('--dash-neutral-accent');
+
+        const runKpi = document.querySelector('.dash-flow .dash-kpi[data-flow="running"]');
+        const delayKpi = document.querySelector('.dash-flow .dash-kpi[data-flow="delayed"]');
+        const failKpi = document.querySelector('.dash-flow .dash-kpi[data-flow="failed"]');
+        const schedKpi = document.querySelector('.dash-flow .dash-kpi[data-flow="scheduled"]');
+        const runSeg = document.querySelector('.dash-ratio-seg[data-ratio-flow="running"]');
+        const delaySeg = document.querySelector('.dash-ratio-seg[data-ratio-flow="delayed"]');
+        const failSeg = document.querySelector('.dash-ratio-seg[data-ratio-flow="failed"]');
+        const schedSeg = document.querySelector('.dash-ratio-seg[data-ratio-flow="scheduled"]');
+        const runCard = document.querySelector('#companion-workloads-panel .workload-kcard.is-running');
+        const queueCard = document.querySelector('#companion-workloads-panel .workload-kcard.is-queued');
+        const queueBadge = document.querySelector('#companion-workloads-panel .workload-kcard.is-queued .workload-kcard-state');
+        const doneCard = document.querySelector('#companion-workloads-panel .workload-kcard.is-done');
+        const relFocus = document.querySelector('.dash-releases .dash-release-focus');
+        const errBottleneckSeg = document.querySelector('.dash-bottleneck-seg[data-tone="error"]');
+        return {
+          slotOrder,
+          overflowPx: Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth)),
+          flowTopOk: Boolean(flow && actions && rel && wl
+            && flow.bottom <= actions.top + 4
+            && flow.bottom <= rel.top + 4
+            && flow.bottom <= wl.top + 4),
+          tokens: { tInfo, tSuccess, tWarn, tError, tNeutral },
+          info: {
+            kpi: runKpi ? getComputedStyle(runKpi).borderInlineStartColor : '',
+            seg: runSeg ? getComputedStyle(runSeg).backgroundColor : '',
+            card: runCard ? getComputedStyle(runCard).borderLeftColor : '',
+          },
+          success: {
+            card: doneCard ? getComputedStyle(doneCard).borderLeftColor : '',
+          },
+          warn: {
+            kpi: delayKpi ? getComputedStyle(delayKpi).borderInlineStartColor : '',
+            seg: delaySeg ? getComputedStyle(delaySeg).backgroundColor : '',
+            relFocus: relFocus && relFocus.dataset.tone === 'blocked' ? getComputedStyle(relFocus).borderInlineStartColor : '',
+          },
+          error: {
+            kpi: failKpi ? getComputedStyle(failKpi).borderInlineStartColor : '',
+            seg: failSeg ? getComputedStyle(failSeg).backgroundColor : '',
+            bSeg: errBottleneckSeg ? getComputedStyle(errBottleneckSeg).backgroundColor : '',
+          },
+          neutral: {
+            kpi: schedKpi ? getComputedStyle(schedKpi).borderInlineStartColor : '',
+            seg: schedSeg ? getComputedStyle(schedSeg).backgroundColor : '',
+            card: queueCard ? getComputedStyle(queueCard).borderLeftColor : '',
+            badgeTone: queueBadge ? queueBadge.getAttribute('data-tone') : '',
+          },
+        };
+      });
+      const tag = `${cfg.width}px/${cfg.lang}/${cfg.theme}`;
+      assert.deepEqual(chk.slotOrder, ['topbar', 'overview', 'workloads', 'signals', 'details', 'extensions'], `${tag}: slotOrder`);
+      assert.equal(chk.overflowPx, 0, `${tag}: horizontal overflow must be 0px`);
+      assert.equal(chk.flowTopOk, true, `${tag}: Work Flow must be at top above actions/releases/workloads`);
+      assert.notEqual(chk.tokens.tInfo, chk.tokens.tSuccess, `${tag}: info and success must be distinct`);
+      assert.notEqual(chk.tokens.tNeutral, chk.tokens.tWarn, `${tag}: neutral and warn must be distinct`);
+      assert.equal(chk.info.kpi, chk.tokens.tInfo, `${tag}: running KPI uses info accent`);
+      if (chk.info.seg) assert.equal(chk.info.seg, chk.tokens.tInfo, `${tag}: running ratio seg uses info accent`);
+      if (chk.info.card) assert.equal(chk.info.card, chk.tokens.tInfo, `${tag}: running workload card uses info accent`);
+      if (chk.success.card) assert.equal(chk.success.card, chk.tokens.tSuccess, `${tag}: done workload card uses success accent`);
+      assert.equal(chk.warn.kpi, chk.tokens.tWarn, `${tag}: delayed KPI uses warn accent`);
+      if (chk.warn.seg) assert.equal(chk.warn.seg, chk.tokens.tWarn, `${tag}: delayed ratio seg uses warn accent`);
+      if (chk.warn.relFocus) assert.equal(chk.warn.relFocus, chk.tokens.tWarn, `${tag}: blocked release focus uses warn accent`);
+      assert.equal(chk.error.kpi, chk.tokens.tError, `${tag}: failed KPI uses error accent`);
+      if (chk.error.seg) assert.equal(chk.error.seg, chk.tokens.tError, `${tag}: failed ratio seg uses error accent`);
+      if (chk.error.bSeg) assert.equal(chk.error.bSeg, chk.tokens.tError, `${tag}: error bottleneck seg uses error accent`);
+      assert.equal(chk.neutral.kpi, chk.tokens.tNeutral, `${tag}: scheduled KPI uses neutral accent`);
+      if (chk.neutral.seg) assert.equal(chk.neutral.seg, chk.tokens.tNeutral, `${tag}: scheduled ratio seg uses neutral accent`);
+      if (chk.neutral.card) assert.equal(chk.neutral.card, chk.tokens.tNeutral, `${tag}: queued workload card uses neutral accent`);
+      if (chk.neutral.badgeTone) assert.equal(chk.neutral.badgeTone, 'neutral', `${tag}: queued workload badge tone must be neutral`);
+      assert.equal(mPageErrors.length, 0, `${tag}: pageerror must be 0 (${mPageErrors.join('; ')})`);
+      console.log(`PASS 1575-matrix (${tag}): slots=ok top=flow overflow=0 5-tones=consistent(info!=success,queued=neutral!=warn) pageerrors=0`);
+      await res.context.close();
+    }
+
+    console.log('CASE-NERV-1398 browser E2E PASSED (desktop dark/light KO/EN + mobile dark/light KO/EN + signal filter nav + blocked retry + inline #inbox-drawer + loading/empty/error states + 1575 8-matrix)');
   } finally {
     await browser.close();
   }

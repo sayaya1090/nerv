@@ -531,7 +531,7 @@
     } else if (cardMode === "queued") {
       stateLabel = item.queue_position > 0 ? t("agents.workloadOutcomeQueued", "대기") + " #" + item.queue_position :
         item.progress?.state ? t("cases.progress." + item.progress.state, item.progress.state) : t("agents.workloadOutcomeQueued", "대기");
-      stateTone = "warn";
+      stateTone = "neutral";
       stateIcon = "clock";
     } else {
       stateLabel = t("agents.workloadOutcomeDone", "완료");

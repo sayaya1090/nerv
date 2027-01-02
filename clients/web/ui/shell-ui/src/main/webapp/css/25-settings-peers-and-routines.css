@@ -1178,11 +1178,11 @@ md-filter-chip.workload-range-btn {
     color-mix(in srgb, var(--dash-info-accent, var(--md-sys-color-primary)) 4%, var(--md-sys-color-surface-container-low)));
 }
 .workload-kcard.is-queued {
-  border-color: color-mix(in srgb, var(--dash-warn-accent, var(--nerv-amber)) 36%, var(--md-sys-color-outline-variant));
-  border-left-color: var(--dash-warn-accent, var(--nerv-amber));
+  border-color: var(--dash-neutral-border, var(--md-sys-color-outline-variant));
+  border-left-color: var(--dash-neutral-accent, var(--md-sys-color-outline));
   background: linear-gradient(135deg,
-    color-mix(in srgb, var(--dash-warn-accent, var(--nerv-amber)) 13%, var(--md-sys-color-surface-container-low)),
-    color-mix(in srgb, var(--dash-warn-accent, var(--nerv-amber)) 3%, var(--md-sys-color-surface-container-low)));
+    color-mix(in srgb, var(--dash-neutral-accent, var(--md-sys-color-outline)) 10%, var(--md-sys-color-surface-container-low)),
+    color-mix(in srgb, var(--dash-neutral-accent, var(--md-sys-color-outline)) 3%, var(--md-sys-color-surface-container-low)));
 }
 .workload-kcard.is-done {
   border-color: color-mix(in srgb, var(--dash-success-accent, var(--nerv-green)) 34%, var(--md-sys-color-outline-variant));
@@ -1253,6 +1253,10 @@ md-filter-chip.workload-range-btn {
 .workload-kcard-state[data-tone="warn"] {
   background: var(--dash-warn-bg, color-mix(in srgb, var(--nerv-amber) 16%, transparent));
   color: var(--dash-warn-fg, var(--nerv-amber));
+}
+.workload-kcard-state[data-tone="neutral"] {
+  background: var(--dash-neutral-bg, var(--md-sys-color-surface-container-high));
+  color: var(--dash-neutral-label, var(--md-sys-color-on-surface-variant));
 }
 .workload-kcard-state[data-tone="done"] {
   background: var(--dash-success-bg, color-mix(in srgb, var(--nerv-green) 16%, transparent));

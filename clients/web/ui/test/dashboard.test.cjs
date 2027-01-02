@@ -436,9 +436,10 @@ test('CASE-NERV-1575: dashboard unifies semantic status colors (--dash-info/succ
   assert.match(graphCss, /\.flow-node\[data-tone="warn"\] \.flow-node-pill \{ fill: var\(--dash-warn-bg,/);
   assert.match(graphCss, /\.flow-node\[data-tone="error"\] \.flow-node-pill \{ fill: var\(--dash-error-bg,/);
 
-  // Workload cards on /dashboard use unified --dash-* semantic tokens without hardcoded hex fallbacks
+  // Workload cards on /dashboard use unified --dash-* semantic tokens (queued uses neutral, distinct from warn)
   assert.match(workloadCss, /\.workload-kcard\.is-running[\s\S]*?border-left-color:\s*var\(--dash-info-accent,/);
-  assert.match(workloadCss, /\.workload-kcard\.is-queued[\s\S]*?border-left-color:\s*var\(--dash-warn-accent,/);
+  assert.match(workloadCss, /\.workload-kcard\.is-queued[\s\S]*?border-left-color:\s*var\(--dash-neutral-accent,/);
+  assert.match(workloadCss, /\.workload-kcard-state\[data-tone="neutral"\][\s\S]*?color:\s*var\(--dash-neutral-label,/);
   assert.match(workloadCss, /\.workload-kcard\.is-done[\s\S]*?border-left-color:\s*var\(--dash-success-accent,/);
   assert.match(workloadCss, /\.workload-kcard\.is-error[\s\S]*?border-left-color:\s*var\(--dash-error-accent,/);
 });
