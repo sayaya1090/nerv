@@ -340,7 +340,7 @@ func (s *Service) publishCasePR(
 		if e != nil {
 			return port.CreatedPR{}, e
 		}
-		if latest.ExecutionGeneration != c.ExecutionGeneration || latest.Interrupted || latest.Aborted {
+		if latest.ExecutionGeneration != c.ExecutionGeneration || latest.Interrupted || latest.Aborted || hasUnresolvedBlockingDecision(latest) || s.checkOperatorHold(ctx, c.ID) != nil {
 			return port.CreatedPR{}, errResumeChanged
 		}
 		if latest.ApprovedDefects != c.ApprovedDefects {
@@ -522,7 +522,14 @@ func (s *Service) publishCasePR(
 				}
 				linkErr = s.appendCaseIfSeq(ctx, c.ID, peerSeq, linkEvent)
 			} else {
-				_, linkErr = s.store.AppendCase(ctx, c.ID, linkEvent)
+				latest, evs, e := s.LoadCaseWithEvents(ctx, c.ID)
+				if e != nil {
+					return created, e
+				}
+				if len(evs) == 0 || latest.ExecutionGeneration != c.ExecutionGeneration || latest.Interrupted || latest.Aborted || hasUnresolvedBlockingDecision(latest) || operatorHold(latest, evs) != "" {
+					return created, fmt.Errorf("PR #%d 원격 생성 후 실행 변경 · 원격 HEAD와 이력을 대조하세요: %w", created.Number, errResumeChanged)
+				}
+				linkErr = s.appendCaseIfSeq(ctx, c.ID, evs[len(evs)-1].Seq, linkEvent)
 			}
 			if linkErr != nil {
 				if activePeer.Number != 0 {

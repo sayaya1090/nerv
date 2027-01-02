@@ -146,11 +146,17 @@ async function main() {
 
       for (const lg of ['ko', 'en']) {
         for (const theme of ['dark', 'light']) {
-          await page.evaluate(({ lg, theme }) => {
-            if (typeof window.NervConsole?.setLang === 'function') window.NervConsole.setLang(lg);
+          await page.evaluate(async ({ lg, theme }) => {
+            // Let the initial route finish mounting before switching locale.
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            await Promise.allSettled(document.getAnimations().filter(a =>
+              Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished));
+            await window.NervConsole.setLang(lg);
             document.documentElement.setAttribute('color-theme', theme);
           }, { lg, theme });
-          await page.waitForTimeout(150);
+          await page.locator('[data-panel-key$="/new-idle-seat"] [data-tone]').filter({
+            hasText: lg === 'en' ? /^No runs$/ : /^기록 없음$/,
+          }).waitFor({ state: 'visible', timeout: 10000 });
           const m = await readSeatSection();
           assert.deepEqual(m.ids, ['payments-api', 'new-idle-seat', 'orders-api'], `${vp.name}/${lg}/${theme}: active seats order must persist`);
           assert.equal(m.overflow, false, `${vp.name}/${lg}/${theme}: must not overflow horizontally`);

@@ -48,6 +48,13 @@ func (s *Service) escalateSolveFailure(ctx context.Context, c *caseflow.Case, se
 		return AutonomousSolveResult{}, err
 	}
 	defer unlock()
+	current, history, loadErr := s.LoadCaseWithEvents(ctx, c.ID)
+	if loadErr != nil {
+		return AutonomousSolveResult{}, loadErr
+	}
+	if len(history) == 0 || current.ExecutionGeneration != c.ExecutionGeneration || executionStop(current, history).State != "" {
+		return AutonomousSolveResult{}, errResumeChanged
+	}
 	if !strings.HasPrefix(reason, publicationBlocked) {
 		curSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
 		for i := range curSteps {
@@ -113,7 +120,9 @@ func (s *Service) escalateSolveFailure(ctx context.Context, c *caseflow.Case, se
 			return AutonomousSolveResult{}, err
 		}
 	} else {
-		_, _ = s.store.AppendCase(ctx, c.ID, events...)
+		if err := s.appendCaseIfSeq(ctx, c.ID, history[len(history)-1].Seq, events...); err != nil {
+			return AutonomousSolveResult{}, err
+		}
 	}
 	return AutonomousSolveResult{
 		CaseID:             c.ID,
@@ -254,8 +263,8 @@ func (s *Service) requestTurnClarification(
 		for i, label := range extracted {
 			optID := fmt.Sprintf("answer_%d", i+1)
 			opts = append(opts, caseflow.DecisionOption{
-				OptionID: optID,
-				Label:    label,
+				OptionID: optID, ExecutionAction: answerAction(label),
+				Label: label,
 			})
 			approveOpts = append(approveOpts, optID)
 		}

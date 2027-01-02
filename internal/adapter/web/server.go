@@ -456,6 +456,7 @@ func (s *Server) buildInboxPayload(
 	docRefsByDec := make(map[string][]delivery.DocReference)
 	contextsByDec := make(map[string]inboxDecisionContext)
 	eventsByCase := make(map[string][]ledger.Event)
+	progressByCase := map[string]*app.CaseProgress{}
 	inquiriesByCase := make(map[string][]app.DecisionInquiry)
 	docsByCase := make(map[string][]delivery.DocReference)
 	caseCache := make(map[string]*caseflow.Case)
@@ -485,7 +486,15 @@ func (s *Server) buildInboxPayload(
 				}
 			}
 		}
-		if dc, ok := s.buildInboxDecisionContext(ctx, z, workspaceID, it, caseCache[it.CaseID], allRels, caseCache); ok {
+		dc, ok := s.buildInboxDecisionContext(ctx, z, workspaceID, it, caseCache[it.CaseID], allRels, caseCache)
+		if c := caseCache[it.CaseID]; c != nil && (workspaceID == "" || c.WorkspaceID == workspaceID) && (z == zone.Secure || c.Zone == z) {
+			if progressByCase[c.ID] == nil {
+				p := s.svc.CaseProgress(ctx, c, eventsByCase[c.ID])
+				progressByCase[c.ID] = &p
+			}
+			dc.Progress = progressByCase[c.ID]
+		}
+		if ok || dc.Progress != nil {
 			contextsByDec[it.DecisionID] = dc
 		}
 		if app.IsEditableProposal(it) {

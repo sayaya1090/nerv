@@ -237,18 +237,12 @@ func (s *Server) serveCases(w http.ResponseWriter, r *http.Request, wsScope *wor
 			dashboard = app.ProjectCaseDashboard(&cCopy, evs)
 		}
 		progress := s.svc.CaseProgress(r.Context(), c, evs)
-		canRun := progress.State != "blocked" && !c.Aborted && c.State != caseflow.Closed && c.State != caseflow.Verified
-		if canRun && queuedPositions[c.ID] > 0 {
-			progress = app.CaseProgress{State: "queued", Owner: c.AssignedSeat, Next: "대기열 순서대로 실행"}
-		}
-		if runs := activeRunsByCase[c.ID]; canRun && len(runs) > 0 {
-			progress = app.CaseProgress{State: "running", Owner: runs[0].SeatID, Target: runs[0].RunID}
-		}
+		progress = progress.ApplyRuntime(c, queuedPositions[c.ID] > 0, activeRunsByCase[c.ID])
 		remaining, dependencyStatus := dependencySummary(c)
 		if remaining > 0 && (c.State == caseflow.Investigating || c.State == caseflow.Coordinating) && (progress.State == "review" || progress.State == "assigned") {
 			progress = app.CaseProgress{State: "waiting", Reason: "선행 케이스 완료 및 PR 병합 대기", Owner: c.AssignedSeat}
 		}
-		progress.Stage, progress.ExecutionState = c.State, progress.State
+		progress = progress.ApplyRuntime(c, false, nil)
 		ownActiveRuns := activeRunsByCase[c.ID]
 		if summary {
 			for i := range ownActiveRuns {

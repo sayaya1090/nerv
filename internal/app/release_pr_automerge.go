@@ -110,6 +110,7 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 
 	autoResolve := (req.AutoResolveConflicts == nil || *req.AutoResolveConflicts) && req.OnConflictResolve != nil
 	preConflicted := make(map[int]bool)
+	generations := map[string]int64{}
 
 	// Pre-validate targets (scope, pinned HEAD SHA lock, mergeability, connector permissions) before mutating GitHub state.
 	for i, pr := range targets {
@@ -156,6 +157,14 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 				delivery.ErrPRHeadSHAMismatch, pr.Repo, pr.Number, pr.CaseID, shortSHALabel(pr.HeadSHA), shortSHALabel(expectedSHA))
 		}
 		if req.automatic {
+			owner, evs, e := s.LoadCaseWithEvents(ctx, pr.CaseID)
+			if e != nil {
+				return MergeReleasePRsResult{}, e
+			}
+			if owner.Interrupted || owner.Aborted || hasUnresolvedBlockingDecision(owner) || operatorHold(owner, evs) != "" {
+				return MergeReleasePRsResult{}, errResumeChanged
+			}
+			generations[pr.CaseID] = owner.ExecutionGeneration
 			switch delivery.NormalizeCIStatusState(string(pr.CIStatus)) {
 			case delivery.CIStatusPassed:
 			case delivery.CIStatusUnknown, delivery.CIStatusMissing:
@@ -356,6 +365,15 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 			if err := s.recheckUnpublishedPlan(ctx, rel); err != nil {
 				return port.GitHubPRMergeResult{}, err
 			}
+			if req.automatic {
+				owner, evs, e := s.LoadCaseWithEvents(ctx, pr.CaseID)
+				if e != nil {
+					return port.GitHubPRMergeResult{}, e
+				}
+				if owner.ExecutionGeneration != generations[pr.CaseID] || owner.Interrupted || owner.Aborted || hasUnresolvedBlockingDecision(owner) || operatorHold(owner, evs) != "" {
+					return port.GitHubPRMergeResult{}, errResumeChanged
+				}
+			}
 			out, err := ops.MergePullRequest(ctx, pr.Number, port.GitHubPRMergeRequest{MergeMethod: string(method), SHA: pr.HeadSHA})
 			if err != nil || !out.Merged || out.SHA == "" {
 				if hasLive {
@@ -404,7 +422,12 @@ func (s *Service) MergeReleasePRs(ctx context.Context, releaseID string, req Mer
 		}
 		mergeSHA := strings.TrimSpace(mRes.SHA)
 		branchDeleted := false
-		if mRes.Merged && strings.HasPrefix(strings.TrimSpace(pr.HeadBranch), "nerv/") {
+		cleanupAllowed := true
+		if req.automatic {
+			owner, evs, e := s.LoadCaseWithEvents(ctx, pr.CaseID)
+			cleanupAllowed = e == nil && owner.ExecutionGeneration == generations[pr.CaseID] && !owner.Interrupted && !owner.Aborted && !hasUnresolvedBlockingDecision(owner) && operatorHold(owner, evs) == ""
+		}
+		if cleanupAllowed && mRes.Merged && strings.HasPrefix(strings.TrimSpace(pr.HeadBranch), "nerv/") {
 			if deleter, ok := ops.(interface {
 				DeleteBranchExpected(ctx context.Context, branch, expected string) error
 			}); ok {

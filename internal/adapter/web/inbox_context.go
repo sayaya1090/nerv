@@ -4,12 +4,14 @@ import (
 	"context"
 	"strings"
 
+	"github.com/sayaya1090/nerv/internal/app"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 )
 
 type inboxDecisionContext struct {
+	Progress       *app.CaseProgress         `json:"progress,omitempty"`
 	CaseDetails    string                    `json:"case_details,omitempty"`
 	Todos          []inboxTodoItem           `json:"todos,omitempty"`
 	PullRequests   []inboxPRItem             `json:"pull_requests,omitempty"`

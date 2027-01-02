@@ -213,8 +213,10 @@ test("CI checks assets before assembly and shares only the Chromium demo smoke",
     assert.equal(job.includes("assembleConsole -PciPostBuildChecks"), job !== pages);
     assert.equal(job.match(/python3 demo\/ci-smoke\.py/g)?.length, 1);
     assert.match(job, /node demo\/build-demo\.mjs[\s\S]*python3 demo\/ci-smoke\.py/);
-    assert.equal(job.includes("npm run test:e2e") || job.includes("scripts/ci-e2e.py"), job !== pages);
+    assert.equal(job.includes("python3 demo/ci-smoke.py --with-e2e"), job !== pages);
   }
+  assert.match(read("../demo/ci-smoke.py"), /scripts\/ci-e2e\.py/);
+  assert.match(ci, /time go test -race -p 2 -parallel 1 -timeout 20m/);
   assert.match(pages, /if: \$\{\{ inputs\.run_smoke == true \}\}\s+run: python3 demo\/ci-smoke\.py/);
 });
 

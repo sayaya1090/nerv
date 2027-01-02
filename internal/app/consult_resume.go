@@ -328,7 +328,7 @@ func (s *Service) ClaimDispatch(ctx context.Context, c *caseflow.Case, d CaseDis
 	if err != nil {
 		return err
 	}
-	if fresh.ExecutionGeneration != c.ExecutionGeneration || d.Source != "manual" && (fresh.Interrupted || operatorHold(fresh, events) != "") {
+	if fresh.ExecutionGeneration != c.ExecutionGeneration || d.Source != "manual" && executionStop(fresh, events).State != "" {
 		return errResumeChanged
 	}
 	if len(events) == 0 || fresh.Zone != c.Zone || fresh.WorkspaceID != c.WorkspaceID || fresh.AssignedSeat != c.AssignedSeat || fresh.AssignedSession != c.AssignedSession || fresh.State != c.State || fresh.Aborted != c.Aborted || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
@@ -396,12 +396,9 @@ func (s *Service) startConsultDispatch(ctx context.Context, c *caseflow.Case, d 
 }
 
 func (s *Service) CaseProgress(ctx context.Context, c *caseflow.Case, events []ledger.Event) (p CaseProgress) {
-	defer func() { p.Stage = c.State; p.ExecutionState = p.State }()
+	defer func() { p = p.ApplyRuntime(c, false, nil) }()
 	if c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
 		return CaseProgress{}
-	}
-	if c.Interrupted {
-		return CaseProgress{State: "blocked", Owner: "operator", Reason: "작업 중단", Next: "케이스에서 명시적으로 재개"}
 	}
 	if c.ParentCase != "" && c.State == caseflow.AtRisk {
 		if parent, pe, err := s.LoadCaseWithEvents(ctx, c.ParentCase); err == nil && parent.Zone == c.Zone && parent.WorkspaceID == c.WorkspaceID {
@@ -423,11 +420,14 @@ func (s *Service) CaseProgress(ctx context.Context, c *caseflow.Case, events []l
 			}
 		}
 	}
+	if stop := executionStop(c, events); stop.State != "" {
+		return stop
+	}
 	if reason := s.CaseRetryBlocker(ctx, c, events); reason != "" {
 		return CaseProgress{State: "blocked", Owner: "operator", Reason: reason, Next: "보류 또는 검증 조건 확인"}
 	}
-	if hasUnresolvedBlockingDecision(c) {
-		return CaseProgress{State: "decision", Owner: "operator", Next: "수신함 확인"}
+	if id := unclaimedRecheck(c, events); id != "" {
+		return CaseProgress{State: "review", Owner: "operator", Target: id, Reason: "재검증 승인 후 실행 등록 기록 없음", Next: "선행 변경 포함 여부 확인 후 기존 케이스 재개"}
 	}
 	if l := pendingPostMerge(events); c.State == caseflow.Coordinating && l != nil {
 		p, _ := s.postMergeProgress(ctx, c, l)

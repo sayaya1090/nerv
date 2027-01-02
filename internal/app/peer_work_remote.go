@@ -383,7 +383,7 @@ func (s *Service) retryPendingRemoteResumes(ctx context.Context) int {
 			break
 		}
 		ent := candidates[cid]
-		c, err := s.LoadCase(ctx, ent.caseID)
+		c, events, err := s.LoadCaseWithEvents(ctx, ent.caseID)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				s.clearPendingRemoteResume(ent.caseID)
@@ -399,6 +399,9 @@ func (s *Service) retryPendingRemoteResumes(ctx context.Context) int {
 			_ = s.clearRemoteResumePendingInLedger(ctx, ent.caseID)
 			continue
 		}
+		if executionStop(c, events).State != "" {
+			continue
+		}
 		if s.resumeCaseAfterRemoteReply(c, PeerWork{From: ent.seatID, FromSession: ent.sessionID}) {
 			retried++
 		}
@@ -409,6 +412,12 @@ func (s *Service) retryPendingRemoteResumes(ctx context.Context) int {
 func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) bool {
 	if c == nil {
 		return false
+	}
+	if s.store != nil {
+		fresh, log, e := s.LoadCaseWithEvents(context.Background(), c.ID)
+		if e != nil || fresh.ExecutionGeneration != c.ExecutionGeneration || fresh.Interrupted || operatorHold(fresh, log) != "" {
+			return false
+		}
 	}
 	// Keep the remote observation on its original case without reviving a replaced owner.
 	err := s.checkConsultationTarget(context.Background(), c, false)

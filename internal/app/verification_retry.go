@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -19,6 +20,10 @@ import (
 // Store only a fully checked submission from the bound verifier. Never derive
 // a pass from an agent's prose, completed todos or a historical receipt.
 type verificationSave struct {
+	Digest          string
+	Session         string
+	Seat            string
+	Captured        time.Time
 	DeploymentProof *delivery.DeploymentProof `json:",omitempty"`
 	Scope           string
 	Reason          string
@@ -27,6 +32,18 @@ type verificationSave struct {
 	Checklist       []delivery.ChecklistItem
 	Report          string
 	Evidence        []delivery.TestEvidence
+}
+
+func (v verificationSave) digest() string {
+	v.Digest = ""
+	data, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return sha256Hex(data)
+}
+func (v verificationSave) validAt(now time.Time) bool {
+	return v.Digest != "" && v.Digest == v.digest() && !now.Before(v.Captured) && now.Sub(v.Captured) < 24*time.Hour
 }
 
 func verificationScope(r delivery.Release, m delivery.TestMilestone) string {
@@ -38,7 +55,7 @@ func verificationScope(r delivery.Release, m delivery.TestMilestone) string {
 
 func pendingVerification(events []ledger.Event) *verificationSave {
 	for i := len(events) - 1; i >= 0; i-- {
-		if events[i].Type != ledger.CaseRetryUpdated {
+		if events[i].Type != ledger.CaseRetryUpdated || events[i].Actor.ID == "step_check" {
 			continue
 		}
 		var u retryUpdate
@@ -47,6 +64,9 @@ func pendingVerification(events []ledger.Event) *verificationSave {
 		}
 		if u.Verification != nil || u.Completion != nil || u.AssessmentHold != "" {
 			continue
+		}
+		if u.Pending != nil && (!u.Pending.validAt(time.Now()) || events[i].Actor.Kind != "coordinator" || events[i].Actor.ID != "nerv") {
+			return nil
 		}
 		if !u.Resume {
 			return u.Pending
@@ -77,6 +97,8 @@ func (s *Service) rememberVerification(ctx context.Context, scope MCPCallerScope
 		return nil
 	}
 	save := verificationSave{DeploymentProof: meta.DeploymentProof, Scope: verificationScope(r, m), Reason: reason, Actor: actor, Artifact: artifact, Checklist: *meta.Checklist, Report: meta.AddComment, Evidence: evidence}
+	save.Session, save.Seat, save.Captured = c.AssignedSession, c.AssignedSeat, time.Now().UTC()
+	save.Digest = save.digest()
 	data, err := json.Marshal(retryUpdate{Pending: &save})
 	if err != nil {
 		return err
@@ -89,7 +111,7 @@ var errStaleVerification = errors.New("검증 범위 또는 근거가 변경되�
 // A successful retry goes through the original authorization, upstream and
 // global sequence checks. Recheck the scope under the release lock on every CAS.
 func (s *Service) savePendingVerification(ctx context.Context, c *caseflow.Case, save *verificationSave) (bool, error) {
-	if save == nil || c.VerificationTarget == nil || c.Aborted || c.State == caseflow.Closed || hasUnresolvedBlockingDecision(c) {
+	if save == nil || !save.validAt(time.Now()) || save.Session != c.AssignedSession || save.Seat != c.AssignedSeat || c.VerificationTarget == nil || c.Aborted || c.State == caseflow.Closed || hasUnresolvedBlockingDecision(c) {
 		return false, nil
 	}
 	if c.Interrupted || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived || c.State == caseflow.Verified || remainingVerificationTodos(s.ListCaseSteps(c.ID, c.Zone, c.Zone)) != 0 {

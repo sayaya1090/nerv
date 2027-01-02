@@ -21,6 +21,15 @@ type retryUpdate struct {
 	Pending        *verificationSave    `json:"pending,omitempty"`
 }
 
+// Bind plain-text delegate choices once at creation. Historical cards and
+// custom answers have no stored action, so retain their original interpretation.
+func answerAction(label string) string {
+	if holdAnswer(label) {
+		return "hold"
+	}
+	return "continue"
+}
+
 func holdAnswer(answer string) bool {
 	answer = strings.TrimRight(strings.TrimSpace(answer), ".! ")
 	return strings.HasSuffix(answer, "보류") || strings.HasSuffix(answer, "보류합니다") || strings.EqualFold(answer, "hold") || strings.EqualFold(answer, "defer")

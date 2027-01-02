@@ -48,9 +48,15 @@ test('CASE-NERV-805: .github/workflows/ci.yml runs scoped PR and complete releas
 
   const prUiSection = ciYml.slice(prUiIdx, prGateIdx);
   const consoleSmokeSection = ciYml.slice(consoleSmokeIdx);
-  assert.match(prUiSection, /working-directory:\s*clients\/web\/ui\/test/, 'pr-ui-test must set working-directory to clients/web/ui/test');
+  const smoke = read('../demo/ci-smoke.py');
+  for (const section of [prUiSection, consoleSmokeSection]) {
+    assert.match(section, /working-directory:\s*clients\/web\/ui\s/);
+    assert.match(section, /node demo\/build-demo\.mjs build\/console demo\/dist \/[\s\S]+run: python3 demo\/ci-smoke\.py --with-e2e/);
+  }
   assert.match(prUiSection, /UI_AREAS: .*needs\.changes\.outputs\.ui_areas/);
-  assert.match(prUiSection, /scripts\/ci-e2e\.py/);
-  assert.match(consoleSmokeSection, /working-directory:\s*clients\/web\/ui\/test/, 'console-smoke must set working-directory to clients/web/ui/test');
-  assert.match(consoleSmokeSection, /UI_AREAS: all\s+run: python3 .*scripts\/ci-e2e\.py/, 'console-smoke must run the full E2E list');
+  assert.match(consoleSmokeSection, /UI_AREAS: all\s+run: python3 demo\/ci-smoke\.py --with-e2e/);
+  assert.match(smoke, /TEST = UI \/ "test"/);
+  assert.match(smoke, /runner = UI\.parents\[2\] \/ "scripts\/ci-e2e\.py"/);
+  assert.match(smoke, /routes = pool\.submit\(subprocess\.run, \[sys\.executable, str\(runner\)\], cwd=TEST, check=True\)/);
+  assert.match(smoke, /routes\.result\(\)/);
 });

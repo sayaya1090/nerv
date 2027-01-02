@@ -235,7 +235,7 @@ func (s *Server) buildCompanionWorkloads(
 				itemID = run.RunID
 			}
 		} else {
-			if p := progressByCase[itemID]; p != nil && p.State == "blocked" {
+			if p := progressByCase[itemID]; p != nil && (p.History || p.State == "blocked" || p.State == "decision" || p.ExecutionState == "finished") {
 				continue
 			}
 			if c := caseByID[itemID]; c != nil {
@@ -267,6 +267,10 @@ func (s *Server) buildCompanionWorkloads(
 				At:     run.StartedAt,
 			}
 			if kind == WorkloadItemKindCase {
+				if c, p := caseByID[itemID], progressByCase[itemID]; c != nil && p != nil {
+					current := p.ApplyRuntime(c, false, []app.ActiveRunInfo{run})
+					wItem.Progress = &current
+				}
 				applyCaseTodoProgress(&wItem, caseByID[itemID])
 			}
 			acc.summary.CurrentWork = append(acc.summary.CurrentWork, wItem)
@@ -369,9 +373,13 @@ func (s *Server) buildCompanionWorkloads(
 					Title:  c.Goal,
 					Status: WorkloadItemStatus(c.State),
 				}
-				if progress != nil && progress.State == "blocked" {
+				if progress != nil {
+					current := progress.ApplyRuntime(c, positions[c.ID] > 0, nil)
+					uItem.Progress = &current
+				}
+				if progress != nil && (progress.State == "blocked" || progress.State == "decision") {
 					uItem.QueuePosition = 0
-					uItem.Status = WorkloadItemStatus("blocked")
+					uItem.Status = WorkloadItemStatus(progress.State)
 				}
 				applyCaseTodoProgress(&uItem, c)
 				acc.upcomingCases = append(acc.upcomingCases, uItem)

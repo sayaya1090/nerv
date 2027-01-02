@@ -81,7 +81,7 @@ func (s *Service) nativeCaseQuestion(c *caseflow.Case, seat, session, step, run 
 		for i, label := range options {
 			key := fmt.Sprintf("answer_%d", i+1)
 			q.choices[key] = label
-			card.Options = append(card.Options, caseflow.DecisionOption{OptionID: key, Label: s.redactObservabilityText(label), ExpectedOutcome: "현재 에이전트 호출에 답변"})
+			card.Options = append(card.Options, caseflow.DecisionOption{OptionID: key, ExecutionAction: answerAction(label), Label: s.redactObservabilityText(label), ExpectedOutcome: "현재 에이전트 호출에 답변"})
 		}
 		card.Options = append(card.Options, caseflow.DecisionOption{OptionID: "answer_text", Label: "직접 답변 입력"})
 		card.Options = append(card.Options, caseflow.DecisionOption{OptionID: "resume_autonomous", Label: "질문 연결 종료 후 같은 세션에서 재개"})

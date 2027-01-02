@@ -530,7 +530,7 @@
       stateIcon = "triangle-exclamation";
     } else if (cardMode === "queued") {
       stateLabel = item.queue_position > 0 ? t("agents.workloadOutcomeQueued", "대기") + " #" + item.queue_position :
-        item.progress?.state ? t("cases.progress." + item.progress.state, item.progress.state) : t("agents.workloadOutcomeQueued", "대기");
+        (item.progress?.execution_state || item.progress?.state) ? t("cases.progress." + (item.progress.execution_state || item.progress.state), item.progress.execution_state || item.progress.state) : t("agents.workloadOutcomeQueued", "대기");
       stateTone = "neutral";
       stateIcon = "clock";
     } else {

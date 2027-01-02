@@ -971,3 +971,13 @@ test('CASE-NERV-1537: excludes archived and terminal releases/back-merges (91 sk
   assert.equal(errModel.deployed.length, 0);
   assert.equal(errModel.actions.length, 0);
 });
+
+test('Dashboard holds take precedence over stale run and queue snapshots', () => {
+  const c = {case_id:'C', state:'cell_running', queued:true, active_runs:[{case_id:'C',seat_id:'qa'}],
+    progress:{state:'assigned',stage:'cell_running',execution_state:'blocked',reason:'paused'}};
+  const view = model({cases:[c]});
+  assert.equal(view.work.length,0);
+  assert.match(view.actions[0].reason,/paused/);
+  delete c.progress;
+  assert.equal(model({cases:[c]}).work.length,1);
+});

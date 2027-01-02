@@ -6,6 +6,7 @@ import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
+import runpy
 import signal
 import subprocess
 import sys
@@ -52,6 +53,27 @@ def browser_checks():
         sys.exit("Required post-build browser regression missing or skipped")
 
 
+def parallel_checks(demo, base):
+    # Share the existing per-host browser budget. Each task takes only one
+    # slot at a time, including when several checkouts run on the same host.
+    runner = UI.parents[2] / "scripts/ci-e2e.py"
+    slot = runpy.run_path(str(runner))["slot"]
+    locks = Path.home() / ".cache/nerv-ci/browser-locks"
+    locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def packages():
+        with slot(locks, "package-qa"):
+            package_checks()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        package = pool.submit(packages)
+        routes = pool.submit(subprocess.run, [sys.executable, str(runner)], cwd=TEST, check=True)
+        with slot(locks, "demo-smoke"):
+            demo_checks(demo, base)
+        package.result()
+        routes.result()
+
+
 def smoke():
     base = os.environ["DEMO_BASE"]
     if not re.fullmatch(r"/[a-zA-Z0-9_-][a-zA-Z0-9._-]*", base):
@@ -60,7 +82,10 @@ def smoke():
     if not (demo / "index.html").is_file():
         sys.exit("Missing build/demo/index.html. Build the static demo first.")
     prepare()
-    if os.environ.get("GITHUB_WORKFLOW") == "ci":
+    if sys.argv[1:] == ["--with-e2e"]:
+        browser_checks()
+        parallel_checks(demo, base)
+    elif os.environ.get("GITHUB_WORKFLOW") == "ci":
         browser_checks()
         # Both consumers read the prepared assets. Package builds use isolated
         # temp roots and must keep their own upgrade/restart phases in order.
