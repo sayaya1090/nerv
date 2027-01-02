@@ -217,19 +217,19 @@ test("CI checks assets before assembly and shares only the Chromium demo smoke",
 
 const rootDir = path.resolve(__dirname, "../../../..");
 const workflow = name => fs.readFileSync(path.join(rootDir, ".github/workflows/" + name + ".yml"), "utf8");
-const suites = {"org-coupling-plugin":"plugin", "org-coupling-host":"host", "org-analysis-host":"analysis", "sdk-services":"services", "darwin-sandbox":"darwin"};
+const readScript = pathName => fs.readFileSync(path.join(rootDir, pathName), "utf8");
 const ciJob = name => workflow("ci").split("\n  " + name + ":\n")[1].split(/\n  \S/)[0];
 
 test("all CI jobs restore a reused checkout and isolate the source-free host", t => {
   const ci = fs.readFileSync(path.resolve(__dirname, "../../../../.github/workflows/ci.yml"), "utf8");
   const job = name => ci.split("\n  " + name + ":\n")[1].split(/\n  \S/)[0];
-  const host = workflow("ci-org-coupling-host");
-  const analysis = workflow("ci-org-analysis-host");
+  const host = readScript("plugins/org-coupling/org-coupling-host.sh");
+  const analysis = readScript("plugins/org-analysis/org-analysis-host.sh");
   assert.ok(analysis.includes("script=examples/ext-org-coupling/verify.sh"));
   const verify = fs.readFileSync(path.resolve(__dirname, "../../../../examples/ext-org-coupling/verify.sh"), "utf8");
   assert.ok(verify.split("\n  integration)")[1].includes('sh "$src/../ext-org-analysis/qa.sh" "$COUPLING_RELEASES"'));
   const jobs = ["changes", "pr-go-test", "pr-ui-test", "go-test-core", "go-test-app",
-    "console-smoke", "plugin-residue"];
+    "console-smoke", "plugin-residue", "parallel", "isolated"];
   assert.equal(ci.match(/uses: actions\/checkout@v4/g).length, jobs.length);
   for (const name of jobs) {
     const body = job(name);
@@ -244,17 +244,12 @@ test("all CI jobs restore a reused checkout and isolate the source-free host", t
   assert.match(job("changes"), /&restore-full-checkout\n        name: .*\n        working-directory: \.\n/);
   const restore = fs.readFileSync(path.join(rootDir, "scripts/ci-restore-checkout.sh"), "utf8");
   assert.ok(job("changes").includes("git show HEAD:scripts/ci-restore-checkout.sh"));
-  for (const name of Object.keys(suites)) {
-    const child = workflow("ci-" + name);
-    assert.match(child, /workflow_call:[\s\S]*workflow_dispatch:/);
-    assert.match(child, /actions\/checkout@v4\n      - name: Restore full checkout[\s\S]*git show HEAD:scripts\/ci-restore-checkout.sh/);
-  }
-  const isolate = block(host, "Start clean core").split("go build")[0];
+  const isolate = host.split("go build")[0];
   assert.match(isolate, /cd "\$out\/src"/);
   assert.match(analysis, /sh "\$script" integration/);
   assert.ok(!analysis.includes("sdk/verify-services.sh"));
-  assert.ok(workflow("ci-sdk-services").includes("sh sdk/verify-services.sh"));
-  assert.ok(!workflow("ci-org-coupling-plugin").includes("sdk/verify-services.sh"));
+  assert.ok(readScript(".github/checks/sdk-services/sdk-services.sh").includes("sh sdk/verify-services.sh"));
+  assert.ok(!readScript("plugins/org-coupling/org-coupling-plugin.sh").includes("sdk/verify-services.sh"));
 
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "org-checkout-"));
   t.after(() => fs.rmSync(temp, {recursive: true, force: true}));
@@ -303,23 +298,22 @@ test("all CI jobs restore a reused checkout and isolate the source-free host", t
 });
 
 test("selected WASI checks wait for builds and run in sequence even with skipped siblings", () => {
-  const builds = ["changes", "pr-go-test", "pr-ui-test", "go-test-core", "go-test-app", "console-smoke", "sdk-services", "darwin-sandbox", "org-coupling-plugin"];
-  const deps = {host: builds, analysis: [...builds, "org-coupling-host"]};
-  for (const [name, flag] of Object.entries(suites)) {
-    const call = ciJob(name);
-    assert.ok(call.includes("needs: [" + (deps[flag] || ["changes"]).join(", ") + "]"));
-    assert.ok(call.includes("uses: ./.github/workflows/ci-" + name + ".yml"));
-    assert.match(call, /!cancelled\(\).*workflow_dispatch.*needs\.changes\.result == 'success'/);
-    assert.ok(call.includes("needs.changes.outputs." + flag + " == 'true'"));
-    assert.ok(ciJob("pr-gate").includes("needs." + name + ".result"));
-    assert.ok(ciJob("org-coupling").includes("needs." + name + ".result"));
+  assert.match(ciJob("isolated"), /needs: \[changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke, parallel\]/);
+  assert.match(ciJob("isolated"), /max-parallel: 1/);
+  for (const group of ["parallel", "isolated"]) {
+    const call = ciJob(group);
+    assert.match(call, /!cancelled\(\).*needs\.changes\.result == 'success'/);
+    assert.ok(call.includes("needs.changes.outputs." + group + "_required == 'true'"));
+    assert.ok(call.includes("fromJSON(needs.changes.outputs." + group + ")"));
+    for (const gate of ["pr-gate", "check-gate"])
+      assert.ok(ciJob(gate).includes("needs." + group + ".result"));
   }
-  const host = workflow("ci-org-coupling-host");
+  const host = readScript("plugins/org-coupling/org-coupling-host.sh");
   for (const cmd of ["nerv", "nerv-web"]) {
     assert.ok(host.includes(`go build -o "$out/${cmd}" ./cmd/${cmd}\n`));
   }
-  assert.ok(host.includes("runs-on: [self-hosted, nerv-local, macOS]"));
-  const sandbox = workflow("ci-darwin-sandbox");
+  assert.ok(ciJob("isolated").includes("runs-on: [self-hosted, nerv-local, macOS]"));
+  const sandbox = readScript(".github/checks/darwin-sandbox/darwin-sandbox.sh");
   assert.match(sandbox, /test "\$\(uname -s\)" = Darwin[\s\S]*command -v sandbox-exec\n[\s\S]*go test -race[^\n]*TestDarwinShortTempSeatbelt/);
   assert.ok(sandbox.includes("TestDarwinShortTempSeatbelt"));
   assert.ok(sandbox.includes("TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway"));
@@ -337,7 +331,7 @@ test("PR and release gates reject missing or unsuccessful required checks", () =
     const body = ciJob(job).split("        run: ")[1].replace(/^\|\n/, "");
     return spawnSync("bash", ["-e", "-c", body], {env, encoding:"utf8"}).status;
   };
-  const flags = ["GO", "UI", ...Object.values(suites).map(v => v.toUpperCase())];
+  const flags = ["GO", "UI", "PARALLEL", "ISOLATED"];
   const gate = {RESIDUE_MODE:"none", RESIDUE_RESULT:"skipped", VERIFIED:"", CHANGES_RESULT:"success"};
   for (const flag of flags) {
     gate[flag + "_REQUIRED"] = "false";
@@ -345,8 +339,8 @@ test("PR and release gates reject missing or unsuccessful required checks", () =
   }
   assert.equal(run("pr-gate", gate), 0);
   assert.equal(run("pr-gate", {...gate, CHANGES_RESULT:"failure"}), 1);
-  const release = {RESIDUE_RESULT:"success", VERIFIED:"full", PLUGIN:"success", HOST:"success", ANALYSIS:"success", SERVICES:"success", DARWIN:"success"};
-  assert.equal(run("org-coupling", release), 0);
+  const release = {RESIDUE_RESULT:"success", VERIFIED:"full", CHANGES_RESULT:"success", PARALLEL_REQUIRED:"true", ISOLATED_REQUIRED:"true", PARALLEL:"success", ISOLATED:"success"};
+  assert.equal(run("check-gate", release), 0);
   for (const flag of flags) {
     const key = flag + "_RESULT";
     const required = {...gate, [flag + "_REQUIRED"]:"true"};
@@ -354,7 +348,7 @@ test("PR and release gates reject missing or unsuccessful required checks", () =
     assert.equal(run("pr-gate", {...gate, [flag + "_REQUIRED"]:""}), 1);
     for (const result of ["skipped", "failure", "cancelled", ""]) {
       assert.equal(run("pr-gate", {...required, [key]:result}), 1, flag);
-      if (flag in release) assert.equal(run("org-coupling", {...release, [flag]:result}), 1);
+      if (flag in release) assert.equal(run("check-gate", {...release, [flag]:result}), 1);
     }
   }
 });

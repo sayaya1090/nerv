@@ -42,14 +42,14 @@ class Selection(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch' && 'full'", block)
         self.assertIn("github.event_name == 'workflow_dispatch' || needs.changes.outputs.ui == 'true'", block)
         self.assertIn("verified: ${{ steps.verify.outputs.verified }}", block)
-        for gate in ("org-coupling", "pr-gate"):
+        for gate in ("check-gate", "pr-gate"):
             self.assertIn("plugin-residue", job(gate).split("steps:")[0])
             self.assertIn("needs.plugin-residue.outputs.verified", job(gate))
         for name in ("pr-ui-test", "console-smoke"):
             self.assertEqual(job(name).count("./gradlew assembleConsole"), 1)
             self.assertIn("name: residue-demo-${{ github.sha }}", job(name))
         self.assertIn("if: needs.changes.outputs.residue != 'none'", job("pr-ui-test"))
-        self.assertEqual(CI.count("python3 examples/ext-org-coupling/verify-residue.py"), 1)
+        self.assertEqual(CI.count("bash scripts/verify-plugin-residue.sh"), 1)
         for file in ("clients/web/ui/demo/ci-smoke.py", "clients/web/ui/test/package.json",
                      "examples/ext-org-coupling/verify.sh"):
             self.assertNotIn("residue", (ROOT / file).read_text())
@@ -84,7 +84,7 @@ class Selection(unittest.TestCase):
                 calls = []
                 if mode != "none":
                     result = bash("plugin-residue", {"MODE": mode, "REUSE_DEMO": str(reuse).lower()},
-                                  "id: verify", 'python3() { printf "%s\\n" "$*"; }')
+                                  "id: verify", 'bash() { printf "%s\\n" "$*"; }')
                     self.assertEqual(result.returncode, 0, result.stderr)
                     command, = result.stdout.splitlines()
                     def fake_run(step, *args, **kwargs):
@@ -120,19 +120,18 @@ class Selection(unittest.TestCase):
             self.assertEqual([json.loads(x)["exit"] for x in (Path(d)/"results.jsonl").read_text().splitlines()],
                              [124, 9])
         base = dict(GITHUB_EVENT_NAME="workflow_dispatch", CHANGES_RESULT="success", GO_REQUIRED="false", GO_RESULT="skipped",
-                    UI_REQUIRED="true", UI_RESULT="success", COUPLING_REQUIRED="false",
-                    COUPLING_RESULT="skipped", PLUGIN="success", HOST="success", ANALYSIS="success")
-        for key in ("PLUGIN", "HOST", "ANALYSIS", "DARWIN", "SERVICES"):
+                    UI_REQUIRED="true", UI_RESULT="success")
+        for key in ("PARALLEL", "ISOLATED"):
             base[key] = "success"
             base[key+"_REQUIRED"] = "true"
             base[key+"_RESULT"] = "success"
-        for gate, mode in [("pr-gate", "full"), ("pr-gate", "shell"), ("org-coupling", "full")]:
+        for gate, mode in [("pr-gate", "full"), ("pr-gate", "shell"), ("check-gate", "full")]:
             for result, receipt in [("success", mode), ("success", ""), ("success", "other"),
                                     ("failure", mode), ("skipped", ""), ("cancelled", ""), ("", "")]:
                 env = dict(base, RESIDUE_MODE=mode, RESIDUE_RESULT=result, VERIFIED=receipt)
                 self.assertEqual(bash(gate, env).returncode == 0, (result, receipt) == ("success", mode))
         self.assertNotEqual(bash("plugin-residue", {"MODE":"full", "REUSE_DEMO":"true"},
-                                 "id: verify", "python3() { return 9; }").returncode, 0)
+                                 "id: verify", "bash() { return 9; }").returncode, 0)
 
 
 if __name__ == "__main__":

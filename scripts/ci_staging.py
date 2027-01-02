@@ -9,10 +9,10 @@ import subprocess
 import urllib.parse
 from pathlib import Path
 
-SUITES = {"org-coupling-plugin", "org-coupling-host", "org-analysis-host",
-          "sdk-services", "darwin-sandbox"}
+from ci_checks import discover
+
 REQUIRED = {"console-smoke", "go-test-core", "go-test-app", "go-test",
-            "plugin-residue", "org-coupling"} | {s + " / verify" for s in SUITES}
+            "plugin-residue", "check-gate"} | {"check-" + n for n in discover()}
 COVERED = ("cmd", "internal/core", "internal/port", "internal/arch",
            "internal/adapter", "internal/app")
 
@@ -55,6 +55,10 @@ def proof(pr, repo, api, git, now, env):
         return
     rid = int(latest["id"])
     jobs = api(f"actions/runs/{rid}/attempts/1/jobs?per_page=100")["jobs"]
+    page = 1
+    while len(jobs) == page * 100:
+        page += 1
+        jobs.extend(api(f"actions/runs/{rid}/attempts/1/jobs?per_page=100&page={page}")["jobs"])
     for name in REQUIRED | {"staging-" + env()}:
         matching = [j for j in jobs if j["name"] == name]
         if len(matching) != 1:
@@ -81,7 +85,7 @@ def uncovered(packages):
     return " ".join(keep)
 
 
-def reuse(scope, suites):
+def reuse(scope):
     repo = os.environ["GITHUB_REPOSITORY"]
     pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
 
@@ -99,7 +103,7 @@ def reuse(scope, suites):
         print(f"Reused [staging](https://github.com/{repo}/actions/runs/{rid}) for {pr['head']['sha']}. "
               f"Additional Go packages: {packages or 'none'}.", file=out)
     return dict(scope, go=bool(packages), go_packages=packages, ui=False, residue="none",
-                staging_run=rid, **dict.fromkeys(suites, False))
+                staging_run=rid, selected=set())
 
 
 if __name__ == "__main__":

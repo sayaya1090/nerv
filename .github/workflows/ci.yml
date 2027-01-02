@@ -32,18 +32,16 @@ jobs:
     permissions:
       actions: read
       contents: read
-    if: github.event_name == 'pull_request'
     runs-on: [self-hosted, nerv-local]
     outputs:
       go: ${{ steps.filter.outputs.go }}
       go_packages: ${{ steps.filter.outputs.go_packages }}
       ui: ${{ steps.filter.outputs.ui }}
       ui_areas: ${{ steps.filter.outputs.ui_areas }}
-      plugin: ${{ steps.filter.outputs.plugin }}
-      host: ${{ steps.filter.outputs.host }}
-      analysis: ${{ steps.filter.outputs.analysis }}
-      services: ${{ steps.filter.outputs.services }}
-      darwin: ${{ steps.filter.outputs.darwin }}
+      parallel: ${{ steps.filter.outputs.parallel }}
+      parallel_required: ${{ steps.filter.outputs.parallel_required }}
+      isolated: ${{ steps.filter.outputs.isolated }}
+      isolated_required: ${{ steps.filter.outputs.isolated_required }}
       residue: ${{ steps.filter.outputs.residue }}
       docs_only: ${{ steps.filter.outputs.docs_only }}
     steps:
@@ -59,7 +57,9 @@ jobs:
         run: |
           git show HEAD:scripts/ci-restore-checkout.sh | bash -eo pipefail
       - name: Check staging proof policy
-        run: python3 scripts/test-ci-staging.py
+        run: |
+          python3 scripts/test-ci-staging.py
+          python3 scripts/test-ci-scope.py
       - name: Detect changed paths for PR verification
         id: filter
         env:
@@ -84,36 +84,45 @@ jobs:
           read -r -a packages <<< "$GO_PACKAGES"
           time go test -race -p 1 -parallel 1 -timeout 20m "${packages[@]}"
 
-  # Only selected jobs wait for heavy local builds and each other. The race WASI deadline is 2s.
-  org-coupling-plugin:
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.plugin == 'true')) }}
+  parallel:
     needs: [changes]
-    uses: ./.github/workflows/ci-org-coupling-plugin.yml
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.parallel_required == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.changes.outputs.parallel) }}
+    name: check-${{ matrix.check.name }}
+    runs-on: [self-hosted, nerv-local, macOS]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - *restore-full-checkout
+      - env:
+          SCRIPT: ${{ matrix.check.script }}
+        run: bash "$SCRIPT"
 
-  org-coupling-host:
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.host == 'true')) }}
-    needs: [changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke, sdk-services, darwin-sandbox, org-coupling-plugin]
-    uses: ./.github/workflows/ci-org-coupling-host.yml
-
-  org-analysis-host:
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.analysis == 'true')) }}
-    needs: [changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke, sdk-services, darwin-sandbox, org-coupling-plugin, org-coupling-host]
-    uses: ./.github/workflows/ci-org-analysis-host.yml
-
-  sdk-services:
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.services == 'true')) }}
-    needs: [changes]
-    uses: ./.github/workflows/ci-sdk-services.yml
-
-  darwin-sandbox:
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.darwin == 'true')) }}
-    needs: [changes]
-    uses: ./.github/workflows/ci-darwin-sandbox.yml
+  isolated:
+    needs: [changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke, parallel]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.isolated_required == 'true' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        check: ${{ fromJSON(needs.changes.outputs.isolated) }}
+    name: check-${{ matrix.check.name }}
+    runs-on: [self-hosted, nerv-local, macOS]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - *restore-full-checkout
+      - env:
+          SCRIPT: ${{ matrix.check.script }}
+        run: bash "$SCRIPT"
 
   plugin-residue:
     runs-on: [self-hosted, nerv-local]
     timeout-minutes: 25
-    needs: [changes, org-coupling-plugin, org-coupling-host, sdk-services, darwin-sandbox, org-analysis-host, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
+    needs: [changes, parallel, isolated, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke]
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.changes.result == 'success' && needs.changes.outputs.residue != 'none')) }}
     env:
       MODE: ${{ github.event_name == 'workflow_dispatch' && 'full' || needs.changes.outputs.residue }}
@@ -143,7 +152,7 @@ jobs:
             full:false) args=() ;;
             *) exit 1 ;;
           esac
-          python3 examples/ext-org-coupling/verify-residue.py "${args[@]}"
+          bash scripts/verify-plugin-residue.sh "${args[@]}"
       - name: Preserve results on failure
         if: always()
         uses: actions/upload-artifact@v4
@@ -152,23 +161,24 @@ jobs:
           path: dist/plugin-residue-*/report/
           if-no-files-found: error
 
-  org-coupling:
+  check-gate:
     if: ${{ always() && github.event_name == 'workflow_dispatch' }}
-    needs: [org-coupling-plugin, org-coupling-host, org-analysis-host, sdk-services, darwin-sandbox, plugin-residue]
+    needs: [changes, parallel, isolated, plugin-residue]
     runs-on: [self-hosted, nerv-local]
     steps:
       - name: Require all release checks
         env:
           RESIDUE_RESULT: ${{ needs.plugin-residue.result }}
           VERIFIED: ${{ needs.plugin-residue.outputs.verified }}
-          PLUGIN: ${{ needs.org-coupling-plugin.result }}
-          HOST: ${{ needs.org-coupling-host.result }}
-          ANALYSIS: ${{ needs.org-analysis-host.result }}
-          SERVICES: ${{ needs.sdk-services.result }}
-          DARWIN: ${{ needs.darwin-sandbox.result }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          PARALLEL: ${{ needs.parallel.result }}
+          ISOLATED: ${{ needs.isolated.result }}
+          PARALLEL_REQUIRED: ${{ needs.changes.outputs.parallel_required }}
+          ISOLATED_REQUIRED: ${{ needs.changes.outputs.isolated_required }}
         run: |
-          test "$RESIDUE_RESULT:$VERIFIED" = success:full || exit 1
-          test "$PLUGIN:$HOST:$ANALYSIS:$SERVICES:$DARWIN" = success:success:success:success:success
+          test "$CHANGES_RESULT:$RESIDUE_RESULT:$VERIFIED" = success:success:full || exit 1
+          case "$PARALLEL_REQUIRED:$PARALLEL" in true:success|false:skipped) ;; *) exit 1 ;; esac
+          case "$ISOLATED_REQUIRED:$ISOLATED" in true:success|false:skipped) ;; *) exit 1 ;; esac
 
   pr-ui-test:
     if: github.event_name == 'pull_request' && needs.changes.outputs.ui == 'true'
@@ -218,7 +228,7 @@ jobs:
 
   pr-gate:
     if: github.event_name == 'pull_request' && always()
-    needs: [changes, pr-go-test, pr-ui-test, org-coupling-plugin, org-coupling-host, org-analysis-host, sdk-services, darwin-sandbox, plugin-residue]
+    needs: [changes, pr-go-test, pr-ui-test, parallel, isolated, plugin-residue]
     runs-on: [self-hosted, nerv-local]
     steps:
       - name: Verify PR verification gate
@@ -231,16 +241,10 @@ jobs:
           GO_RESULT: ${{ needs.pr-go-test.result }}
           UI_REQUIRED: ${{ needs.changes.outputs.ui }}
           UI_RESULT: ${{ needs.pr-ui-test.result }}
-          PLUGIN_REQUIRED: ${{ needs.changes.outputs.plugin }}
-          PLUGIN_RESULT: ${{ needs.org-coupling-plugin.result }}
-          HOST_REQUIRED: ${{ needs.changes.outputs.host }}
-          HOST_RESULT: ${{ needs.org-coupling-host.result }}
-          ANALYSIS_REQUIRED: ${{ needs.changes.outputs.analysis }}
-          ANALYSIS_RESULT: ${{ needs.org-analysis-host.result }}
-          DARWIN_REQUIRED: ${{ needs.changes.outputs.darwin }}
-          DARWIN_RESULT: ${{ needs.darwin-sandbox.result }}
-          SERVICES_REQUIRED: ${{ needs.changes.outputs.services }}
-          SERVICES_RESULT: ${{ needs.sdk-services.result }}
+          PARALLEL_REQUIRED: ${{ needs.changes.outputs.parallel_required }}
+          PARALLEL_RESULT: ${{ needs.parallel.result }}
+          ISOLATED_REQUIRED: ${{ needs.changes.outputs.isolated_required }}
+          ISOLATED_RESULT: ${{ needs.isolated.result }}
         run: |
           test "$CHANGES_RESULT" = success || exit 1
           case "$RESIDUE_MODE:$RESIDUE_RESULT:$VERIFIED" in
@@ -255,11 +259,8 @@ jobs:
           }
           check pr-go-test "$GO_REQUIRED" "$GO_RESULT"
           check pr-ui-test "$UI_REQUIRED" "$UI_RESULT"
-          check org-coupling-plugin "$PLUGIN_REQUIRED" "$PLUGIN_RESULT"
-          check org-coupling-host "$HOST_REQUIRED" "$HOST_RESULT"
-          check org-analysis-host "$ANALYSIS_REQUIRED" "$ANALYSIS_RESULT"
-          check darwin-sandbox "$DARWIN_REQUIRED" "$DARWIN_RESULT"
-          check sdk-services "$SERVICES_REQUIRED" "$SERVICES_RESULT"
+          check parallel "$PARALLEL_REQUIRED" "$PARALLEL_RESULT"
+          check isolated "$ISOLATED_REQUIRED" "$ISOLATED_RESULT"
 
   go-test-core:
     if: github.event_name != 'pull_request'
@@ -292,8 +293,8 @@ jobs:
         run: echo "go-test-core and go-test-app passed"
 
   staging-receipt:
-    if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.stage == 'nerv-staging' && needs.console-smoke.result == 'success' && needs.console-smoke.outputs.fingerprint != '' && needs.org-coupling.result == 'success' && needs.go-test.result == 'success' }}
-    needs: [console-smoke, go-test, org-coupling]
+    if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.stage == 'nerv-staging' && needs.console-smoke.result == 'success' && needs.console-smoke.outputs.fingerprint != '' && needs.check-gate.result == 'success' && needs.go-test.result == 'success' }}
+    needs: [console-smoke, go-test, check-gate]
     runs-on: [self-hosted, nerv-local]
     name: staging-${{ needs.console-smoke.outputs.fingerprint }}
     steps:

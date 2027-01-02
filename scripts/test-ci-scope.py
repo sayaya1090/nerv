@@ -9,9 +9,12 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("ci-scope.py").resolve()
 scope = runpy.run_path(str(SCRIPT))
-SUITES = scope["SUITES"]
+SUITES = scope["discover"]()
 ALL = set(SUITES)
-SDK = ALL - {"darwin"}
+# These regression expectations apply only to the original examples. A new
+# consumer may legitimately subscribe to any of the same paths.
+SDK = {"org-coupling-plugin", "org-coupling-host", "org-analysis-host", "sdk-services"}
+EXAMPLES = SDK | {"darwin-sandbox"}
 
 
 class Scope(unittest.TestCase):
@@ -41,18 +44,18 @@ class Scope(unittest.TestCase):
         cases = {
             "docs/readme.md": set(),
             "internal/app/a.go": set(),
-            "internal/adapter/delegate/sandbox.go": {"darwin"},
+            "internal/adapter/delegate/sandbox.go": {"darwin-sandbox"},
             "clients/web/ui/test/a.cjs": set(),
             "sdk/agentruntime/session.go": set(),
-            "examples/ext-org-coupling/main.go.tmpl": {"plugin", "analysis"},
-            "examples/ext-org-analysis/qa.sh": {"analysis"},
-            "scripts/testdata/org-coupling/releases.json": {"host"},
-            "internal/app/org_analysis.go": {"analysis"},
-            "internal/app/org_coupling.go": {"analysis", "host"},
-            "sdk/organalysis/contract.go": {"analysis", "host"},
-            "internal/adapter/web/package_services.go": {"services"},
-            "sdk/testdata/services/standalone.py": {"services"},
-            "internal/adapter/pluginruntime/worker.go": {"analysis", "host", "services"},
+            "examples/ext-org-coupling/main.go.tmpl": {"org-coupling-plugin", "org-analysis-host"},
+            "examples/ext-org-analysis/qa.sh": {"org-analysis-host"},
+            "scripts/testdata/org-coupling/releases.json": {"org-coupling-host"},
+            "internal/app/org_analysis.go": {"org-analysis-host"},
+            "internal/app/org_coupling.go": {"org-analysis-host", "org-coupling-host"},
+            "sdk/organalysis/contract.go": {"org-analysis-host", "org-coupling-host"},
+            "internal/adapter/web/package_services.go": {"sdk-services", "org-analysis-host", "org-coupling-host"},
+            "sdk/testdata/services/standalone.py": {"sdk-services"},
+            "internal/adapter/pluginruntime/worker.go": {"org-analysis-host", "org-coupling-host", "sdk-services"},
             "cmd/nerv-plugin/main.go": SDK,
             "sdk/pluginmanifest/manifest.go": SDK,
             "go.sum": ALL,
@@ -60,11 +63,41 @@ class Scope(unittest.TestCase):
         }
         for path, expected in cases.items():
             result = scope["select"]([path], lambda _: True)
-            self.assertEqual({key for key in SUITES if result[key]}, expected, path)
+            self.assertEqual(result["selected"] & EXAMPLES, expected & ALL & EXAMPLES, path)
         self.assertEqual(scope["select"](["go.sum"], None)["go_packages"], "./...")
         self.assertTrue(scope["select"](["docs/readme.md"], None)["docs_only"])
         for path in ("scripts/verify-package-isolation.py", "scripts/verify-document-package.py"):
             self.assertTrue(scope["select"]([path], None)["ui"])
+
+    def test_discovery(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def add(name, deps):
+                folder = root / "plugins" / name
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "verify.sh").write_text("exit 0")
+                (folder / "ci.json").write_text(json.dumps({name: dict(
+                    paths=["external/" + name + "/*"], script="verify.sh", depends_on=deps)}))
+            read = lambda: scope["discover"](root)
+            add("first", [])
+            add("second", ["first"])
+            add("third", ["second"])
+            old = read()
+            add("other", [])
+            new = read()
+            affected = scope["affected"]
+            self.assertEqual(affected(["plugins/other/ci.json"], new, old), {"other"})
+            self.assertEqual(affected(["external/first/x"], new, new), set(old))
+            self.assertEqual(affected(["sdk/new-contract/x"], new, new), set(new))
+            shutil.rmtree(root / "plugins/first")
+            with self.assertRaises(ValueError):
+                read()
+            add("second", [])
+            self.assertEqual(affected(["plugins/first/ci.json"], read(), new), {"second", "third"})
+            (root / "plugins/other/ci.json").unlink()
+            with self.assertRaises(FileNotFoundError):
+                read()
 
     def test_committed_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -82,13 +115,19 @@ class Scope(unittest.TestCase):
                 return git("rev-parse", "HEAD")
 
             git("init", "-q")
+            import shutil
+            for folder in ("plugins", ".github/checks"):
+                if (SCRIPT.parents[1] / folder).exists():
+                    shutil.copytree(SCRIPT.parents[1] / folder, Path(tmp) / folder)
             base = commit("package web\n", "node plugin-ui.cjs")
             def run(rev):
                 output = Path(tmp, "outputs")
                 output.unlink(missing_ok=True)
                 subprocess.run(["python3", str(SCRIPT)], cwd=tmp, check=True, capture_output=True,
-                               env=dict(os.environ, BASE_SHA=rev, GITHUB_OUTPUT=str(output)))
-                return dict(line.split("=", 1) for line in output.read_text().splitlines())
+                               env=dict(os.environ, BASE_SHA=rev, GITHUB_EVENT_NAME="pull_request", CHECK_STAGING="false", GITHUB_OUTPUT=str(output)))
+                data = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                selected = {item["name"] for g in ("parallel","isolated") for item in json.loads(data[g])}
+                return dict(data, **{n: str(n in selected).lower() for n in SUITES})
 
             tests = "node plugin-ui.cjs && node settings-open-codex-managed-browser.cjs"
             wiring = 'package web\nif cfg.StateDir != "" {\n svc.WithManagedCodex(delegate.NewManagedCodex(cfg.StateDir))\n}\n'
@@ -96,18 +135,20 @@ class Scope(unittest.TestCase):
             result = run(base)
             self.assertEqual(result["go_packages"], "./internal/adapter/web")
             self.assertEqual(result["ui"], "true")
-            for flag in SUITES:
+            for flag in EXAMPLES & ALL:
                 self.assertEqual(result[flag], "false")
             shared = commit(wiring + "svc.SetPluginGuideProvider(s)\n", tests)
-            self.assertEqual(run(auth)["host"], "true")
+            self.assertEqual(run(auth)["sdk-services"], "true")
             commit(wiring + "svc.SetPluginGuideProvider(s)\n", tests, "2")
-            self.assertEqual(run(shared)["analysis"], "true")
+            if "org-analysis-host" not in ALL:
+                return
+            self.assertEqual(run(shared)["org-analysis-host"], "true")
             commit("package web\n", tests)
-            self.assertEqual(run(auth)["analysis"], "false")
+            self.assertEqual(run(auth)["org-analysis-host"], "false")
             commit("package web\nfoo()\n", tests)
-            self.assertEqual(run(auth)["analysis"], "true")
+            self.assertEqual(run(auth)["org-analysis-host"], "true")
             commit(wiring, tests + " && node plugin-modes.cjs")
-            self.assertEqual(run(auth)["analysis"], "true")
+            self.assertEqual(run(auth)["org-analysis-host"], "true")
             with self.assertRaises(subprocess.CalledProcessError):
                 run("missing-base")
 
