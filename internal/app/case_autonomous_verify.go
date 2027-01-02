@@ -537,11 +537,14 @@ func (s *Service) solveCaseBySteps(
 			}
 			if !waiting && hasChanges && incompleteReason == "" {
 				if e := s.checkReleaseEvidence(ctx, c, completionTurn{stepSeatID, stepSessID, workingSteps[i].StepID, committedCell}, stepTargetBranch); e != nil {
-					if errors.Is(e, errReleaseMoved) && releaseRetries[checkpoint.Step] < 2 {
+					if errors.Is(e, errReleaseMoved) {
 						saveErr := checkpoint.record(ctx, s, c, committedCell)
 						release()
 						if saveErr != nil {
 							return AutonomousSolveResult{}, saveErr
+						}
+						if releaseRetries[checkpoint.Step] >= 2 {
+							return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, "재통합 한도 도달. 후보 및 PR을 확인하세요. "+e.Error())
 						}
 						releaseRetries[checkpoint.Step]++
 						continue
@@ -560,6 +563,10 @@ func (s *Service) solveCaseBySteps(
 			}
 			if assessmentErr != nil {
 				release()
+				if errors.Is(assessmentErr, errReleaseMoved) && committedCell.ReleaseCheckout != nil && releaseRetries[checkpoint.Step] < 2 {
+					releaseRetries[checkpoint.Step]++
+					continue
+				}
 				if isPublicationBlock(assessmentErr) {
 					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, assessmentErr.Error())
 				}
@@ -591,6 +598,10 @@ func (s *Service) solveCaseBySteps(
 					releaseRetries[checkpoint.Step]++
 					continue
 				}
+				if integ.moved {
+					release()
+					return s.escalateAutonomousSolveFailure(ctx, c, stepSeat, stepSessID, totalMinutes, "재통합 한도 도달. 원격 이력과 후보를 확인한 뒤 재개하세요. "+integ.incompleteMsg)
+				}
 				if integ.incompleteMsg != "" {
 					release()
 					return s.incompleteCaseTurn(ctx, c, stepSeatID, stepSessID, workingSteps[i].StepID, totalMinutes, integ.incompleteMsg, out.Text)
@@ -607,7 +618,9 @@ func (s *Service) solveCaseBySteps(
 				lastMergeSHA = integ.mergeSHA
 				if integ.prURL != "" {
 					lastPRURL = integ.prURL
-					prHeadByRepo[stepSeat.RepoID] = integ.mergeSHA
+					if committedCell.ReleaseCheckout == nil {
+						prHeadByRepo[stepSeat.RepoID] = integ.mergeSHA
+					}
 				}
 			}
 		}

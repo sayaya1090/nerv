@@ -11,7 +11,9 @@ import (
 	"testing"
 
 	"github.com/sayaya1090/nerv/internal/adapter/cell"
+	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
+	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -38,7 +40,10 @@ func (p *releaseTestCells) RemoteRepoSlug(context.Context, string) (string, erro
 func (p *releaseTestCells) EnsureRemoteReleaseBranch(context.Context, string, string, string, string) (string, error) {
 	return p.tip, nil
 }
-func (p *releaseTestCells) FetchRemoteBranch(context.Context, string, string, string) (string, error) {
+func (p *releaseTestCells) FetchRemoteBranch(_ context.Context, _, branch, _ string) (string, error) {
+	if strings.HasPrefix(branch, "nerv/") {
+		return p.pushed, nil
+	}
 	if p.beforeFetch != nil {
 		p.beforeFetch()
 	}
@@ -52,6 +57,24 @@ func (p *releaseTestCells) PushWorkBranchFF(ctx context.Context, c port.Cell, b,
 	return p.PushWorkBranch(ctx, c, b, t)
 }
 
+type submissionRemote struct {
+	*fakeReleasePRConnector
+	creator *fakePRConnector
+	cells   *releaseTestCells
+}
+
+func (f *submissionRemote) AutoPR() bool          { return true }
+func (f *submissionRemote) PushAuthToken() string { return "" }
+func (f *submissionRemote) CreatePullRequest(ctx context.Context, r port.CreatePRRequest) (port.CreatedPR, error) {
+	return f.creator.CreatePullRequest(ctx, r)
+}
+func (f *submissionRemote) GetPullRequestDetail(ctx context.Context, n int) (port.GitHubPRDetail, error) {
+	return f.GetLivePullRequestSummary(ctx, n)
+}
+func (f *submissionRemote) GetLivePullRequestSummary(_ context.Context, n int) (port.GitHubPRDetail, error) {
+	return port.GitHubPRDetail{Number: n, HeadRepo: f.target, HeadRef: "nerv/case-resume", BaseRef: testDedicatedBranch, State: "open", HeadSHA: f.cells.pushed, BaseSHA: f.cells.tip}, nil
+}
+
 type releaseTestWorker struct {
 	timeoutThenReportDelegate
 	run func(context.Context, port.ExecuteRequest) error
@@ -62,7 +85,7 @@ func (d *releaseTestWorker) Execute(ctx context.Context, r port.ExecuteRequest) 
 }
 
 func TestReleaseSubmission(t *testing.T) {
-	for _, scenario := range []string{"clean", "conflict", "generated", "move", "lateMove", "interrupt", "unresolved"} {
+	for _, scenario := range []string{"1604-resume", "1604-advance", "1604-limit", "clean", "conflict", "generated", "move", "lateMove", "interrupt", "unresolved"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			worker := &releaseTestWorker{}
@@ -100,7 +123,7 @@ func TestReleaseSubmission(t *testing.T) {
 			}
 			s.cells = p
 			conn := &fakePRConnector{name: "gh", target: "org/repo", autoPR: true, allowPush: true}
-			s.WithConnectors(map[string]port.ExternalConnector{"gh": conn})
+			s.WithConnectors(map[string]port.ExternalConnector{"gh": &submissionRemote{&fakeReleasePRConnector{name: "gh", target: "org/repo", allowPush: true}, conn, p}})
 			c, e := s.OpenCase(ctx, "CASE-RESUME", "resume", zone.Secure, 45, 2)
 			if e != nil {
 				t.Fatal(e)
@@ -113,7 +136,14 @@ func TestReleaseSubmission(t *testing.T) {
 				t.Fatal(e)
 			}
 			k := caseCheckpoint{Step: "case_solve", Seat: "magi", Session: "old", Repo: "default", Branch: testDedicatedBranch}
-			if e = k.record(ctx, s, c, port.Cell{BaseSHA: base, HeadSHA: checkpoint}); e != nil {
+			ordinary := scenario == "1604-resume" || scenario == "1604-advance"
+			if ordinary {
+				p.pushed = checkpoint
+				data, _ := json.Marshal(caseflow.CasePullRequest{Number: 123, Connector: "gh", Repo: "org/repo", HeadBranch: casePRBranchName(c.ID), BaseBranch: testDedicatedBranch, HeadSHA: checkpoint, URL: "https://github.com/org/repo/pull/123"})
+				if _, e = s.store.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.CasePRLinked, CaseID: c.ID, Zone: c.Zone, Data: data}); e != nil {
+					t.Fatal(e)
+				}
+			} else if e = k.record(ctx, s, c, port.Cell{BaseSHA: base, HeadSHA: checkpoint}); e != nil {
 				t.Fatal(e)
 			}
 			if scenario == "lateMove" {
@@ -158,6 +188,14 @@ func TestReleaseSubmission(t *testing.T) {
 				if scenario == "generated" {
 					write(req.CellPath, "bundle", fmt.Sprintf("untested %d", calls))
 				}
+				if scenario == "1604-limit" {
+					p.tip = tip("move", fmt.Sprint(calls))
+				}
+				if scenario == "1604-advance" && calls == 1 {
+					git("checkout", "-b", "external", checkpoint)
+					p.pushed = tip("external.txt", "external")
+					git("checkout", "candidate")
+				}
 				if scenario == "move" && calls == 1 {
 					p.tip = tip("moved", "new")
 				}
@@ -165,6 +203,9 @@ func TestReleaseSubmission(t *testing.T) {
 			}
 			req := AutonomousSolveRequest{CaseID: c.ID, SeatID: "magi", SessionID: "resume", TargetBranch: testDedicatedBranch}
 			res, e := s.SolveCaseAutonomously(ctx, req)
+			if scenario == "1604-limit" && e != nil && strings.Contains(e.Error(), "재통합 한도") {
+				e = nil
+			}
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -181,6 +222,23 @@ func TestReleaseSubmission(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
+			}
+			if scenario == "1604-limit" {
+				if calls != 3 || p.pushed != "" || len(judge.calls) != 0 {
+					t.Fatalf("retry budget calls=%d result=%+v", calls, res)
+				}
+				return
+			}
+			if ordinary {
+				git("merge-base", "--is-ancestor", checkpoint, p.pushed)
+				git("merge-base", "--is-ancestor", p.tip, p.pushed)
+				if conn.lastReq.HeadBranch != "" || git("show", p.pushed+":bundle") != "v2 + draft" || len(judge.calls) == 0 {
+					t.Fatal(res)
+				}
+				if scenario == "1604-advance" && (calls != 2 || git("show", p.pushed+":external.txt") != "external") {
+					t.Fatal(calls, res)
+				}
+				return
 			}
 			if scenario == "generated" || scenario == "unresolved" {
 				if calls < 1 || p.pushed != "" || conn.lastReq.HeadBranch != "" || len(judge.calls) != 0 {

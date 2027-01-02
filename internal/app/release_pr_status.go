@@ -293,7 +293,7 @@ func lookupExpectedPRHeadSHA(req MergeReleasePRsRequest, pr delivery.ReleasePRSt
 
 // InspectReleasePRsWithCases inspects live PRs, optionally reusing preloaded cases.
 func (s *Service) InspectReleasePRsWithCases(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case) *delivery.ReleasePRReport {
-	return s.inspectReleasePRs(ctx, rel, preloaded, nil)
+	return s.inspectReleasePRs(ctx, rel, preloaded, nil, false)
 }
 
 // PRRefresh is only used for a display projection. Gate checks always rebuild
@@ -308,10 +308,10 @@ func (s *Service) RefreshReleasePRs(ctx context.Context, rel delivery.Release, r
 	if refresh.Connector == "" || len(refresh.Changes) == 0 {
 		return nil
 	}
-	return s.inspectReleasePRs(ctx, rel, nil, &refresh)
+	return s.inspectReleasePRs(ctx, rel, nil, &refresh, true)
 }
 
-func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case, refresh *PRRefresh) *delivery.ReleasePRReport {
+func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, preloaded map[string]*caseflow.Case, refresh *PRRefresh, liveGate bool) *delivery.ReleasePRReport {
 	if rel.PRForbidden() || len(rel.IncludedCases) == 0 && len(rel.PinnedPRs) == 0 {
 		return nil
 	}
@@ -525,7 +525,7 @@ func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, p
 			)
 			if live, ok := ops.(interface {
 				GetLivePullRequestSummary(context.Context, int) (port.GitHubPRDetail, error)
-			}); ok && refresh != nil {
+			}); ok && liveGate {
 				detail, err = live.GetLivePullRequestSummary(ctx, pr.Number)
 			} else if summaryOps, ok := ops.(interface {
 				GetPullRequestSummary(ctx context.Context, number int) (port.GitHubPRDetail, error)
@@ -546,7 +546,7 @@ func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, p
 				// A confirmed merge is terminal even if a lagging read replica says open.
 				return
 			}
-			if refresh != nil && detail.Number != pr.Number {
+			if liveGate && detail.Number != pr.Number {
 				st.Error = "PR 번호 확인 실패"
 				items[i] = st
 				return
@@ -591,7 +591,7 @@ func (s *Service) inspectReleasePRs(ctx context.Context, rel delivery.Release, p
 					var ciErr error
 					if live, ok := conn.(interface {
 						FetchLiveCommitCIStatus(context.Context, string) ([]delivery.CIWorkflowCheck, error)
-					}); ok && refresh != nil {
+					}); ok && liveGate {
 						checks, ciErr = live.FetchLiveCommitCIStatus(ctx, st.HeadSHA)
 					} else {
 						checks, ciErr = ciProv.FetchCommitCIStatus(ctx, st.HeadSHA, nil)

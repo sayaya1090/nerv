@@ -87,6 +87,22 @@ func (s *Service) resolveCasePRConflict(ctx context.Context, caseID, releaseID s
 	if err != nil {
 		return ResolveCasePRConflictResult{}, err
 	}
+	unlock, err := s.lockBranches(ctx, branchKey(latestPR.Repo, latestPR.HeadBranch))
+	if err != nil {
+		return ResolveCasePRConflictResult{}, err
+	}
+	defer unlock()
+	c, err = s.LoadCase(ctx, caseID)
+	if err != nil {
+		return ResolveCasePRConflictResult{}, err
+	}
+	fresh, err := s.confirmConflictPR(ctx, c, repoID)
+	if err != nil {
+		return ResolveCasePRConflictResult{}, err
+	}
+	if fresh.Number != latestPR.Number || fresh.Connector != latestPR.Connector || fresh.Repo != latestPR.Repo || fresh.HeadBranch != latestPR.HeadBranch || fresh.BaseBranch != latestPR.BaseBranch || fresh.HeadSHA != latestPR.HeadSHA {
+		return ResolveCasePRConflictResult{}, fmt.Errorf("PR #%d 대상 변경 %s -> %s. 재검증 필요", latestPR.Number, latestPR.HeadSHA, fresh.HeadSHA)
+	}
 	headBranch := latestPR.HeadBranch
 	r, err := s.caseRelease(ctx, c)
 	if err != nil {
@@ -94,7 +110,7 @@ func (s *Service) resolveCasePRConflict(ctx context.Context, caseID, releaseID s
 	}
 	if selected != nil && (releaseID != r.ReleaseID || selected.Number != latestPR.Number ||
 		selected.Connector != "" && selected.Connector != latestPR.Connector ||
-		selected.HeadSHA != "" && selected.HeadSHA != latestPR.HeadSHA ||
+		selected.ReintegrationReason == "" && selected.HeadSHA != "" && selected.HeadSHA != latestPR.HeadSHA ||
 		selected.BaseBranch != "" && selected.BaseBranch != latestPR.BaseBranch ||
 		latestPR.Repo != "" && !strings.EqualFold(selected.Repo, latestPR.Repo) ||
 		selected.HeadBranch != "" && selected.HeadBranch != headBranch) {
@@ -110,6 +126,13 @@ func (s *Service) resolveCasePRConflict(ctx context.Context, caseID, releaseID s
 		}
 	} else {
 		baseBranch = strings.TrimSpace(latestPR.BaseBranch)
+	}
+	if selected != nil && selected.ReintegrationReason != "" {
+		if r.EffectiveReleaseBranch() == "" || headBranch != casePRBranchName(c.ID) || !isHexCommitSHA(latestPR.HeadSHA) {
+			return ResolveCasePRConflictResult{}, errors.New("일반 케이스 릴리즈 PR 연결을 확인하세요")
+		}
+		// Empty conflict refs select the normal release workspace and evidence gate.
+		return ResolveCasePRConflictResult{CaseID: c.ID, PRNumber: latestPR.Number, SeatID: seatID, BaseBranch: baseBranch, Status: "needs_agent", Message: "최신 후보와 PR 재통합 및 재검증", SolvePrompt: "기존 PR과 체크포인트를 보존하고 최신 후보에 재통합한 뒤 새 제출본에서 필수 검사를 모두 실행하세요. " + selected.ReintegrationReason}, nil
 	}
 	token := s.resolvePRPushToken(ctx, c.WorkspaceID, repoID, latestPR.Connector)
 
@@ -744,7 +767,11 @@ func (s *Service) selectConflictResolutionPR(ctx context.Context, c *caseflow.Ca
 				detail port.GitHubPRDetail
 				err    error
 			)
-			if summaryOps, hasSummary := ops.(interface {
+			if reader, ok := ops.(interface {
+				GetLivePullRequestSummary(context.Context, int) (port.GitHubPRDetail, error)
+			}); ok {
+				detail, err = reader.GetLivePullRequestSummary(ctx, pr.Number)
+			} else if summaryOps, hasSummary := ops.(interface {
 				GetPullRequestSummary(ctx context.Context, number int) (port.GitHubPRDetail, error)
 			}); hasSummary {
 				detail, err = summaryOps.GetPullRequestSummary(ctx, pr.Number)

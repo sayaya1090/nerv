@@ -434,15 +434,15 @@ func (s *Service) recoverReadbackMerge(ctx context.Context, release string, pr d
 		return
 	}
 	c, events, err := s.LoadCaseWithEvents(ctx, pr.CaseID)
-	if err != nil || c.State != caseflow.Coordinating {
+	if err != nil || len(events) == 0 || c.TargetReleaseID != "" && c.TargetReleaseID != release {
 		return
 	}
 	l := pendingPostMerge(events)
-	if l == nil || l.Check.Release != release || l.Number != pr.Number || l.Connector != pr.Connector || l.Repo != pr.Repo || l.HeadSHA != pr.HeadSHA || l.HeadBranch != pr.HeadBranch || l.BaseBranch != pr.BaseBranch {
+	if l != nil && (c.State != caseflow.Coordinating || l.Check.Release != release || l.Number != pr.Number || l.Connector != pr.Connector || l.Repo != pr.Repo || l.HeadSHA != pr.HeadSHA || l.HeadBranch != pr.HeadBranch || l.BaseBranch != pr.BaseBranch) {
 		return
 	}
 	for _, linked := range c.PullRequests {
-		if linked.Number == pr.Number && linked.Connector == pr.Connector && linked.Repo == pr.Repo && linked.HeadSHA == pr.HeadSHA && linked.MergeSHA == "" {
+		if linked.Number == pr.Number && linked.Connector == pr.Connector && linked.Repo == pr.Repo && isHexCommitSHA(pr.HeadSHA) && linked.HeadSHA == pr.HeadSHA && linked.HeadBranch == pr.HeadBranch && linked.BaseBranch == pr.BaseBranch && linked.MergeSHA == "" {
 			linked.MergeSHA = pr.MergeSHA
 			data, _ := json.Marshal(linked)
 			_ = s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, ledger.Event{Type: ledger.CasePRLinked, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "merge_recovery"}, Data: data})

@@ -31,7 +31,11 @@ func (s *Service) assessForDelivery(ctx context.Context, c *caseflow.Case, seat 
 const publicationBlocked = "PR 게시 보류: "
 
 func publicationMismatch(field string, want, got any, action string) error {
-	return fmt.Errorf("%s%s 기대=%v 실제=%v. %s", publicationBlocked, field, want, got, action)
+	msg := fmt.Sprintf("%s%s 기대=%v 실제=%v. %s", publicationBlocked, field, want, got, action)
+	if (field == "remote_head" || field == "candidate") && isHexCommitSHA(fmt.Sprint(got)) && action == repairHeadAction {
+		return fmt.Errorf("%s: %w", msg, errReleaseMoved)
+	}
+	return fmt.Errorf("%s", msg)
 }
 func isPublicationBlock(err error) bool {
 	return err != nil && strings.HasPrefix(err.Error(), publicationBlocked)
@@ -215,7 +219,11 @@ func (s *Service) preflightPublication(ctx context.Context, c *caseflow.Case, se
 			}
 			reviewed = reviewed || reviewedPeerTransition(receipt, link.Number, link.HeadSHA, live.HeadSHA)
 		}
-		if live.HeadSHA != link.HeadSHA && !reviewed {
+		// A later fast-forward is admissible only after the new assignment
+		// has actually incorporated it. Peer receipts keep their own gate.
+		restored := len(peers) == 0 && w.ReleaseCheckout != nil && w.ReleaseCheckout.PRHead == live.HeadSHA &&
+			s.peerAncestor(ctx, w.RepoID, link.HeadSHA, live.HeadSHA) && s.peerAncestor(ctx, w.RepoID, live.HeadSHA, w.HeadSHA)
+		if live.HeadSHA != link.HeadSHA && !reviewed && !restored {
 			return nil, publicationMismatch("remote_head", link.HeadSHA, live.HeadSHA, repairHeadAction)
 		}
 		if target.number != 0 {
