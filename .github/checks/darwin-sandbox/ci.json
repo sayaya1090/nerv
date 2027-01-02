@@ -1,0 +1,10 @@
+{
+  "darwin-sandbox": {
+    "paths": [
+      "internal/adapter/delegate/sandbox*.go",
+      "internal/adapter/web/server_test.go",
+      "internal/adapter/web/*gateway*.go"
+    ],
+    "script": "darwin-sandbox.sh"
+  }
+}

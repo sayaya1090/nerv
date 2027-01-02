@@ -93,7 +93,7 @@ sh verify.sh plugin "$out/1.0.0" 1.0.0
 
 ### 검증 환경과 제한
 
-CI는 단독 빌드(org-coupling-plugin), 서명 고정본(org-coupling-host), 두 제공자 통합(org-analysis-host)을 순서대로 실행한다. 계약·실행기·플러그인 관련 변경과 릴리즈 검증에서 세 작업 중 하나라도 실패하거나 빠지면 org-coupling이 실패한다.
+PR 검사는 [플러그인별 CI 선언](../../plugins/README.md)으로 선택한다. 결합도 단독 빌드가 영향을 받으면 조직 분석 통합 검사도 수행한다. WASI 시간 제한에 영향을 주는 빌드 경합을 줄이기 위해 호스트 검사는 빌드가 끝난 뒤 한 번에 하나씩 실행한다. 필수 검사 누락이나 실패는 pr-gate에서 차단한다. 릴리즈에서 ci를 수동 실행하면 전체 검사를 수행하고 check-gate가 결과를 확인한다.
 
 고정본 검증은 기존 self-hosted, nerv-local, macOS 레이블을 모두 갖춘 러너를 대상으로 한다. 해당 계정이 /private/tmp/nerv-tmp-<uid> 아래에 격리 디렉터리를 생성할 수 있어야 한다. TestDarwinShortTempSeatbelt와 웹 게이트웨이 회귀의 실제 통과 로그를 요구한다. 레이블만으로 권한을 판정하지 않는다.
 

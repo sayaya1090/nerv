@@ -1,0 +1,43 @@
+{
+  "org-coupling-plugin": {
+    "paths": [
+      "sdk/plugin/*",
+      "sdk/pluginbundle/*",
+      "sdk/pluginmanifest/*",
+      "sdk/assets.go",
+      "sdk/example/*",
+      "cmd/nerv-plugin/*",
+      "examples/ext-org-coupling/*"
+    ],
+    "script": "org-coupling-plugin.sh"
+  },
+  "org-coupling-host": {
+    "paths": [
+      "sdk/plugin/*",
+      "sdk/pluginbundle/*",
+      "sdk/pluginmanifest/*",
+      "sdk/assets.go",
+      "sdk/example/*",
+      "cmd/nerv-plugin/*",
+      "internal/adapter/pluginruntime/*",
+      "cmd/nerv-web/external_plugins.go",
+      "internal/adapter/web/external_package*.go",
+      "internal/adapter/web/package*.go",
+      "internal/adapter/web/plugin_versions.go",
+      "internal/adapter/web/feature_settings.go",
+      "internal/adapter/web/workspaces.go",
+      "internal/adapter/web/server.go",
+      "internal/app/org_coupling*.go",
+      "internal/app/org_proposals.go",
+      "internal/app/connectors.go",
+      "internal/adapter/web/org_coupling*.go",
+      "internal/adapter/web/org_proposals.go",
+      "sdk/organalysis/*",
+      "scripts/testdata/org-coupling/*",
+      "scripts/verify-org-coupling.sh",
+      "scripts/check-coupling-absent.py"
+    ],
+    "script": "org-coupling-host.sh",
+    "serial": true
+  }
+}

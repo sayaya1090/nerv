@@ -210,21 +210,26 @@ test("CI checks assets before assembly and shares only the Chromium demo smoke",
     assert.equal(job.includes("assembleConsole -PciPostBuildChecks"), job !== pages);
     assert.equal(job.match(/python3 demo\/ci-smoke\.py/g)?.length, 1);
     assert.match(job, /node demo\/build-demo\.mjs[\s\S]*python3 demo\/ci-smoke\.py/);
-    assert.equal(job.includes("npm run test:e2e"), job !== pages);
+    assert.equal(job.includes("npm run test:e2e") || job.includes("scripts/ci-e2e.py"), job !== pages);
   }
   assert.match(pages, /if: \$\{\{ inputs\.run_smoke == true \}\}\s+run: python3 demo\/ci-smoke\.py/);
 });
 
+const rootDir = path.resolve(__dirname, "../../../..");
+const workflow = name => fs.readFileSync(path.join(rootDir, ".github/workflows/" + name + ".yml"), "utf8");
+const readScript = pathName => fs.readFileSync(path.join(rootDir, pathName), "utf8");
+const ciJob = name => workflow("ci").split("\n  " + name + ":\n")[1].split(/\n  \S/)[0];
+
 test("all CI jobs restore a reused checkout and isolate the source-free host", t => {
   const ci = fs.readFileSync(path.resolve(__dirname, "../../../../.github/workflows/ci.yml"), "utf8");
   const job = name => ci.split("\n  " + name + ":\n")[1].split(/\n  \S/)[0];
-  const host = job("org-coupling-host");
-  const analysis = job("org-analysis-host");
+  const host = readScript("plugins/org-coupling/org-coupling-host.sh");
+  const analysis = readScript("plugins/org-analysis/org-analysis-host.sh");
   assert.ok(analysis.includes("script=examples/ext-org-coupling/verify.sh"));
   const verify = fs.readFileSync(path.resolve(__dirname, "../../../../examples/ext-org-coupling/verify.sh"), "utf8");
   assert.ok(verify.split("\n  integration)")[1].includes('sh "$src/../ext-org-analysis/qa.sh" "$COUPLING_RELEASES"'));
   const jobs = ["changes", "pr-go-test", "pr-ui-test", "go-test-core", "go-test-app",
-    "console-smoke", "plugin-residue", "org-coupling-plugin", "org-coupling-host", "org-analysis-host"];
+    "console-smoke", "plugin-residue", "parallel", "isolated"];
   assert.equal(ci.match(/uses: actions\/checkout@v4/g).length, jobs.length);
   for (const name of jobs) {
     const body = job(name);
@@ -237,12 +242,14 @@ test("all CI jobs restore a reused checkout and isolate the source-free host", t
     .split("\n      - ")[0].replace(/^          /gm, "");
   // The UI jobs default to clients/web/ui, even when sparse checkout hid it.
   assert.match(job("changes"), /&restore-full-checkout\n        name: .*\n        working-directory: \.\n/);
-  const restore = block(job("changes"), "&restore-full-checkout");
-  const isolate = block(host, "Start clean core").split("go build")[0];
+  const restore = fs.readFileSync(path.join(rootDir, "scripts/ci-restore-checkout.sh"), "utf8");
+  assert.ok(job("changes").includes("git show HEAD:scripts/ci-restore-checkout.sh"));
+  const isolate = host.split("go build")[0];
   assert.match(isolate, /cd "\$out\/src"/);
   assert.match(analysis, /sh "\$script" integration/);
-  assert.ok(analysis.includes('sh sdk/verify-services.sh "$out/services"'));
-  assert.ok(!job("org-coupling-plugin").includes("sdk/verify-services.sh"));
+  assert.ok(!analysis.includes("sdk/verify-services.sh"));
+  assert.ok(readScript(".github/checks/sdk-services/sdk-services.sh").includes("sh sdk/verify-services.sh"));
+  assert.ok(!readScript("plugins/org-coupling/org-coupling-plugin.sh").includes("sdk/verify-services.sh"));
 
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "org-checkout-"));
   t.after(() => fs.rmSync(temp, {recursive: true, force: true}));
@@ -290,96 +297,59 @@ test("all CI jobs restore a reused checkout and isolate the source-free host", t
   }
 });
 
-test("coupling lifecycle waits for builds and browser checks on PR and release", () => {
-  const ci = fs.readFileSync(path.resolve(__dirname, "../../../../.github/workflows/ci.yml"), "utf8");
-  const host = ci.split("\n  org-coupling-host:\n")[1].split(/\n  \S/)[0];
-  const needs = host.match(/needs: \[([^\]]+)\]/)[1].split(/,\s*/);
-  for (const job of ["changes", "org-coupling-plugin", "pr-go-test", "pr-ui-test",
-                     "go-test-core", "go-test-app", "console-smoke"]) {
-    assert.ok(needs.includes(job), "host must wait for " + job);
+test("selected WASI checks wait for builds and run in sequence even with skipped siblings", () => {
+  assert.match(ciJob("isolated"), /needs: \[changes, pr-go-test, pr-ui-test, go-test-core, go-test-app, console-smoke, parallel\]/);
+  assert.match(ciJob("isolated"), /max-parallel: 1/);
+  for (const group of ["parallel", "isolated"]) {
+    const call = ciJob(group);
+    assert.match(call, /!cancelled\(\).*needs\.changes\.result == 'success'/);
+    assert.ok(call.includes("needs.changes.outputs." + group + "_required == 'true'"));
+    assert.ok(call.includes("fromJSON(needs.changes.outputs." + group + ")"));
+    for (const gate of ["pr-gate", "check-gate"])
+      assert.ok(ciJob(gate).includes("needs." + group + ".result"));
   }
-  assert.match(host, /!cancelled\(\).*workflow_dispatch.*needs\.changes\.outputs\.coupling/);
+  const host = readScript("plugins/org-coupling/org-coupling-host.sh");
   for (const cmd of ["nerv", "nerv-web"]) {
     assert.ok(host.includes(`go build -o "$out/${cmd}" ./cmd/${cmd}\n`));
   }
-  assert.ok(host.includes("runs-on: [self-hosted, nerv-local, macOS]"));
-  assert.match(host, /test "\$\(uname -s\)" = Darwin[\s\S]*command -v sandbox-exec\n[\s\S]*go test -race[^\n]*TestDarwinShortTempSeatbelt/);
-  assert.ok(host.includes("TestDarwinShortTempSeatbelt"));
-  assert.ok(host.includes("TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway"));
+  assert.ok(ciJob("isolated").includes("runs-on: [self-hosted, nerv-local, macOS]"));
+  const sandbox = readScript(".github/checks/darwin-sandbox/darwin-sandbox.sh");
+  assert.match(sandbox, /test "\$\(uname -s\)" = Darwin[\s\S]*command -v sandbox-exec\n[\s\S]*go test -race[^\n]*TestDarwinShortTempSeatbelt/);
+  assert.ok(sandbox.includes("TestDarwinShortTempSeatbelt"));
+  assert.ok(sandbox.includes("TestReviewRound11_LiveStreamOutputClosedCaseCASExternalSandboxVerifierHistoryAndSubpathGateway"));
   assert.match(host, /scripts\/check-coupling-absent\.py[\s\S]*scripts\/verify-org-coupling\.sh/);
 });
 
-test("PR filter and gate preserve changed packages and reject missing required jobs", t => {
-  const root = path.resolve(__dirname, "../../../..");
-  const ci = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
-  const jobName = ci.includes("\n  org-analysis-host:\n") ? "org-analysis-host" : "org-coupling";
-  const integration = ci.split("\n  " + jobName + ":\n")[1].split(/\n  \S/)[0];
-  const expected = ["changes", "pr-go-test", "pr-ui-test", "go-test-core", "go-test-app", "console-smoke"];
-  if (jobName === "org-analysis-host") expected.splice(1, 0, "org-coupling-host");
-  assert.ok(integration.includes("needs: [" + expected.join(", ") + "]"));
-  assert.match(integration, /!cancelled\(\).*workflow_dispatch.*outputs\.coupling/);
-  const run = (job, env, stub = "") => {
-    if (job === "org-coupling") env = {RESIDUE_RESULT:"success", VERIFIED:"full", ...env};
-    const section = ci.split("\n  " + job + ":\n")[1].split(/\n  \S/)[0];
-    const step = job === "changes" ? section.split("id: filter\n")[1] : section;
-    const body = step.split("run: |\n")[1].split("\n      - ")[0];
-    return spawnSync("bash", ["-e", "-c", stub + "\n" + body.replace(/^          /gm, "")],
-      {cwd: root, encoding: "utf8", env: {...process.env, ...env}});
+test("PR scopes preserve Go/UI and distinguish shared files from unrelated settings changes", () => {
+  assert.ok(ciJob("changes").includes("python3 scripts/ci-scope.py"));
+  const scopeTest = spawnSync("python3", ["scripts/test-ci-scope.py"], {cwd: rootDir, encoding: "utf8"});
+  assert.equal(scopeTest.status, 0, scopeTest.stderr);
+});
+
+test("PR and release gates reject missing or unsuccessful required checks", () => {
+  const run = (job, env) => {
+    const body = ciJob(job).split("        run: ")[1].replace(/^\|\n/, "");
+    return spawnSync("bash", ["-e", "-c", body], {env, encoding:"utf8"}).status;
   };
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-filter-"));
-  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
-  const GITHUB_OUTPUT = path.join(dir, "output");
-  for (const [FILES, packages, ui, coupling = false, residue = coupling ? "full" : "none"] of [
-    ["docs/readme.md", "", false],
-    ["go.sum", "./...", false, false, "full"],
-    ["internal/app/a.go\ninternal/app/b.go\ninternal/adapter/web/a.go", "./internal/app ./internal/adapter/web", false],
-    ["clients/web/ui/test/a.cjs", "", true],
-    ["scripts/verify-package-isolation.py", "", true, false, "full"],
-    [".github/workflows/ci.yml", "", true, true],
-    ["examples/ext-org-coupling/main.go.tmpl", "", false, true],
-    ["examples/ext-org-coupling/ui.js", "", false, true],
-    ["examples/ext-org-analysis/main.go.tmpl", "", false, true],
-    ["examples/ext-org-analysis/ui.js", "", false, true],
-    ["examples/ext-org-analysis/qa.sh", "", false, true],
-    ["examples/ext-org-coupling/verify.sh", "", false, true],
-    ["internal/adapter/web/org_coupling_integration_test.go", "./internal/adapter/web", false, true],
-    ["internal/app/org_impact.go", "./internal/app", false, true],
-    ["internal/app/connectors.go", "./internal/app", false, true],
-    ["internal/adapter/web/package_services.go", "./internal/adapter/web", false, true],
-    ["sdk/testdata/services/standalone.py", "", false, true],
-    ["internal/adapter/web/org_analysis.go", "./internal/adapter/web", false, true],
-    ["sdk/organalysis/contract.go", "./sdk/organalysis", false, true],
-    ["scripts/verify-org-coupling.sh", "", false, true],
-    ["scripts/check-coupling-absent.py", "", false, true],
-    ["scripts/testdata/org-coupling/releases.json", "", false, true],
-    ["sdk/pluginmanifest/manifest.go", "./sdk/pluginmanifest", false, true],
-    ["internal/adapter/pluginruntime/worker.go", "./internal/adapter/pluginruntime", false, true],
-    ["internal/app/org_coupling.go", "./internal/app", false, true],
-    ["internal/adapter/web/org_coupling_plugin.go\ndocs/readme.md", "./internal/adapter/web", false, true],
-  ]) {
-    fs.writeFileSync(GITHUB_OUTPUT, "");
-    const result = run("changes", {FILES, GITHUB_OUTPUT}, 'git() { echo "$FILES"; }');
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(fs.readFileSync(GITHUB_OUTPUT, "utf8"),
-      `go=${!!packages}\ngo_packages=${packages}\nui=${ui}\ncoupling=${coupling}\nresidue=${residue}\ndocs_only=${!packages && !ui && !coupling}\n`);
+  const flags = ["GO", "UI", "PARALLEL", "ISOLATED"];
+  const gate = {RESIDUE_MODE:"none", RESIDUE_RESULT:"skipped", VERIFIED:"", CHANGES_RESULT:"success"};
+  for (const flag of flags) {
+    gate[flag + "_REQUIRED"] = "false";
+    gate[flag + "_RESULT"] = "skipped";
   }
-  assert.notEqual(run("changes", {GITHUB_OUTPUT}, "git() { return 1; }").status, 0);
-  assert.equal(run("org-coupling", {ANALYSIS:"success", PLUGIN:"success", HOST:"success"}).status, 0);
-  for (const result of ["skipped", "cancelled", "failure", ""]) {
-    assert.equal(run("org-coupling", {ANALYSIS:result, PLUGIN:"success", HOST:"success"}).status, 1);
-    assert.equal(run("org-coupling", {ANALYSIS:"success", PLUGIN:result, HOST:"success"}).status, 1);
-    assert.equal(run("org-coupling", {ANALYSIS:"success", PLUGIN:"success", HOST:result}).status, 1);
-  }
-  const gate = {CHANGES_RESULT:"success", GO_REQUIRED:"true", UI_REQUIRED:"false", GO_RESULT:"success", UI_RESULT:"skipped",
-    RESIDUE_MODE:"none", RESIDUE_RESULT:"skipped", VERIFIED:"", COUPLING_REQUIRED:"false", COUPLING_RESULT:"skipped"};
-  assert.equal(run("pr-gate", gate).status, 0);
-  const plugin = {...gate, RESIDUE_MODE:"full", RESIDUE_RESULT:"success", VERIFIED:"full", GO_REQUIRED:"false", GO_RESULT:"skipped", COUPLING_REQUIRED:"true"};
-  assert.equal(run("pr-gate", {...plugin, COUPLING_RESULT:"success"}).status, 0);
-  for (const COUPLING_RESULT of ["skipped", "failure", "cancelled", ""]) {
-    assert.equal(run("pr-gate", {...plugin, COUPLING_RESULT}).status, 1);
-  }
-  for (const invalid of [{GO_RESULT:"skipped"}, {UI_REQUIRED:"true"}, {GO_RESULT:"failure"}, {CHANGES_RESULT:"failure"}]) {
-    assert.equal(run("pr-gate", {...gate, ...invalid}).status, 1);
+  assert.equal(run("pr-gate", gate), 0);
+  assert.equal(run("pr-gate", {...gate, CHANGES_RESULT:"failure"}), 1);
+  const release = {RESIDUE_RESULT:"success", VERIFIED:"full", CHANGES_RESULT:"success", PARALLEL_REQUIRED:"true", ISOLATED_REQUIRED:"true", PARALLEL:"success", ISOLATED:"success"};
+  assert.equal(run("check-gate", release), 0);
+  for (const flag of flags) {
+    const key = flag + "_RESULT";
+    const required = {...gate, [flag + "_REQUIRED"]:"true"};
+    assert.equal(run("pr-gate", {...required, [key]:"success"}), 0);
+    assert.equal(run("pr-gate", {...gate, [flag + "_REQUIRED"]:""}), 1);
+    for (const result of ["skipped", "failure", "cancelled", ""]) {
+      assert.equal(run("pr-gate", {...required, [key]:result}), 1, flag);
+      if (flag in release) assert.equal(run("check-gate", {...release, [flag]:result}), 1);
+    }
   }
 });
 

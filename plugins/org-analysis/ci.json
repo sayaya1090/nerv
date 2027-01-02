@@ -1,0 +1,34 @@
+{
+  "org-analysis-host": {
+    "paths": [
+      "internal/adapter/pluginruntime/*",
+      "cmd/nerv-web/external_plugins.go",
+      "internal/adapter/web/external_package*.go",
+      "internal/adapter/web/package*.go",
+      "internal/adapter/web/plugin_versions.go",
+      "internal/adapter/web/feature_settings.go",
+      "internal/adapter/web/workspaces.go",
+      "internal/adapter/web/server.go",
+      "internal/app/org_coupling*.go",
+      "internal/app/org_proposals.go",
+      "internal/app/connectors.go",
+      "internal/adapter/web/org_coupling*.go",
+      "internal/adapter/web/org_proposals.go",
+      "sdk/organalysis/*",
+      "examples/ext-org-analysis/*",
+      "internal/app/org_analysis*.go",
+      "internal/app/org_impact*.go",
+      "internal/app/testdata/analysis/*",
+      "internal/adapter/web/org_impact*.go",
+      "internal/adapter/web/org_analysis*.go",
+      "clients/web/ui/test/package-lock.json",
+      "clients/web/ui/demo/ci-smoke.py",
+      "clients/web/ui/test/package.json"
+    ],
+    "script": "org-analysis-host.sh",
+    "serial": true,
+    "depends_on": [
+      "org-coupling-plugin"
+    ]
+  }
+}

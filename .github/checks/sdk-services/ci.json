@@ -1,0 +1,24 @@
+{
+  "sdk-services": {
+    "paths": [
+      "sdk/plugin/*",
+      "sdk/pluginbundle/*",
+      "sdk/pluginmanifest/*",
+      "sdk/assets.go",
+      "sdk/example/*",
+      "cmd/nerv-plugin/*",
+      "internal/adapter/pluginruntime/*",
+      "cmd/nerv-web/external_plugins.go",
+      "internal/adapter/web/external_package*.go",
+      "internal/adapter/web/package*.go",
+      "internal/adapter/web/plugin_versions.go",
+      "internal/adapter/web/feature_settings.go",
+      "internal/adapter/web/workspaces.go",
+      "internal/adapter/web/server.go",
+      "sdk/testdata/services/*",
+      "sdk/verify-services.sh",
+      "internal/adapter/web/package_service*.go"
+    ],
+    "script": "sdk-services.sh"
+  }
+}
