@@ -183,6 +183,54 @@ func (s *Service) openPeerCheckpoint(ctx context.Context, c *caseflow.Case, seat
 		}
 		head, number = link.HeadSHA, link.Number
 	}
+	if head != "" || len(current.PullRequests) == 0 {
+		return head, nil
+	}
+	return s.openCaseCheckpoint(ctx, current, seat, r)
+}
+
+// A case may outlive its last checkpoint. Resolve the recorded PR by identity,
+// then fetch its exact branch before using any new commit as a merge parent.
+func (s *Service) openCaseCheckpoint(ctx context.Context, c *caseflow.Case, seat archetype.Seat, r delivery.Release) (string, error) {
+	conn, creator, ok := s.findPRConnectorForRepo(ctx, c.WorkspaceID, seat.RepoID)
+	if !ok || conn.Zone() != c.Zone || (r.Deployment.Connector != "" && len(r.Deployment.Candidates) == 0 && conn.Name() != r.Deployment.Connector) {
+		return "", publicationMismatch("connector", r.Deployment.Connector, "게시 권한 또는 대상 변경", repairLinkAction)
+	}
+	var head string
+	branch := casePRBranchName(c.ID)
+	for _, link := range c.PullRequests {
+		if link.MergeSHA != "" || (len(c.PullRequests) > 1 && link.Connector != conn.Name() && !strings.EqualFold(link.Repo, conn.Target())) {
+			continue
+		}
+		if link.Number <= 0 || link.Connector != conn.Name() || !strings.EqualFold(link.Repo, conn.Target()) || link.HeadBranch != branch || link.URL == "" || !isHexCommitSHA(link.HeadSHA) {
+			return "", publicationMismatch("parent_pr", conn.Name()+" "+conn.Target()+" "+branch, fmt.Sprintf("%s %s %s #%d %s", link.Connector, link.Repo, link.HeadBranch, link.Number, link.HeadSHA), repairLinkAction)
+		}
+		live, err := livePeerPR(ctx, conn, link.Number)
+		if err != nil {
+			return "", publicationMismatch("parent_pr", link.Number, "조회 실패", repairLinkAction)
+		}
+		if live.Merged && live.State == "closed" {
+			continue
+		}
+		if head != "" || live.Number != link.Number || live.Merged || (live.State != "open" && live.State != "opened") || !strings.EqualFold(live.HeadRepo, link.Repo) || live.HeadRef != branch || live.BaseRef != r.EffectiveReleaseBranch() || live.BaseRef != link.BaseBranch || !isHexCommitSHA(live.HeadSHA) {
+			return "", publicationMismatch("parent_pr", fmt.Sprintf("#%d %s %s %s", link.Number, branch, r.EffectiveReleaseBranch(), link.HeadSHA), fmt.Sprintf("#%d %s %s %s %s", live.Number, live.HeadRef, live.BaseRef, live.HeadSHA, live.State), repairLinkAction)
+		}
+		syncer, ok := s.cells.(port.RemoteBranchSyncer)
+		if !ok {
+			return "", fmt.Errorf("PR HEAD 동기화 제공자 확인 필요")
+		}
+		fetched, err := syncer.FetchRemoteBranch(ctx, seat.RepoID, branch, creator.PushAuthToken())
+		if err != nil {
+			return "", publicationMismatch("remote_head", live.HeadSHA, "조회 실패", repairHeadAction)
+		}
+		if fetched != live.HeadSHA {
+			return "", publicationMismatch("remote_head", live.HeadSHA, fetched, repairHeadAction)
+		}
+		if link.HeadSHA != fetched && !s.peerAncestor(ctx, seat.RepoID, link.HeadSHA, fetched) {
+			return "", publicationMismatch("이력 분기", link.HeadSHA, fetched, repairHeadAction)
+		}
+		head = fetched
+	}
 	return head, nil
 }
 

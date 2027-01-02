@@ -189,6 +189,7 @@ const (
 // ReleaseWorktree identifies the checked-out release and the draft merged into it.
 type ReleaseWorktree struct {
 	Tip, Checkpoint string
+	PRHead          string // Exact remote commit integrated or awaiting a second merge.
 	Conflicts       []string
 }
 

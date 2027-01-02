@@ -30,10 +30,10 @@ func TestReleasePRRepositoryScopeAndRecovery(t *testing.T) {
 	s := NewService(store, nil).WithDeploymentTier("hybrid-zones")
 	s.stateRoot = t.TempDir()
 	app := &fakeReleasePRConnector{name: "app", target: "org/app", allowPush: true, mergeSHA: strings.Repeat("a", 40), prs: map[int]port.GitHubPRDetail{
-		17: {State: "open", BaseRef: "main", HeadSHA: strings.Repeat("d", 40)},
-		18: {State: "open", BaseRef: "maintenance", HeadSHA: strings.Repeat("e", 40)},
+		17: {Number: 17, State: "open", BaseRef: "main", HeadSHA: strings.Repeat("d", 40)},
+		18: {Number: 18, State: "open", BaseRef: "maintenance", HeadSHA: strings.Repeat("e", 40)},
 	}}
-	infra := &fakeReleasePRConnector{name: "infra", target: "org/infra", allowPush: true, mergeSHA: strings.Repeat("b", 40), prs: map[int]port.GitHubPRDetail{17: {State: "open", BaseRef: "main", HeadSHA: strings.Repeat("f", 40)}}}
+	infra := &fakeReleasePRConnector{name: "infra", target: "org/infra", allowPush: true, mergeSHA: strings.Repeat("b", 40), prs: map[int]port.GitHubPRDetail{17: {Number: 17, State: "open", BaseRef: "main", HeadSHA: strings.Repeat("f", 40)}}}
 	s.WithConnectors(map[string]port.ExternalConnector{"app": app, "infra": infra})
 	c, err := s.OpenCase(ctx, "CASE-17", "changes", zone.Secure, 10, 1)
 	if err != nil {

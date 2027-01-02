@@ -746,6 +746,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			if incompleteReason == "" {
 				assessTurn(hasChanges)
 			}
+			if errors.Is(assessmentErr, errReleaseMoved) && committedCell.ReleaseCheckout != nil {
+				moved, incompleteReason, assessmentErr = true, assessmentErr.Error(), nil
+			}
 			if assessmentErr == nil && c.Repair != nil && !waiting && incompleteReason == "" {
 				if !hasChanges || committedCell.HeadSHA == "" {
 					incompleteReason = "수정 커밋이 없어 독립 검증을 시작할 수 없습니다"
@@ -788,7 +791,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		// The commit is durable before we relinquish the previous workspace.
 		if moved {
 			if releaseRetries >= 2 || minutesElapsed >= maxMin {
-				break
+				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, "재통합 한도 도달. 원격 이력과 후보를 확인한 뒤 재개하세요. "+incompleteReason)
 			}
 			releaseRetries++
 			next, cleanup, cp, e := s.acquireCaseWorkspace(ctx, c, seat, sessID, "case_solve", targetBranch)

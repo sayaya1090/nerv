@@ -114,10 +114,6 @@ func (s *Service) publishCasePR(
 		copyCheck := *checks[0]
 		check = &copyCheck
 	}
-	if _, active := s.casePRPublishing.LoadOrStore(c.ID, struct{}{}); active {
-		return port.CreatedPR{}, fmt.Errorf("케이스 %s PR 발행 진행 중", c.ID)
-	}
-	defer s.casePRPublishing.Delete(c.ID)
 	if target != nil {
 		latest, e := s.preflightPublication(ctx, c, seat, committedCell, baseBranch, conn)
 		if e != nil {
@@ -246,6 +242,20 @@ func (s *Service) publishCasePR(
 		return port.CreatedPR{}, fmt.Errorf("PR target branch not confirmed")
 	}
 	remoteBranch := casePRBranchName(c.ID)
+	// Review and build outside the writer lock. Re-read both refs below.
+	unlock, lockErr := s.lockBranches(ctx, branchKey(conn.Target(), remoteBranch))
+	if lockErr != nil {
+		return port.CreatedPR{}, lockErr
+	}
+	defer unlock()
+	if _, active := s.casePRPublishing.LoadOrStore(c.ID, struct{}{}); active {
+		return port.CreatedPR{}, fmt.Errorf("케이스 %s PR 발행 진행 중", c.ID)
+	}
+	defer s.casePRPublishing.Delete(c.ID)
+
+	if err := ctx.Err(); err != nil {
+		return port.CreatedPR{}, err
+	}
 	if check != nil && s.store != nil {
 		for _, pr := range c.PullRequests {
 			if !mergedPeers[pr.Number] && (activePeer.Number == 0 || pr.Number == activePeer.Number) && pr.Connector == conn.Name() && strings.EqualFold(pr.Repo, conn.Target()) && pr.HeadBranch == remoteBranch && pr.BaseBranch == baseBranch && pr.HeadSHA == committedCell.HeadSHA {
@@ -335,7 +345,7 @@ func (s *Service) publishCasePR(
 		}
 	}
 	alreadyPublished := activePeer.Number != 0 && activePeer.HeadSHA == committedCell.HeadSHA
-	if !alreadyPublished {
+	if !alreadyPublished && (target == nil || target.head != committedCell.HeadSHA) {
 		if err := push(ctx, committedCell, remoteBranch, prCreator.PushAuthToken()); err != nil {
 			if target != nil {
 				actual, e := s.cells.(leasedWorkBranch).RemoteWorkHead(ctx, seat.RepoID, remoteBranch, prCreator.PushAuthToken())
@@ -345,12 +355,15 @@ func (s *Service) publishCasePR(
 				if e == nil && actual == target.head {
 					return port.CreatedPR{}, publicationMismatch("push", "게시 가능", err, "게시 권한과 브랜치 보호 정책을 확인하세요.")
 				}
-				return port.CreatedPR{}, publicationMismatch("remote_head", target.head, actual, repairHeadAction)
-			}
-			if activePeer.Number != 0 {
+				if actual != committedCell.HeadSHA || peerHead {
+					return port.CreatedPR{}, publicationMismatch("remote_head", target.head, actual, repairHeadAction)
+				}
+				// The server applied this exact write. Continue with live PR readback.
+			} else if activePeer.Number != 0 {
 				return port.CreatedPR{}, fmt.Errorf("피어 PR 게시 범위 변경. PR #%d의 원격 HEAD와 검증 커밋을 대조한 뒤 재개하세요: %w", activePeer.Number, err)
+			} else {
+				return port.CreatedPR{}, fmt.Errorf("원격 브랜치(%s) 푸시 실패: %w", remoteBranch, err)
 			}
-			return port.CreatedPR{}, fmt.Errorf("원격 브랜치(%s) 푸시 실패: %w", remoteBranch, err)
 		}
 	}
 	title := fmt.Sprintf("[%s] %s", c.ID, compactOneLineTitle(c.Goal, 72))
@@ -441,7 +454,7 @@ func (s *Service) publishCasePR(
 	if created.BaseRef != "" && created.BaseRef != baseBranch {
 		return port.CreatedPR{}, branchMismatch(created.BaseRef, baseBranch)
 	}
-	if peerHead || check != nil {
+	if peerHead || check != nil || target != nil && target.number == 0 && committedCell.ReleaseCheckout != nil {
 		if created.Number <= 0 || created.URL == "" || created.HeadRef != remoteBranch || created.BaseRef != baseBranch {
 			return created, fmt.Errorf("부모 PR 대상 확인 실패")
 		}
@@ -450,6 +463,11 @@ func (s *Service) publishCasePR(
 				return created, fmt.Errorf("피어 PR 게시 범위 변경. %s: %w", peerChanged, err)
 			}
 			return created, err
+		}
+	}
+	if target != nil {
+		if e := s.checkReleaseTip(ctx, c, committedCell, baseBranch); e != nil {
+			return created, e
 		}
 	}
 	var pr caseflow.CasePullRequest
