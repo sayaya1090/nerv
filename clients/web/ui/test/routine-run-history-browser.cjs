@@ -12,7 +12,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
-const demoDir = path.resolve(__dirname, '../build/demo');
+const demoDir = fs.existsSync(path.resolve(__dirname, '../demo/dist/index.html'))
+  ? path.resolve(__dirname, '../demo/dist')
+  : path.resolve(__dirname, '../build/demo');
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',

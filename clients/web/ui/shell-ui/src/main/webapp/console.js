@@ -18242,12 +18242,12 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const lead = cleanSum || (cleanPrompt ? cleanPrompt.split("\n")[0] : "");
       if (!lead) return null;
 
-      const reqBox = el(doc, parent, "div", "", "agent-request-block nerv-run-section");
+      const reqBox = el(doc, parent, "div", "", opts.boxClass || "agent-request-block nerv-run-section");
       reqBox.dataset.runSection = "request";
       reqBox.dataset.sharedTimeline = "nerv-run-history";
       const kickerLabel = opts.kickerLabel || t("work.run.section.request", "받은 요청");
       el(doc, reqBox, "span", kickerLabel + (opts.kickerSuffix || ""), "agent-io-kicker");
-      el(doc, reqBox, "span", lead, "agent-request-summary nerv-run-request-summary");
+      el(doc, reqBox, "span", lead, opts.summaryClass || "agent-request-summary nerv-run-request-summary");
 
       const lines = cleanPrompt ? cleanPrompt.split("\n").length : 0;
       if (cleanPrompt && (lines > 1 || cleanPrompt.length > lead.length + 12)) {

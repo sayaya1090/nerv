@@ -145,6 +145,8 @@ final class CaseOutputRenderer {
                 opts.set("kickerLabel", Labels.t("cases.s167", "받은 요청"));
                 opts.set("kickerSuffix", ":");
                 opts.set("expandLabel", Labels.t("cases.s168", "전달된 요청 전문 펼치기"));
+                opts.set("boxClass", "agent-request-block");
+                opts.set("summaryClass", "agent-request-summary");
                 ((elemental2.core.Function) fnObj).call(shared, itemEl, cleanSum, cleanPrompt, opts);
                 return;
             }
@@ -418,13 +420,6 @@ final class CaseOutputRenderer {
             if (isUpKey) {
                 programmaticScrollActive = false;
                 lastUserUpIntentAt = nowMs();
-                if (followLive && ("PageUp".equals(key) || "Home".equals(key))
-                        && findActiveLiveElement() != null
-                        && DomGlobal.window.scrollY > FOLLOW_USER_UP_PAUSE_THRESHOLD_PX) {
-                    followLive = false;
-                    followManuallyDisabled = false;
-                    syncFollowButton();
-                }
             } else if (isDownKey) {
                 programmaticScrollActive = false;
             }
@@ -492,7 +487,7 @@ final class CaseOutputRenderer {
                 followManuallyDisabled = false;
                 syncFollowButton();
             }
-        } else if (!followManuallyDisabled && !recentUpIntent) {
+        } else if (!followManuallyDisabled) {
             boolean liveBottomInView = distanceBelowViewport <= FOLLOW_RESUME_THRESHOLD_PX
                     && rect.bottom >= FOLLOW_TOP_VISIBLE_MARGIN_PX;
             if (liveBottomInView) {
