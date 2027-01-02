@@ -978,7 +978,8 @@ func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case
 		} else if strings.TrimSpace(turn.Findings) == "" {
 			return result, nil
 		}
-		data, _ := json.Marshal(hillMovedPayload{FollowUp: follow, From: fresh.State, To: next, AssignedSeat: seat.SeatID, AssignedSession: session, Reason: reason})
+		keepSeat, keepSess := s.preserveReassignedOwner(ctx, c.ID, seat.SeatID, session)
+		data, _ := json.Marshal(hillMovedPayload{FollowUp: follow, From: fresh.State, To: next, AssignedSeat: keepSeat, AssignedSession: keepSess, Reason: reason})
 		if err := s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data}); err != nil {
 			return AutonomousSolveResult{}, err
 		}

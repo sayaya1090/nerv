@@ -96,6 +96,15 @@
 .case-solve-adv { margin-top: 10px; padding: 8px 12px; border-radius: var(--md-sys-shape-corner-small); background: var(--md-sys-color-surface-container-low); border: 1px dashed var(--md-sys-color-outline-variant); }
 .case-solve-adv-summary { cursor: pointer; font-size: var(--md-sys-typescale-body-small-size); font-weight: 600; color: var(--md-sys-color-on-surface-variant); user-select: none; }
 .case-solve-adv-grid { margin-top: 10px; }
+.case-seat-assign-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.case-seat-assign-row > #solve-seat { flex: 1 1 200px; min-width: 0; }
+.case-seat-assign-row > #reassign-seat-btn { flex: 0 0 auto; white-space: nowrap; }
+.case-seat-assign-status { margin: 4px 0 0; font-size: var(--md-sys-typescale-body-small-size); line-height: 1.4; color: var(--md-sys-color-on-surface-variant); overflow-wrap: anywhere; }
+.case-seat-assign-status[data-reassign-state="dirty"] { color: var(--nerv-status-warn-fg); font-weight: 600; }
+.case-seat-assign-status[data-reassign-state="pending"] { color: var(--nerv-status-info-fg); }
+.case-seat-assign-status[data-reassign-state="success"] { color: var(--nerv-status-success-fg); font-weight: 600; }
+.case-seat-assign-status[data-reassign-state="error"] { color: var(--nerv-status-error-fg); font-weight: 600; }
+.case-seat-assign-status[data-reassign-state="locked"] { color: var(--md-sys-color-on-surface-variant); }
 #nerv-view:has(
   .case-detail-section:not([hidden]) .autonomous-solve-box .case-solve-actions,
   .case-detail-section:not([hidden]) details[open] .steering-actions.case-solve-actions

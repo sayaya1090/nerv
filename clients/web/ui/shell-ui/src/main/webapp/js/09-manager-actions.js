@@ -678,6 +678,44 @@
       doneNotice: res => t("shell.done.pact_ratified", "실행 계획을 승인했습니다 ({id}).", {id: res?.case_id || caseId})
     });
   }
+  async function reassignCase(caseId, seatId, sessionId, expectedAssignedSeat, onResult) {
+    const cleanCase = String(caseId || "").trim();
+    const cleanSeat = String(seatId || "").trim();
+    const cleanSess = String(sessionId || "").trim();
+    const cleanExpected = String(expectedAssignedSeat || "").trim();
+    const emit = payload => { if (typeof onResult === "function") onResult(JSON.stringify(payload || {})); };
+    if (!cleanCase || !cleanSeat) {
+      emit({ok: false, status: 400, code: "bad_request", error: t("cases.reassignMissingSeat", "대상 컴패니언을 선택하세요.")});
+      return;
+    }
+    const current = epoch;
+    try {
+      const res = await request("/api/cases/" + encodeURIComponent(cleanCase) + "/assignee?zone=" + encodeURIComponent(zone || "secure"), {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          seat_id: cleanSeat,
+          ...(cleanSess ? {session_id: cleanSess} : {}),
+          ...(cleanExpected ? {expected_assigned_seat: cleanExpected} : {})
+        })
+      });
+      if (current !== epoch) return;
+      emit({ok: true, ...(res || {})});
+      const msg = res?.active_run_preserved
+        ? t("shell.done.case_reassigned_running", "담당자를 {companion}(으)로 변경했습니다. 진행 중인 작업은 유지됩니다.", {companion: res?.assigned_seat || cleanSeat})
+        : (res?.queued
+          ? t("shell.done.case_reassigned_queued", "담당자를 {companion}(으)로 재배정했습니다 (대기 순번 #{pos}).", {companion: res?.assigned_seat || cleanSeat, pos: String(res?.queue_position || 1)})
+          : t("shell.done.case_reassigned", "담당자를 {companion}(으)로 변경했습니다.", {companion: res?.assigned_seat || cleanSeat}));
+      if (typeof toast === "function") toast(msg, "success");
+      await refresh({skipDock: true});
+    } catch (err) {
+      if (current !== epoch) return;
+      const code = String(err?.code || err?.data?.code || "").trim();
+      const errMsg = String(err?.data?.error || err?.message || err || t("cases.reassignFailed", "담당자 재배정에 실패했습니다.")).trim();
+      emit({ok: false, status: Number(err?.status || 0), code, error: errMsg});
+      if (typeof fail === "function") fail(err);
+    }
+  }
   function solveCase(caseId, seatId, sessionId, targetBranch, prompt, resetFresh, onResult) {
     const cleanSeat = String(seatId || "").trim();
     const cleanSess = String(sessionId || "").trim();
