@@ -119,6 +119,7 @@ test('browser regression (1440px, 700px, 390px × dark/light × KO/EN + keyboard
   <link rel="stylesheet" href="/packages/cases/bundle.css" />
   <link rel="stylesheet" href="/packages/releases/bundle.css" />
   <link rel="stylesheet" href="/packages/projects/bundle.css" />
+  <link rel="stylesheet" href="/packages/dashboard/bundle.css" />
 </head>
 <body style="padding:16px;">
   <div class="page-heading-actions" style="display:flex;align-items:center;gap:8px;">

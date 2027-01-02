@@ -444,6 +444,4 @@ animation: none;
 background: var(--md-sys-color-surface-container-high);
 }
 }
-@media(max-width:880px) {
-.dash-grid { grid-template-columns:minmax(0,1fr); gap:12px; }
 }
