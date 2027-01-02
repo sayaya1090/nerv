@@ -527,6 +527,45 @@
         broadcast({type: "stream.output", zone: c.zone});
         return json(200, {case_id: cid, seat_id: s1, session_id: c.assigned_session || ("case-" + cid), steps: c.steps});
       }
+      const assigneeMatch = /^\/api\/cases\/([^/]+)\/assignee$/.exec(path);
+      if (method === "POST" && assigneeMatch) {
+        const cid = decodeURIComponent(assigneeMatch[1]);
+        const c = state.cases.find(x => x.case_id === cid);
+        if (!c) return json(404, {error: "case not found"});
+        const seatId = String(body.seat_id || "").trim();
+        if (!seatId) return json(400, {error: "seat_id is required"});
+        if (c.aborted || c.state === "closed" || c.state === "verified") {
+          return json(409, {code: "case_finalized", error: "case is finalized"});
+        }
+        const expected = String(body.expected_assigned_seat || "").trim();
+        const prevSeat = String(c.assigned_seat || "").trim();
+        if (expected && prevSeat !== expected) {
+          return json(409, {code: "assignee_conflict", error: "concurrent assignee conflict"});
+        }
+        const seatObj = state.seats.find(s => s.seat_id === seatId);
+        if (!seatObj) return json(404, {error: "seat not found"});
+        if (c.zone === "open" && seatObj.zone === "secure") {
+          return json(403, {error: "cannot assign open-zone case to secure seat"});
+        }
+        const nextSess = String(body.session_id || "").trim();
+        c.assigned_seat = seatId;
+        c.assigned_session = seatId === prevSeat && !nextSess ? (c.assigned_session || "") : nextSess;
+        const activeRunPreserved = c.state === "cell_running" || c.state === "downhill" || (Array.isArray(c.active_runs) && c.active_runs.length > 0);
+        const queued = Number(c.queue_position || 0) > 0;
+        const queueReplaced = queued && prevSeat !== seatId;
+        broadcast({type: "case.updated", case_id: cid, zone: c.zone, data: {assigned_seat: c.assigned_seat, assigned_session: c.assigned_session}});
+        return json(200, {
+          case_id: cid,
+          assigned_seat: c.assigned_seat,
+          assigned_session: c.assigned_session,
+          previous_seat: prevSeat,
+          state: c.state,
+          queued,
+          queue_position: queued ? Number(c.queue_position || 1) : 0,
+          queue_replaced: queueReplaced,
+          active_run_preserved: activeRunPreserved
+        });
+      }
       const relOptsMatch = /^\/api\/cases\/([^/]+)\/release-options$/.exec(path);
       if (method === "POST" && relOptsMatch) {
         const cid = decodeURIComponent(relOptsMatch[1]);

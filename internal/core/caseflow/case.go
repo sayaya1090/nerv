@@ -185,15 +185,26 @@ type RepairAssignment struct {
 
 // DecisionItem is a structured card in the Manager Decision Inbox.
 type DefectRequest struct {
-	Key       string `json:"key"`
-	Class     string `json:"class"`
-	Target    string `json:"target"`
-	Create    bool   `json:"create"`
-	Workspace string `json:"workspace"`
-	Snapshot  string `json:"snapshot"`
-	Criteria  string `json:"criteria"`
-	Checks    string `json:"checks"`
-	Paths     string `json:"paths"`
+	Reproduction    string `json:"reproduction,omitempty"`
+	Expected        string `json:"expected,omitempty"`
+	Actual          string `json:"actual,omitempty"`
+	Comparison      string `json:"comparison,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	Impact          string `json:"impact,omitempty"`
+	RelatedSource   string `json:"related_source,omitempty"`
+	RelatedDecision string `json:"related_decision,omitempty"`
+	SeparateID      string `json:"separate_i_d,omitempty"`
+	SeparateBudget  string `json:"separate_budget,omitempty"`
+	Group           string `json:"group,omitempty"`
+	Key             string `json:"key"`
+	Class           string `json:"class"`
+	Target          string `json:"target"`
+	Create          bool   `json:"create"`
+	Workspace       string `json:"workspace"`
+	Snapshot        string `json:"snapshot"`
+	Criteria        string `json:"criteria"`
+	Checks          string `json:"checks"`
+	Paths           string `json:"paths"`
 }
 
 type DecisionItem struct {
@@ -583,6 +594,11 @@ func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes 
 
 	d.Resolved = true
 	d.SelectedOption = actionOrOption
+	if actionOrOption == "separate_defect" && d.Defect != nil && d.Defect.SeparateID != "" {
+		independent := *d.Defect
+		independent.Target, independent.Create, independent.Snapshot = independent.SeparateID, true, independent.SeparateBudget
+		d.Defect = &independent
+	}
 	c.Decisions[decisionID] = d
 	if d.Kind == KindAgentClarify && actionOrOption == AssignRepair && d.Repair != nil {
 		c.Repair = d.Repair

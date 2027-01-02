@@ -298,15 +298,15 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 		return port.Cell{}, nil, k, fmt.Errorf("dependency_base_unconfirmed: %s", branch)
 	}
 	tip := base
-	var peerHead string
-	if managed && step == "case_solve" && len(c.PullRequests) > 0 && r.State.CanDeploy() && !r.PRForbidden() {
-		peerHead, err = s.openPeerCheckpoint(ctx, c, seat, r)
+	var prHead string
+	if managed && c.BackMerge == nil && r.State.CanDeploy() && !r.PRForbidden() {
+		prHead, err = s.openPeerCheckpoint(ctx, c, seat, r)
 		if err != nil {
 			return port.Cell{}, nil, k, err
 		}
 	}
 	if k.Head == "" {
-		k.Head = peerHead
+		k.Head = prHead
 	}
 	if k.Head != "" && (!managed || k.Base == tip && len(projection.all[c.ID]) == 0) {
 		base = k.Head
@@ -352,15 +352,15 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 			return port.Cell{}, nil, k, fmt.Errorf("release checkout mismatch: %s", tip)
 		}
 		cell.BaseSHA = tip
-		cell.ReleaseCheckout = &port.ReleaseWorktree{Tip: tip, Checkpoint: k.Head}
+		cell.ReleaseCheckout = &port.ReleaseWorktree{Tip: tip, Checkpoint: k.Head, PRHead: prHead}
 		// A submitted checkpoint can have the right files but lack the PR
 		// parent. Preserve both histories before the next submission.
 		var heads []string
-		if k.Head != "" && base == tip && k.Head != tip {
+		if k.Head != "" && base == tip && k.Head != tip && !s.peerAncestor(ctx, seat.RepoID, k.Head, tip) {
 			heads = append(heads, k.Head)
 		}
-		if peerHead != "" && peerHead != k.Head && !s.peerAncestor(ctx, seat.RepoID, peerHead, k.Head) {
-			heads = append(heads, peerHead)
+		if prHead != "" && prHead != k.Head && !s.peerAncestor(ctx, seat.RepoID, prHead, tip) && !s.peerAncestor(ctx, seat.RepoID, prHead, k.Head) {
+			heads = append(heads, prHead)
 		}
 		for i, head := range heads {
 			var before map[string]string
@@ -375,13 +375,14 @@ func (s *Service) acquireCaseWorkspace(ctx context.Context, c *caseflow.Case, se
 			}
 			if e == nil && i+1 < len(heads) {
 				if len(conflicts) != 0 {
-					e = fmt.Errorf("피어 PR 통합 전 체크포인트 충돌을 먼저 해소하세요: %q", conflicts)
-				} else {
-					var merged port.Cell
-					merged, _, e = s.cells.CommitWorkCell(ctx, cell, "Integrate submitted checkpoint before peer PR")
-					if e == nil {
-						cell = merged
-					}
+					// Keep MERGE_HEAD intact. The next assignment starts from the resolved checkpoint.
+					cell.ReleaseCheckout.Conflicts = conflicts
+					break
+				}
+				var merged port.Cell
+				merged, _, e = s.cells.CommitWorkCell(ctx, cell, "Integrate submitted checkpoint before case PR")
+				if e == nil {
+					cell = merged
 				}
 			}
 			if e != nil {

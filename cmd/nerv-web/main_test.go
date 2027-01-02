@@ -75,12 +75,17 @@ func TestListenUnixSocketSafelyPreservesFilesAndActiveSockets(t *testing.T) {
 	}
 
 	// 2. Active Unix socket listener MUST NOT be unlinked or hijacked!
-	sockDir, err := os.MkdirTemp("/tmp", "nvu")
+	// Use os.TempDir() (writable under Darwin Seatbelt and Linux) while keeping
+	// the socket path short enough for Darwin's 104-byte sockaddr_un.sun_path limit.
+	sockDir, err := os.MkdirTemp("", "nvu")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(sockDir)
 	sockPath := filepath.Join(sockDir, "w.sock")
+	if len(sockPath) >= 104 {
+		t.Fatalf("socket path %q (%d bytes) exceeds platform 104-byte sun_path limit", sockPath, len(sockPath))
+	}
 	activeLn, err := listenUnixSocketSafely(sockPath)
 	if err != nil {
 		t.Fatalf("first listenUnixSocketSafely failed: %v", err)

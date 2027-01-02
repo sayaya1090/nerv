@@ -666,7 +666,7 @@
       banner = document.createElement("div");
       banner.id = "dock-other-ws-banner";
       banner.className = "dock-other-ws-banner";
-      banner.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--border-subtle,rgba(128,128,128,.2));font-size:12px;background:var(--surface-2,rgba(128,128,128,.08));";
+      banner.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--md-sys-color-outline-variant);font-size:12px;background:var(--md-sys-color-surface-container);";
       drawer.insertBefore(banner, list);
     }
     banner.replaceChildren();
@@ -678,7 +678,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn-chip";
-      btn.style.cssText = "cursor:pointer;padding:2px 8px;border-radius:999px;border:1px solid var(--accent,#3b82f6);background:transparent;color:inherit;font-size:12px;";
+      btn.style.cssText = "cursor:pointer;padding:2px 8px;border-radius:999px;border:1px solid var(--nerv-status-info-accent);background:transparent;color:inherit;font-size:12px;";
       const wsLabel = run.workspace_id || t("shell.allWorkspaces", "노드 전체");
       btn.textContent = `[${wsLabel}] ${run.seat_id} · ${run.case_id}`;
       btn.title = run.request_summary || run.case_id;

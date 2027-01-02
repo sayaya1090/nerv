@@ -164,6 +164,8 @@ function makeContractServer() {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="stylesheet" href="/console.css" />
+  <link rel="stylesheet" href="/packages/shared-case-deps/bundle.css" />
+  <link rel="stylesheet" href="/packages/cases/bundle.css" />
   <script>
     (function() {
       const __packs = { ko: ${JSON.stringify(i18nKo)}, en: ${JSON.stringify(i18nEn)} };
@@ -190,6 +192,16 @@ function makeContractServer() {
     if (clean === '/console.css') {
       res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
       fs.createReadStream(path.join(webappDir, 'console.css')).pipe(res);
+      return;
+    }
+    if (clean === '/packages/shared-case-deps/bundle.css') {
+      res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+      fs.createReadStream(path.join(webappDir, 'packages/shared-case-deps/bundle.css')).pipe(res);
+      return;
+    }
+    if (clean === '/packages/cases/bundle.css') {
+      res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+      fs.createReadStream(path.join(webappDir, 'packages/cases/bundle.css')).pipe(res);
       return;
     }
 

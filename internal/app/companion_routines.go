@@ -109,6 +109,7 @@ type RoutineExecutionResult struct {
 	diagnostic      *RoutineDiagnostic
 	Reason          string
 	Summary         string
+	FinalAnswer     string
 	ArtifactURI     string
 	ArtifactVersion int
 	TokensUsed      int
@@ -348,8 +349,10 @@ func (sc *Scheduler) recoverInterruptedRoutines() {
 			if r.Status == RoutineStatusRunning {
 				r.Status = RoutineStatusPaused
 				r.Reason = "interrupted"
-				r.Error = rt.LastError
+				r.Stage = "paused"
+				r.Summary, r.Error = rt.LastSummary, rt.LastError
 				r.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+				*r = routineFailureRecord(*r)
 			}
 			break
 		}
@@ -783,17 +786,21 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	rtSnap := *rt
 	execFn := sc.routineExec
 	defaultExecutor := execFn == nil
+	reqSummary, reqPrompt := summarizeRoutineRequest(rtSnap.Prompt)
 	record := RoutineRunRecord{
 		Attempt: attempt, PreviousRunID: previous,
-		RunID:        runID,
-		RoutineID:    rtSnap.ID,
-		RoutineTitle: rtSnap.Title,
-		SeatID:       rtSnap.SeatID,
-		WorkspaceID:  rtSnap.WorkspaceID,
-		Zone:         rtSnap.Zone,
-		Trigger:      trigger,
-		StartedAt:    startedAt.Format(time.RFC3339),
-		Status:       RoutineStatusRunning,
+		RunID:          runID,
+		RoutineID:      rtSnap.ID,
+		RoutineTitle:   rtSnap.Title,
+		SeatID:         rtSnap.SeatID,
+		WorkspaceID:    rtSnap.WorkspaceID,
+		Zone:           rtSnap.Zone,
+		Trigger:        trigger,
+		StartedAt:      startedAt.Format(time.RFC3339),
+		Status:         RoutineStatusRunning,
+		Stage:          "queued",
+		RequestSummary: reqSummary,
+		RequestPrompt:  reqPrompt,
 	}
 	sc.upsertRoutineRunLocked(record)
 	sc.mu.Unlock()
@@ -810,6 +817,35 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		RoutineID:      rtSnap.ID,
 		RunID:          runID,
 		WorkspaceID:    rtSnap.WorkspaceID,
+		stage:          "running",
+	}
+	rc.onLiveUpdate = func() {
+		stage, acts, outText := rc.snapshotLive()
+		arts := rc.snapshotArtifacts()
+		// Serialize with finalization so a delayed stream update cannot
+		// overwrite a terminal record with an earlier running snapshot.
+		sc.mu.Lock()
+		if record.Status != RoutineStatusRunning {
+			sc.mu.Unlock()
+			return
+		}
+		if stage != "" {
+			record.Stage = stage
+		}
+		record.Activities = acts
+		record.LatestOutput = outText
+		if len(arts) > 0 {
+			record.Artifacts = arts
+		}
+		sc.upsertRoutineRunLocked(record)
+		notify := sc.onNotify
+		sc.mu.Unlock()
+		if notify != nil {
+			notify(zone.Secure)
+			if rtSnap.Zone == zone.Open {
+				notify(zone.Open)
+			}
+		}
 	}
 	execCtx := withRoutineRunContext(ctx, rc)
 	if rtSnap.WorkspaceID != "" {
@@ -818,12 +854,20 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	execReq, err := sc.prepareRoutineExecution(execCtx, rtSnap)
 	execReq.RunID = runID
 	execReq.Trigger = trigger
+	if err == nil && strings.TrimSpace(execReq.Prompt) != "" {
+		ps, pf := summarizeRoutineRequest(execReq.Prompt)
+		sc.mu.Lock()
+		record.RequestSummary, record.RequestPrompt = ps, pf
+		record.Stage = "running"
+		sc.upsertRoutineRunLocked(record)
+		sc.mu.Unlock()
+	}
 	var execRes RoutineExecutionResult
 	if err == nil {
 		capture := func(inquiryID, sessionID, delegate, model string) {
+			sc.mu.Lock()
 			record.InquiryID, record.SessionID = inquiryID, sessionID
 			record.Delegate, record.Model = delegate, model
-			sc.mu.Lock()
 			sc.upsertRoutineRunLocked(record)
 			sc.mu.Unlock()
 		}
@@ -849,6 +893,23 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		})
 	}
 
+	// Never persist free-form reason codes or wrapped errors from a custom executor.
+	if !defaultExecutor {
+		execRes.Reason = ""
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			err = context.DeadlineExceeded
+		case errors.Is(err, context.Canceled):
+			err = context.Canceled
+		case errors.Is(err, errWorkQuota):
+			err = errWorkQuota
+		case err != nil && ctx.Err() != nil:
+			err = ctx.Err()
+		case err != nil:
+			execRes.diagnostic = diagnoseRoutine(err.Error())
+		}
+	}
+
 	// Collect all artifacts published via MCP during this run, plus any explicitly returned.
 	for _, a := range execRes.Artifacts {
 		rc.recordArtifact(a.URI, a.Version, a.Title)
@@ -870,9 +931,6 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 	if err == nil && rtSnap.ArtifactURI != "" && (execRes.ArtifactURI != rtSnap.ArtifactURI || execRes.ArtifactVersion <= execReq.PriorArtifactVer) {
 		execRes.Reason = "artifact_missing"
 		execRes.diagnostic = &RoutineDiagnostic{Stage: "publish", Code: "artifact_missing", Message: "지정 산출물 새 버전 미발행", Action: "발행 경로와 쓰기 권한을 확인하세요"}
-	}
-	if err != nil && !defaultExecutor && !workInterrupted(ctx, err) && !errors.Is(err, errWorkQuota) {
-		execRes.diagnostic = diagnoseRoutine(err.Error())
 	}
 	if execRes.diagnostic != nil && execRes.diagnostic.RunID == "" {
 		d := execRes.diagnostic
@@ -964,13 +1022,31 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		}
 	}
 	// Keep the original seat, zone and workspace even if the definition changed mid-run.
+	_, finalActs, finalOut := rc.snapshotLive()
 	record.FinishedAt = now.Format(time.RFC3339)
 	record.DurationMS = durationMS
 	record.Status = live.LastStatus
+	record.Activities = finalActs
+	record.LatestOutput = finalOut
 	if err != nil {
 		record.Reason = "failed"
+		record.Stage = "failed"
 		if workInterrupted(ctx, err) {
 			record.Reason = "interrupted"
+			record.Stage = "aborted"
+		}
+		if live.AutoPaused {
+			record.Stage = "paused"
+			record.NextAction = "연속 실패로 자동 일시정지되었습니다. 원인을 확인한 뒤 루틴을 재개하거나 수동 실행으로 검증하세요."
+		} else if record.Stage == "aborted" {
+			record.NextAction = "실행이 중단되었습니다. 필요 시 수동 실행으로 다시 시도하세요."
+		} else {
+			record.NextAction = "오류 원인을 확인한 뒤 수동 실행으로 다시 시도하세요."
+		}
+	} else {
+		record.Stage = "completed"
+		if strings.TrimSpace(execRes.FinalAnswer) != "" {
+			record.FinalAnswer = sanitizeRoutinePublicText(execRes.FinalAnswer)
 		}
 	}
 	if errors.Is(err, errWorkQuota) {
@@ -980,17 +1056,26 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		record.Reason = execRes.Reason
 	}
 	record.Diagnostic = execRes.diagnostic
-	record.Summary, record.Error = live.LastSummary, live.LastError
+	record.Summary = sanitizeRoutinePublicText(live.LastSummary)
+	if err != nil {
+		record.Error = sanitizeRoutinePublicText(err.Error())
+	} else {
+		record.Error = ""
+	}
 	record.TokensUsed, record.CostUSD = execRes.TokensUsed, execRes.CostUSD
 	record.Artifacts = publishedArtifacts
-	sc.upsertRoutineRunLocked(record)
+	if err != nil {
+		record = routineFailureRecord(record)
+	}
+	finalRec := record
+	sc.upsertRoutineRunLocked(finalRec)
 	_ = sc.persistRoutinesLocked()
 	snap := *live
 	notify := sc.onNotify
 	sc.mu.Unlock()
 
 	if !detached && err != nil && !workInterrupted(ctx, err) && snap.ShouldProposeCaseOnError() && sc.svc != nil {
-		_, _, _ = sc.svc.proposeRoutineFailure(ctx, snap, record)
+		_, _, _ = sc.svc.proposeRoutineFailure(ctx, snap, finalRec)
 	}
 
 	if notify != nil {
@@ -1000,6 +1085,21 @@ func (sc *Scheduler) triggerRoutine(ctx context.Context, id string, trigger Rout
 		}
 	}
 	return snap, err
+}
+
+// Keep only scheduler metadata and classified failure information. Never
+// carry live request, stream, tool or artifact content into failure history.
+func routineFailureRecord(r RoutineRunRecord) RoutineRunRecord {
+	return RoutineRunRecord{
+		RunID: r.RunID, RoutineID: r.RoutineID, RoutineTitle: r.RoutineTitle,
+		SeatID: r.SeatID, WorkspaceID: r.WorkspaceID, Zone: r.Zone,
+		SessionID: r.SessionID, InquiryID: r.InquiryID, Delegate: r.Delegate, Model: r.Model,
+		Attempt: r.Attempt, PreviousRunID: r.PreviousRunID, Trigger: r.Trigger,
+		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, DurationMS: r.DurationMS,
+		Status: r.Status, Stage: r.Stage, Reason: r.Reason, Diagnostic: r.Diagnostic,
+		Summary: r.Summary, Error: r.Error, NextAction: r.NextAction,
+		TokensUsed: r.TokensUsed, CostUSD: r.CostUSD,
+	}
 }
 
 func (sc *Scheduler) prepareRoutineExecution(ctx context.Context, rt CompanionRoutine) (RoutineExecutionRequest, error) {
@@ -1102,11 +1202,12 @@ func (s *Service) defaultRoutineExecutor(ctx context.Context, req RoutineExecuti
 		return RoutineExecutionResult{diagnostic: inq.Diagnostic, Reason: reason, TokensUsed: inq.TokensUsed}, failure
 	}
 	summary := strings.TrimSpace(inq.Answer)
+	fullAnswer := sanitizeRoutinePublicText(inq.Answer)
 	if idx := strings.IndexByte(summary, '\n'); idx > 0 {
 		summary = strings.TrimSpace(summary[:idx])
 	}
 	summary = trimUTF8Head(summary, 180)
-	return RoutineExecutionResult{Summary: summary, TokensUsed: inq.TokensUsed}, nil
+	return RoutineExecutionResult{Summary: summary, FinalAnswer: fullAnswer, TokensUsed: inq.TokensUsed}, nil
 }
 
 // A direct inquiry can return a displayable fallback with nil error. Never

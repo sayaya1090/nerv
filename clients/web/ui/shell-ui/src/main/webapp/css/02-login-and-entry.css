@@ -35,7 +35,7 @@
   display: block;
   overflow: visible;
 }
-.nerv-emblem .emblem-core { fill: #f0141e; }
+.nerv-emblem .emblem-core { fill: var(--nerv-emblem-core); }
 
 .login-options {
   background: var(--md-sys-color-surface-container-low);

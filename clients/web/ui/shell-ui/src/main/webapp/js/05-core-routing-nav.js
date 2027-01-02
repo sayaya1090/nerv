@@ -1451,6 +1451,11 @@
       const scope = "?zone=" + zone + wsQuery;
       if (opts.prChange) reqOpts.skipEtag = true;
       const isStaleRender = () => page !== version || renderEpoch !== epoch || isAborted();
+      // CASE-NERV-1596: Start loading the target screen's lazy CSS/JS bundle immediately and
+      // gate first progressive/final paint on it so direct entry and route switches never flash unstyled.
+      const featurePkgReady = typeof NervPackageLoader !== "undefined"
+        ? NervPackageLoader.ensureFeaturePackage(menu.id).catch(() => null)
+        : Promise.resolve();
       let progressiveDashboardDraw = null;
       let progressiveDashboardMounted = false;
       const onDashboardProgress = (menu.id === "dashboard" && !silent) ? (partialSnapshot) => {
@@ -1479,9 +1484,9 @@
           }
         };
         if (progressiveDashboardDraw) {
-          applyPartial(progressiveDashboardDraw);
+          featurePkgReady.then(() => applyPartial(progressiveDashboardDraw));
         } else {
-          screen("dashboard").then(dashDraw => {
+          Promise.all([screen("dashboard"), featurePkgReady]).then(([dashDraw]) => {
             progressiveDashboardDraw = dashDraw;
             applyPartial(dashDraw);
           }).catch(() => {});
@@ -1516,12 +1521,12 @@
           }
         };
         if (progressiveWorkDraw) {
-          applyWorkPartial(progressiveWorkDraw);
+          featurePkgReady.then(() => applyWorkPartial(progressiveWorkDraw));
         } else {
           const wrapFn = workFeatureMod?.wrapRenderer || (typeof workRenderer === "function" ? workRenderer : null);
           if (typeof wrapFn === "function") {
             progressiveWorkDraw = wrapFn(work, () => {});
-            applyWorkPartial(progressiveWorkDraw);
+            featurePkgReady.then(() => applyWorkPartial(progressiveWorkDraw));
           }
         }
       } : null;
@@ -1570,7 +1575,7 @@
         const [nativeDraw, settled] = await Promise.all([
           screen(menu.id).catch(() => null),
           progressiveRouteCtrl.settled,
-          typeof NervPackageLoader !== "undefined" ? NervPackageLoader.ensureFeaturePackage(menu.id) : Promise.resolve()
+          featurePkgReady
         ]);
         if (isStaleRender()) { clearRouteLeaveState(); return; }
         clearRouteLeaveState();
@@ -1650,7 +1655,7 @@
       const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
         loadBodyAndWork,
-        typeof NervPackageLoader !== "undefined" ? NervPackageLoader.ensureFeaturePackage(menu.id) : Promise.resolve()
+        featurePkgReady
       ]);
       const draw = (work && workFeatureMod?.wrapRenderer)
         ? workFeatureMod.wrapRenderer(work, nativeDraw)

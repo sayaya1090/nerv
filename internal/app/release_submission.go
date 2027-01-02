@@ -67,6 +67,9 @@ func (s *Service) checkReleaseEvidence(ctx context.Context, c *caseflow.Case, t 
 	paths, checkErr := provider.CheckSubmission(ctx, cell, last.Binding.Revision)
 	status := OutputStatusCompleted
 	msg := fmt.Sprintf("candidate=%s checkpoint=%s verified_tree=%s commit=%s result=%s\n%s", r.Tip, r.Checkpoint, last.Binding.Revision, cell.HeadSHA, last.ID, paths)
+	if checkErr == nil && r.PRHead != "" && !s.peerAncestor(ctx, cell.RepoID, r.PRHead, cell.HeadSHA) {
+		checkErr = fmt.Errorf("%w: 체크포인트 %s 충돌 해소 후 PR HEAD %s 통합 및 새 검증 필요", errReleaseMoved, cell.HeadSHA, r.PRHead)
+	}
 	if checkErr != nil {
 		status = OutputStatusFailed
 		msg += "\n" + checkErr.Error()

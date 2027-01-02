@@ -149,7 +149,31 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 		return "", false, 0, false
 	}
 	requestID = rand.Text()
+	position := len(s.seatQueues[seatKey])
+	if req.Dispatch.Priority {
+		position = 0
+		for _, q := range s.seatQueues[seatKey] {
+			if !q.req.Dispatch.Priority {
+				break
+			}
+			position++
+		}
+	}
 	busy := seatKey != "" && (s.seatRunning[seatKey] != "" || activeSeats[seatKey])
+	if s.svc != nil && s.bgCtx != nil && seatKey != "" && (seatKey != strings.TrimSpace(c.AssignedSeat) || (strings.TrimSpace(req.SessionID) != "" && strings.TrimSpace(req.SessionID) != strings.TrimSpace(c.AssignedSession))) {
+		if reassigned, rErr := s.svc.ReassignCase(s.bgCtx, app.ReassignCaseRequest{
+			CaseID:       c.ID,
+			SeatID:       seatKey,
+			SessionID:    strings.TrimSpace(req.SessionID),
+			Reason:       "dispatch",
+			AllowSpecial: true,
+		}); rErr == nil {
+			c.AssignedSeat = reassigned.AssignedSeat
+			c.AssignedSession = reassigned.AssignedSession
+		} else if !errors.Is(rErr, app.ErrCaseFinalized) {
+			log.Printf("persist case assignee on dispatch %s -> %s: %v", c.ID, seatKey, rErr)
+		}
+	}
 	if s.svc != nil && s.bgCtx != nil && c.ParentCase == "" && c.VerificationTarget == nil && c.Repair == nil && c.BackMerge == nil && (c.State == caseflow.Investigating || c.State == caseflow.Coordinating) {
 		d := &req.Dispatch
 		d.Request = requestID
@@ -157,7 +181,7 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 		d.Phase = "accepted"
 		if busy {
 			d.Phase = "queued"
-			d.Position = len(s.seatQueues[seatKey]) + 1
+			d.Position = position + 1
 		}
 		if d.Source == "" {
 			d.Source = "assignment"
@@ -173,9 +197,9 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 	}
 	if busy {
 		item := &queuedCaseSolve{c: c, req: req, seatKey: seatKey, requestID: requestID}
-		s.seatQueues[seatKey] = append(s.seatQueues[seatKey], item)
+		s.seatQueues[seatKey] = slices.Insert(s.seatQueues[seatKey], position, item)
 		s.caseQueued[c.ID] = seatKey
-		queuePos = len(s.seatQueues[seatKey])
+		queuePos = position + 1
 		wasSeatRunning := s.seatRunning[seatKey] != ""
 		s.caseExecMu.Unlock()
 		// Close the TOCTOU window where an active run on seatKey finished and ran
@@ -429,7 +453,8 @@ func (s *Server) ResumeConsultations(ctx context.Context) {
 				return
 			}
 		}
-		s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: seat, SessionID: session, Dispatch: app.CaseDispatch{Source: "dependencies", DependencySeq: seq}})
+		priority := s.svc.DefectPriority(ctx, c, seq)
+		s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: seat, SessionID: session, Dispatch: app.CaseDispatch{Source: "dependencies", Priority: priority, DependencySeq: seq}})
 	})
 	if err := s.svc.VisitConsultResumes(ctx, func(c *caseflow.Case, seq int64) {
 		for _, r := range s.svc.ListActiveRuns(c.Zone) {
@@ -488,6 +513,214 @@ func splitTrimCSV(raw string) []string {
 		}
 	}
 	return out
+}
+
+func (s *Server) handleReassignCase(w http.ResponseWriter, r *http.Request) {
+	caseID := strings.TrimSpace(r.PathValue("caseID"))
+	if !s.allowCaseWork(w, r, caseID) {
+		return
+	}
+	if caseID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing caseID")
+		return
+	}
+	var req struct {
+		SeatID               string `json:"seat_id"`
+		SessionID            string `json:"session_id,omitempty"`
+		ExpectedAssignedSeat string `json:"expected_assigned_seat,omitempty"`
+	}
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	seatID := strings.TrimSpace(req.SeatID)
+	if seatID == "" {
+		writeJSONError(w, http.StatusBadRequest, "seat_id is required")
+		return
+	}
+	sessID := strings.TrimSpace(req.SessionID)
+	if wsID := r.Header.Get("X-Nerv-Workspace"); wsID != "" {
+		ws, ok := s.requireWorkspace(w, wsID, "workspace not found")
+		if !ok {
+			return
+		}
+		if !slices.Contains(ws.Seats, seatID) {
+			writeJSONError(w, http.StatusNotFound, "seat not found in workspace")
+			return
+		}
+		if sessID != "" && !s.workspaceSessionAccessible(r, wsID, seatID, sessID) {
+			writeNoStoreJSON(w, http.StatusConflict, map[string]string{
+				"code":  "session_unavailable",
+				"error": "case session is unavailable to this user",
+			})
+			return
+		}
+		if sessID == "" {
+			sessID = workspaceCaseSession(wsID, seatID, "")
+		}
+	}
+
+	activeSeats := s.activeSeatSet()
+	s.caseExecMu.Lock()
+
+	// Protect pending release remerge / conflict-resolution queue contracts.
+	var queuedItem *queuedCaseSolve
+	oldQueueSeat, isQueued := s.caseQueued[caseID]
+	if isQueued {
+		for _, item := range s.seatQueues[oldQueueSeat] {
+			if item != nil && item.c != nil && item.c.ID == caseID {
+				queuedItem = item
+				break
+			}
+		}
+	}
+	if s.svc.HasPendingReleaseRemerge(caseID) || (queuedItem != nil && strings.TrimSpace(queuedItem.req.ConflictHeadBranch) != "") {
+		cCur, _ := s.svc.LoadCase(r.Context(), caseID)
+		if cCur != nil && seatID != strings.TrimSpace(cCur.AssignedSeat) {
+			s.caseExecMu.Unlock()
+			writeNoStoreJSON(w, http.StatusConflict, map[string]string{
+				"code":  "assignee_conflict",
+				"error": "릴리즈 재병합 대기 중인 케이스는 담당자를 변경할 수 없습니다",
+			})
+			return
+		}
+	}
+
+	res, err := s.svc.ReassignCase(r.Context(), app.ReassignCaseRequest{
+		CaseID:               caseID,
+		SeatID:               seatID,
+		SessionID:            sessID,
+		ExpectedAssignedSeat: strings.TrimSpace(req.ExpectedAssignedSeat),
+		Reason:               "manager assignee reassignment",
+	})
+	if err != nil {
+		s.caseExecMu.Unlock()
+		switch {
+		case errors.Is(err, app.ErrCaseFinalized):
+			writeNoStoreJSON(w, http.StatusConflict, map[string]string{"code": "case_finalized", "error": err.Error()})
+		case errors.Is(err, app.ErrCaseAssigneeConflict):
+			writeNoStoreJSON(w, http.StatusConflict, map[string]string{"code": "assignee_conflict", "error": err.Error()})
+		case errors.Is(err, app.ErrCaseSeatNotFound), strings.Contains(strings.ToLower(err.Error()), "not found"):
+			writeJSONError(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, app.ErrTierForbidsOpenZone), errors.Is(err, zone.ErrZoneWriteDownDenied):
+			writeJSONError(w, http.StatusForbidden, err.Error())
+		default:
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+
+	queuePos := 0
+	queueReplaced := false
+	needDrain := false
+	if isQueued && queuedItem != nil {
+		if oldQueueSeat == res.AssignedSeat {
+			// Idempotent seat: preserve existing queue position and update session if changed.
+			queuedItem.req.SessionID = res.AssignedSession
+			queuedItem.c.AssignedSeat = res.AssignedSeat
+			queuedItem.c.AssignedSession = res.AssignedSession
+			for i, item := range s.seatQueues[oldQueueSeat] {
+				if item != nil && item.c != nil && item.c.ID == caseID {
+					queuePos = i + 1
+					break
+				}
+			}
+		} else {
+			// Atomically move the queued request to the new seat while preserving execution options.
+			oldQ := s.seatQueues[oldQueueSeat]
+			filtered := oldQ[:0]
+			for _, item := range oldQ {
+				if item != nil && item.c != nil && item.c.ID == caseID {
+					if d := item.req.Dispatch; d.Request != "" && s.bgCtx != nil {
+						d.Phase = "cancelled"
+						if cErr := s.svc.RecordDispatch(s.bgCtx, item.c, d); cErr != nil {
+							log.Printf("cancel case dispatch on reassign %s: %v", caseID, cErr)
+						}
+					}
+					continue
+				}
+				filtered = append(filtered, item)
+			}
+			if len(filtered) == 0 {
+				delete(s.seatQueues, oldQueueSeat)
+			} else {
+				s.seatQueues[oldQueueSeat] = filtered
+			}
+
+			newReqID := rand.Text()
+			queuedItem.req.SeatID = res.AssignedSeat
+			queuedItem.req.SessionID = res.AssignedSession
+			queuedItem.seatKey = res.AssignedSeat
+			queuedItem.requestID = newReqID
+			queuedItem.c.AssignedSeat = res.AssignedSeat
+			queuedItem.c.AssignedSession = res.AssignedSession
+
+			newBusy := s.seatRunning[res.AssignedSeat] != "" || activeSeats[res.AssignedSeat]
+			if s.bgCtx != nil && queuedItem.c.ParentCase == "" && queuedItem.c.VerificationTarget == nil && queuedItem.c.Repair == nil && queuedItem.c.BackMerge == nil {
+				d := queuedItem.req.Dispatch
+				d.Request = newReqID
+				d.Seat = res.AssignedSeat
+				d.Phase = "queued"
+				d.Position = len(s.seatQueues[res.AssignedSeat]) + 1
+				if d.Source == "" {
+					d.Source = "manual"
+				}
+				queuedItem.req.Dispatch = d
+				if dErr := s.svc.RecordDispatch(s.bgCtx, queuedItem.c, d); dErr != nil {
+					log.Printf("record reassigned case dispatch %s: %v", caseID, dErr)
+				}
+			}
+
+			s.seatQueues[res.AssignedSeat] = append(s.seatQueues[res.AssignedSeat], queuedItem)
+			s.caseQueued[caseID] = res.AssignedSeat
+			queuePos = len(s.seatQueues[res.AssignedSeat])
+			queueReplaced = true
+			if !newBusy {
+				needDrain = true
+			}
+		}
+	}
+	activeRunPreserved := res.ActiveRunPreserved || s.caseRunning[caseID] != caseIdle
+	cZone := zone.Secure
+	if cLoaded, lErr := s.svc.LoadCase(r.Context(), caseID); lErr == nil && cLoaded != nil {
+		cZone = cLoaded.Zone
+	}
+	s.caseExecMu.Unlock()
+
+	if needDrain {
+		s.drainIdleSeatQueues()
+		// Re-check queue state after drain in case it started immediately.
+		s.caseExecMu.Lock()
+		if qSeat, stillQueued := s.caseQueued[caseID]; stillQueued {
+			isQueued = true
+			queuePos = 0
+			for i, item := range s.seatQueues[qSeat] {
+				if item != nil && item.c != nil && item.c.ID == caseID {
+					queuePos = i + 1
+					break
+				}
+			}
+		} else {
+			isQueued = false
+			queuePos = 0
+		}
+		s.caseExecMu.Unlock()
+	}
+
+	s.broadcastSSE(zone.Secure)
+	if cZone == zone.Open {
+		s.broadcastSSE(zone.Open)
+	}
+	writeNoStoreJSON(w, http.StatusOK, map[string]any{
+		"case_id":              res.CaseID,
+		"assigned_seat":        res.AssignedSeat,
+		"assigned_session":     res.AssignedSession,
+		"previous_seat":        res.PreviousSeat,
+		"state":                res.State,
+		"queued":               isQueued,
+		"queue_position":       queuePos,
+		"queue_replaced":       queueReplaced,
+		"active_run_preserved": activeRunPreserved,
+	})
 }
 
 func (s *Server) handleSolveCase(w http.ResponseWriter, r *http.Request) {

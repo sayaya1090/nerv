@@ -46,6 +46,56 @@
   --md-sys-color-inverse-on-surface: #ecf2ed;
   --md-sys-color-inverse-primary: #88d6b8;
   --md-sys-color-scrim: #000000;
+  --md-sys-color-shadow: #000000;
+
+  /* Global Semantic Status Palette (Light — WCAG AA >= 4.5:1)
+     5 distinct hues: info=blue, success=green, warn=amber, error=red, neutral=gray */
+  --nerv-status-info-bg: #eef5fc;
+  --nerv-status-info-fg: #0b4f8a;
+  --nerv-status-info-label: #2c4c6b;
+  --nerv-status-info-border: #bfd8f2;
+  --nerv-status-info-accent: #1565c0;
+  --nerv-status-success-bg: #f1f7f3;
+  --nerv-status-success-fg: #175c35;
+  --nerv-status-success-label: #2f5940;
+  --nerv-status-success-border: #bfd9c9;
+  --nerv-status-success-accent: #1d7a46;
+  --nerv-status-warn-bg: #f9f6f0;
+  --nerv-status-warn-fg: #8a4b08;
+  --nerv-status-warn-label: #5c4628;
+  --nerv-status-warn-border: #e3d3b8;
+  --nerv-status-warn-accent: #a15c07;
+  --nerv-status-error-bg: #faf2f2;
+  --nerv-status-error-fg: #9e2424;
+  --nerv-status-error-label: #633535;
+  --nerv-status-error-border: #e6c7c7;
+  --nerv-status-error-accent: #b83232;
+  --nerv-status-neutral-bg: var(--md-sys-color-surface-container-low);
+  --nerv-status-neutral-fg: var(--md-sys-color-on-surface);
+  --nerv-status-neutral-label: var(--md-sys-color-on-surface-variant);
+  --nerv-status-neutral-border: var(--md-sys-color-outline-variant);
+  --nerv-status-neutral-accent: var(--md-sys-color-outline);
+
+  /* Categorical & Brand Emblem Accents (Light) */
+  --nerv-cat-purple-accent: #6d28d9;
+  --nerv-cat-teal-accent: #0f766e;
+  --nerv-emblem-core: #c8102e;
+  --nerv-emblem-glow-soft: rgba(240, 20, 30, 0.36);
+  --nerv-emblem-glow-strong: rgba(255, 36, 48, 0.72);
+  --nerv-emblem-glow-accent: rgba(255, 122, 26, 0.4);
+  --nerv-mesh-line: rgba(255, 122, 26, 0.07);
+
+  /* Global Elevation & Scrim Tokens (Single Source of Truth) */
+  --nerv-scrim-light: color-mix(in srgb, var(--md-sys-color-scrim) 42%, transparent);
+  --nerv-scrim-medium: color-mix(in srgb, var(--md-sys-color-scrim) 52%, transparent);
+  --nerv-scrim-strong: color-mix(in srgb, var(--md-sys-color-scrim) 60%, transparent);
+  --nerv-elev-1: 0 1px 2px color-mix(in srgb, var(--md-sys-color-shadow) 8%, transparent);
+  --nerv-elev-2: 0 4px 12px color-mix(in srgb, var(--md-sys-color-shadow) 16%, transparent);
+  --nerv-elev-3: 0 8px 24px color-mix(in srgb, var(--md-sys-color-shadow) 24%, transparent);
+  --nerv-elev-4: 0 20px 48px color-mix(in srgb, var(--md-sys-color-shadow) 32%, transparent);
+  --nerv-elev-drawer: -6px 0 20px color-mix(in srgb, var(--md-sys-color-shadow) 18%, transparent);
+  --md-sys-elevation-level1: var(--nerv-elev-1);
+  --md-sys-elevation-level3: var(--nerv-elev-3);
 
   /* Material Design 3 — Canonical 6-Step Shape Scale */
   --md-sys-shape-corner-extra-small: 4px;
@@ -140,6 +190,12 @@
 
   /* Shell layout & toast geometry tokens */
   --nerv-rail-w: 96px;
+  --nerv-top-offset: 0px;
+  --nerv-toolbar-h: 56px;
+  --nerv-gap-md: 14px;
+  --nerv-lane-min-w: 280px;
+  --dock-side-w: 420px;
+  --inbox-drawer-w: 400px;
   --nerv-ease-emphasized: cubic-bezier(0.3, 0, 0, 1);
   --nerv-ctrl-xs: 28px;
   --nerv-ctrl-sm: 32px;
@@ -157,8 +213,39 @@
   --md-toast-close-shape: var(--md-sys-shape-corner-small);
 }
 
+:root[color-theme="dark"] {
+  --nerv-status-info-bg: #152230;
+  --nerv-status-info-fg: #90caf9;
+  --nerv-status-info-label: #b6cde0;
+  --nerv-status-info-border: #294661;
+  --nerv-status-info-accent: #64b5f6;
+  --nerv-status-success-bg: #16241c;
+  --nerv-status-success-fg: #8ee3a8;
+  --nerv-status-success-label: #b4d6be;
+  --nerv-status-success-border: #284634;
+  --nerv-status-success-accent: #52c77b;
+  --nerv-status-warn-bg: #231f18;
+  --nerv-status-warn-fg: #f2c97d;
+  --nerv-status-warn-label: #d6c4a8;
+  --nerv-status-warn-border: #473b27;
+  --nerv-status-warn-accent: #dfa34e;
+  --nerv-status-error-bg: #261a1b;
+  --nerv-status-error-fg: #ffb4ab;
+  --nerv-status-error-label: #dfc0be;
+  --nerv-status-error-border: #4e2f31;
+  --nerv-status-error-accent: #e58580;
+  --nerv-status-neutral-bg: var(--md-sys-color-surface-container);
+  --nerv-status-neutral-fg: var(--md-sys-color-on-surface);
+  --nerv-status-neutral-label: var(--md-sys-color-on-surface-variant);
+  --nerv-status-neutral-border: var(--md-sys-color-outline-variant);
+  --nerv-status-neutral-accent: var(--md-sys-color-outline);
+  --nerv-cat-purple-accent: #c4b5fd;
+  --nerv-cat-teal-accent: #5eead4;
+  --nerv-emblem-core: #f0141e;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([color-theme="light"]) {
     --md-sys-color-primary: #88d6b8;
     --md-sys-color-on-primary: #003829;
     --md-sys-color-primary-container: #00513d;
@@ -194,6 +281,36 @@
     --md-sys-color-inverse-on-surface: #2c322f;
     --md-sys-color-inverse-primary: #146b52;
     --md-sys-color-scrim: #000000;
+    --md-sys-color-shadow: #000000;
+
+    --nerv-status-info-bg: #152230;
+    --nerv-status-info-fg: #90caf9;
+    --nerv-status-info-label: #b6cde0;
+    --nerv-status-info-border: #294661;
+    --nerv-status-info-accent: #64b5f6;
+    --nerv-status-success-bg: #16241c;
+    --nerv-status-success-fg: #8ee3a8;
+    --nerv-status-success-label: #b4d6be;
+    --nerv-status-success-border: #284634;
+    --nerv-status-success-accent: #52c77b;
+    --nerv-status-warn-bg: #231f18;
+    --nerv-status-warn-fg: #f2c97d;
+    --nerv-status-warn-label: #d6c4a8;
+    --nerv-status-warn-border: #473b27;
+    --nerv-status-warn-accent: #dfa34e;
+    --nerv-status-error-bg: #261a1b;
+    --nerv-status-error-fg: #ffb4ab;
+    --nerv-status-error-label: #dfc0be;
+    --nerv-status-error-border: #4e2f31;
+    --nerv-status-error-accent: #e58580;
+    --nerv-status-neutral-bg: var(--md-sys-color-surface-container);
+    --nerv-status-neutral-fg: var(--md-sys-color-on-surface);
+    --nerv-status-neutral-label: var(--md-sys-color-on-surface-variant);
+    --nerv-status-neutral-border: var(--md-sys-color-outline-variant);
+    --nerv-status-neutral-accent: var(--md-sys-color-outline);
+    --nerv-cat-purple-accent: #c4b5fd;
+    --nerv-cat-teal-accent: #5eead4;
+    --nerv-emblem-core: #f0141e;
   }
 }
 }

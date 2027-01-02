@@ -18,7 +18,7 @@ test('CASE-NERV-395: /cost uses COMPANION EFFICIENCY eyebrow and provides period
     assert.match(costJava, new RegExp(`"${period}",\\s*Labels\\.t\\(`), `period chip ${period} must exist`);
   }
 
-  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/console.css'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/cost/bundle.css'), 'utf8');
   assert.match(css, /\.cost-filter-bar\s*\{/);
   assert.match(css, /\.cost-filter-chips\s*\{/);
   assert.match(css, /\.cost-filter-search\s*\{/);

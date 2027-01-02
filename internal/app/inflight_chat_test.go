@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -294,6 +295,7 @@ func TestSteerCaseAndDock_UnconfirmedDoesNotDuplicateWhileRejectedAndUnsupported
 }
 
 type liveChatResumeDelegate struct {
+	onReader           func(port.ConsultRequest)
 	svc                *Service
 	turns              int
 	prompts            []string
@@ -312,6 +314,9 @@ func (d *liveChatResumeDelegate) TemplateCapabilities() []archetype.Capability {
 }
 func (d *liveChatResumeDelegate) Consult(_ context.Context, req port.ConsultRequest) (port.RunOutput, error) {
 	if req.SeatID == "reader" {
+		if d.onReader != nil {
+			d.onReader(req)
+		}
 		d.svc.markRunHadInFlightChat(req.RunID)
 		return port.RunOutput{Text: "등록해 드릴까요?"}, nil
 	}
@@ -512,13 +517,19 @@ func TestSolveCaseAutonomously_ExplicitNeedsUserInputStillEscalatesAfterLiveChat
 	}
 }
 
-func TestConsultResumeLiveChatSkipsCompletion(t *testing.T) {
-	ctx := context.Background()
-	svc, _ := setupLiveChatAutonomousTest(t, "CASE-DOCK", false)
+func provisionConsultReader(t *testing.T, svc *Service) {
+	t.Helper()
+	ctx := t.Context()
 	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:11434/v1", FallbackModel: "m1", ApprovedForSecure: true}
 	if err := svc.ProvisionSeat(ctx, archetype.Seat{SeatID: "reader", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, RepoID: "default", Delegate: "magi", EndpointProfile: "local", Model: "m1", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestConsultResumeLiveChatSkipsCompletion(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := setupLiveChatAutonomousTest(t, "CASE-DOCK", false)
+	provisionConsultReader(t, svc)
 	res, err := svc.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: "CASE-DOCK", SeatID: "reader"})
 	if err != nil || !strings.Contains(res.Output, "실시간 문의 응답") {
 		t.Fatal(res, err)
@@ -530,15 +541,23 @@ func TestConsultResumeLiveChatSkipsCompletion(t *testing.T) {
 	if err != nil || len(c.Decisions) > 0 || svc.CaseProgress(ctx, c, events).State != "ready" {
 		t.Fatal(c, err)
 	}
+	_, seq := lastResume(events)
+	d := CaseDispatch{Source: "consult_resume", Request: "live", Seat: "reader", ResumeSeq: seq}
+	if seq == 0 || c.AssignedSeat != d.Seat || c.AssignedSession != res.SessionID {
+		t.Fatalf("resume %d: ledger=%s/%s request=reader/%s", seq, c.AssignedSeat, c.AssignedSession, res.SessionID)
+	}
+	if err := svc.ClaimDispatch(ctx, c, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.startConsultDispatch(ctx, c, d, "resumed"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestConsultResumeClaimGuards(t *testing.T) {
 	ctx := t.Context()
 	s, _ := setupLiveChatAutonomousTest(t, "CASE-GUARD", false)
-	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, Harnesses: []string{"magi"}, BaseURL: "http://127.0.0.1:11434/v1", FallbackModel: "m1", ApprovedForSecure: true}
-	if err := s.ProvisionSeat(ctx, archetype.Seat{SeatID: "reader", ArchetypeID: archetype.CodeReadOnly, Zone: zone.Secure, RepoID: "default", Delegate: "magi", EndpointProfile: "local", Model: "m1", AllowedNamespaces: []string{"services/**"}}, ep); err != nil {
-		t.Fatal(err)
-	}
+	provisionConsultReader(t, s)
 	if _, err := s.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: "CASE-GUARD", SeatID: "reader"}); err != nil {
 		t.Fatal(err)
 	}
@@ -594,4 +613,83 @@ func TestConsultResumeClaimGuards(t *testing.T) {
 		t.Fatal(events, err)
 	}
 	t.Log("viewer, foreign workspace/case, writer, hold, duplicate claim, new peer: starts=0")
+}
+
+func TestConsultResumeReassignment(t *testing.T) {
+	ctx := t.Context()
+	const id = "CASE-REASSIGN"
+	s, del := setupLiveChatAutonomousTest(t, id, false)
+	provisionConsultReader(t, s)
+	before, err := s.LoadCase(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("initial owner=%s/%s", before.AssignedSeat, before.AssignedSession)
+	del.onReader = func(req port.ConsultRequest) {
+		current, err := s.LoadCase(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("request=%s/%s ledger=%s/%s", req.SeatID, req.SessionID, current.AssignedSeat, current.AssignedSession)
+		if current.AssignedSeat != req.SeatID || current.AssignedSession != req.SessionID {
+			t.Fatal("reader was not bound before consultation")
+		}
+		res, err := s.ReassignCase(ctx, ReassignCaseRequest{CaseID: id, SeatID: "magi", SessionID: "new-session", ExpectedAssignedSeat: current.AssignedSeat})
+		if err != nil || !res.Changed {
+			t.Fatalf("reassign: %+v %v", res, err)
+		}
+	}
+	_, err = s.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: id, SeatID: "reader", SessionID: "reader-session"})
+	if !errors.Is(err, errResumeChanged) {
+		t.Fatalf("late result: %v", err)
+	}
+	c, events, err := s.LoadCaseWithEvents(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, seq := lastResume(events); seq != 0 || c.AssignedSeat != "magi" || c.AssignedSession != "new-session" {
+		t.Fatal(c, seq)
+	}
+	t.Logf("preserved owner=%s/%s", c.AssignedSeat, c.AssignedSession)
+	if _, err := s.SaveCaseSteps(id, c.Zone, []CaseStep{{StepID: "new", Title: "new owner task"}}); err != nil {
+		t.Fatal(err)
+	}
+	del.onReader = func(port.ConsultRequest) { t.Fatal("stale reader started") }
+	if _, err := s.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: id, SeatID: "reader", SessionID: "reader-session"}); !errors.Is(err, errResumeChanged) {
+		t.Fatalf("stale direct request: %v", err)
+	}
+	if steps := s.ListCaseSteps(id, c.Zone, c.Zone); len(steps) != 1 || steps[0].StepID != "new" {
+		t.Fatalf("stale request changed steps: %+v", steps)
+	}
+}
+
+func TestConsultResumeStaleAssignment(t *testing.T) {
+	ctx := t.Context()
+	const id = "CASE-STALE"
+	s, _ := setupLiveChatAutonomousTest(t, id, false)
+	provisionConsultReader(t, s)
+	if _, err := s.SolveCaseAutonomously(ctx, AutonomousSolveRequest{CaseID: id, SeatID: "reader", SessionID: "reading"}); err != nil {
+		t.Fatal(err)
+	}
+	c, events, err := s.LoadCaseWithEvents(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, seq := lastResume(events)
+	if seq == 0 || c.AssignedSeat != "reader" || c.AssignedSession != "reading" || m.AssignedSeat != c.AssignedSeat || m.AssignedSession != c.AssignedSession {
+		t.Fatal(c, m, seq)
+	}
+	t.Logf("request=reader/reading ledger=%s/%s resume=%d", c.AssignedSeat, c.AssignedSession, seq)
+	d := CaseDispatch{Source: "consult_resume", Request: "stale", Seat: c.AssignedSeat, ResumeSeq: seq}
+	if err := s.ClaimDispatch(ctx, c, d); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []string{"changed", "reading"} {
+		if _, err := s.ReassignCase(ctx, ReassignCaseRequest{CaseID: id, SeatID: "reader", SessionID: session}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.startConsultDispatch(ctx, c, d, "late"); !errors.Is(err, errResumeChanged) {
+			t.Fatalf("started stale claim after %s: %v", session, err)
+		}
+	}
 }

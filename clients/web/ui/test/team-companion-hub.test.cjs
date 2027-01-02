@@ -56,8 +56,8 @@ test('CASE-NERV-651 / CASE-NERV-1073: SeatHubTabs provides unified 5-tab compani
 
 test('CASE-NERV-1094: #seats-filter-bar uses flexible compact search field, left-aligned filters, right-aligned actions, and full-width mobile search', () => {
   const seatsJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java');
-  const css = read('shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css');
-  const bundleCss = read('shell-ui/src/main/webapp/console.css');
+  const css = read('shell-ui/src/main/webapp/css/26b-seats-hub.css');
+  const bundleCss = read('shell-ui/src/main/webapp/packages/seats/bundle.css');
 
   assert.match(seatsJava, /searchField\.className\s*=\s*"agents-filter-search seats-search-field"/);
   assert.match(seatsJava, /chips\.className\s*=\s*"agents-filter-chips agents-status-chips seats-filter-chips"/);
@@ -75,7 +75,7 @@ test('CASE-NERV-966: companion and settings tabs expose concise labels, full acc
   const hubJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/SeatHubTabs.java');
   const settingsJava = read('settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java');
   const viewJava = read('ui-components/src/main/java/dev/sayaya/nerv/components/View.java');
-  const css = read('shell-ui/src/main/webapp/console.css');
+  const css = read('shell-ui/src/main/webapp/console.css') + '\n' + read('shell-ui/src/main/webapp/packages/seats/bundle.css');
 
   assert.match(hubJava, /createScrollableTabShell\(holder,\s*tabs\)/);
   assert.match(hubJava, /seats\.hub\.tabActivityShort/);

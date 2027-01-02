@@ -11,7 +11,7 @@ test('CASE-NERV-522: join_cluster wizard previews workspace_meta and settings ma
   const wizardJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/26-setup-wizard-review.js'), 'utf8');
   const authJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/20-settings-auth.js'), 'utf8');
   const wsJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js'), 'utf8');
-  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8');
+  const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/25-settings-peers-and-routines.css'), 'utf8') + '\n' + fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/26-companions-workloads.css'), 'utf8');
   const settingsPanelJava = fs.readFileSync(
     path.join(uiRoot, 'settings-ui/src/main/java/dev/sayaya/nerv/settings/SettingsNodeConfigPanel.java'),
     'utf8'

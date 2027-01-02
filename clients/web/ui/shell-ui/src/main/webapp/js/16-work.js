@@ -101,7 +101,8 @@
     if (!owner && tab === "cases") return {};
     const p = new URLSearchParams(location.search);
     const isTimeline = !id && workListMode(tab, p) === "timeline";
-    const wantsRuns = tab === "runs" || isTimeline;
+    const isRoutineDetail = tab === "routines" && Boolean(id);
+    const wantsRuns = tab === "runs" || isTimeline || isRoutineDetail;
     const params = new URLSearchParams(scope);
     params.set("range", p.get("range") || "all");
     if (owner) params.set("seat_id", owner);
@@ -123,6 +124,14 @@
     }
     try {
       const history = await request("/api/work?" + query, opts);
+      if (isRoutineDetail && (!Array.isArray(history?.runs) || history.runs.length === 0)) {
+        try {
+          const detailRuns = await request("/api/routines/runs?" + params, opts);
+          if (detailRuns && Array.isArray(detailRuns.runs)) {
+            return {history: {...history, runs: detailRuns.runs, runs_total: detailRuns.total}};
+          }
+        } catch (_) { /* keep primary history */ }
+      }
       return {history};
     } catch (err) {
       // Older servers and the static demo expose only the legacy projections.
@@ -2123,11 +2132,32 @@
         }
       }
       if (id) {
-        for (const value of [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt]) {
+        const routineActiveNow = type === "routine" && (
+          String(status || "").toLowerCase() === "running" ||
+          (Array.isArray(runs) && runs.some(x => x && x.routine_id === key && String(x.status || "").toLowerCase() === "running"))
+        );
+        const detailFields = type === "routine"
+          ? [r.prompt, r.next_run_at, r.last_summary, r.summary, r.error, r.report || r.excerpt]
+          : [r.prompt, r.next_run_at, r.last_summary, r.last_error, r.summary, r.error, r.report || r.excerpt];
+        for (const value of detailFields) {
           if (!value) continue;
           const p = add(card, "p", "");
           if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, value);
           else p.textContent = value;
+        }
+        if (type === "routine" && r.last_error) {
+          if (routineActiveNow) {
+            const staleErr = add(card, "div", "", "nerv-routine-stale-error");
+            staleErr.dataset.staleLastError = "true";
+            add(staleErr, "span", t("work.run.previousErrorLabel", "이전 실행 오류 (현재 실행과 별개)"), "nerv-routine-stale-error-kicker");
+            const p = add(staleErr, "p", "");
+            if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, r.last_error);
+            else p.textContent = r.last_error;
+          } else {
+            const p = add(card, "p", "");
+            if (typeof appendLinkifiedEntityText === "function") appendLinkifiedEntityText(p, r.last_error);
+            else p.textContent = r.last_error;
+          }
         }
         if (type === "case") {
           const depSlot = add(card, "div", "", "work-dep-slot");
@@ -2192,6 +2222,90 @@
           attachWorkBtnIcon(add(links, "md-outlined-button", text("run")), "bolt").onclick = () => runSchedulerRoutine(key);
           attachWorkBtnIcon(add(links, "md-outlined-button", text(r.enabled ? "pause" : "resume")), "clock").onclick = () => toggleSchedulerRoutine(key, !r.enabled);
           attachWorkBtnIcon(add(links, "md-outlined-button", t("agents.routineDelete", "삭제")), "trash-can").onclick = () => deleteSchedulerRoutine(key, () => go("/work/routines"));
+        }
+        // CASE-NERV-1584: Mount shared chronological execution history timeline directly on Routine Detail
+        if (typeof NervRunHistoryTimeline !== "undefined") {
+          const timelineHost = add(card, "section", "", "work-routine-run-history");
+          timelineHost.dataset.routineRunHistory = key;
+          timelineHost.setAttribute("aria-label", t("work.run.historyTitle", "실행 이력"));
+          const initialRuns = (Array.isArray(runs) ? runs : [])
+            .filter(item => item && String(item.routine_id || "") === String(key));
+          const expandedMap = new Map();
+          let liveTimer = null;
+          let disposed = false;
+
+          const stopLivePoll = () => {
+            if (liveTimer) {
+              clearInterval(liveTimer);
+              liveTimer = null;
+            }
+          };
+
+          const renderTimeline = (state, list, totalCount, errMsg) => {
+            if (disposed || !timelineHost.isConnected) {
+              stopLivePoll();
+              return;
+            }
+            NervRunHistoryTimeline.render(timelineHost, {
+              state,
+              runs: list,
+              total: totalCount || list.length,
+              errorMessage: errMsg,
+              expandedMap,
+              canManage: Boolean(manage && manager),
+              onNavigate: (href) => go(href),
+              onRefresh: () => loadLatestRuns(false),
+              onRetryRun: () => runSchedulerRoutine(key),
+              onResumeRoutine: () => toggleSchedulerRoutine(key, true)
+            });
+            const anyActive = list.some(it => NervRunHistoryTimeline.isRunActive(it?.status));
+            if (anyActive && !liveTimer && !disposed) {
+              liveTimer = setInterval(() => {
+                if (disposed || !timelineHost.isConnected) {
+                  stopLivePoll();
+                  return;
+                }
+                loadLatestRuns(true);
+              }, 2500);
+            } else if (!anyActive) {
+              stopLivePoll();
+            }
+          };
+
+          const loadLatestRuns = async (silent) => {
+            if (disposed) return;
+            if (!silent && initialRuns.length === 0) {
+              renderTimeline("loading", [], 0, "");
+            }
+            try {
+              const qp = new URLSearchParams();
+              qp.set("zone", zone || "secure");
+              if (workspaceId) qp.set("workspace_id", workspaceId);
+              qp.set("routine_id", key);
+              qp.set("range", "all");
+              qp.set("limit", "50");
+              const res = await request("/api/routines/runs?" + qp.toString());
+              if (disposed) return;
+              const fresh = Array.isArray(res?.runs) ? res.runs : [];
+              renderTimeline("ready", fresh, Number(res?.total || fresh.length), "");
+            } catch (err) {
+              if (disposed) return;
+              renderTimeline("error", initialRuns, initialRuns.length, err?.message || "");
+            }
+          };
+
+          if (initialRuns.length > 0) {
+            renderTimeline("ready", initialRuns, Number(history?.runs_total || initialRuns.length), "");
+          } else {
+            loadLatestRuns(false);
+          }
+
+          if (typeof onPageCleanup === "function") {
+            onPageCleanup(() => {
+              disposed = true;
+              stopLivePoll();
+            });
+          }
         }
       }
     }

@@ -103,7 +103,7 @@ func measureReleaseOverlap(t *testing.T) (prs, ci, refs, peak, merged, hits int)
 
 // Auto-merge must not trust a prior inspection if the branch or CI moved.
 func TestGitHubReleaseFinalGuard(t *testing.T) {
-	for _, change := range []string{"head", "draft", "base", "ci", "ci403", "clean"} {
+	for _, change := range []string{"head", "draft", "base", "ci", "ci403", "lateCI", "lateTip", "clean"} {
 		t.Run(change, func(t *testing.T) {
 			s, _, rel := newBranchGuardFixture(t, 2)
 			var prs, ci, writes atomic.Int32
@@ -120,7 +120,9 @@ func TestGitHubReleaseFinalGuard(t *testing.T) {
 					if n == 3 && change == "base" {
 						base = "main"
 					}
-					fmt.Fprintf(w, `{"number":2,"state":"open","draft":%t,"mergeable":true,"head":{"sha":"%s","ref":"nerv/case-test"},"base":{"ref":"%s"}}`, n == 3 && change == "draft", head, base)
+					fmt.Fprintf(w, `{"number":2,"state":"open","draft":%t,"mergeable":true,"head":{"repo":{"full_name":"org/repo"},"sha":"%s","ref":"nerv/case-test"},"base":{"ref":"%s","sha":"%s"}}`, n == 3 && change == "draft", head, base, rel.Deployment.CandidateSHA)
+				case path == "compare/"+sha+"..."+rel.Deployment.CandidateSHA:
+					fmt.Fprint(w, `{"status":"behind","behind_by":1}`)
 				case path == "actions/runs":
 					n := ci.Add(1)
 					if change == "ci403" && n == 2 {
@@ -128,7 +130,7 @@ func TestGitHubReleaseFinalGuard(t *testing.T) {
 						return
 					}
 					conclusion := "success"
-					if n == 2 && change == "ci" {
+					if n == 2 && change == "ci" || n == 3 && change == "lateCI" {
 						conclusion = "failure"
 					}
 					fmt.Fprintf(w, `{"workflow_runs":[{"id":1,"name":"ci","path":".github/workflows/ci.yml","head_sha":"%s","status":"completed","conclusion":"%s"}]}`, sha, conclusion)
@@ -140,6 +142,10 @@ func TestGitHubReleaseFinalGuard(t *testing.T) {
 					}
 					fmt.Fprintf(w, `{"merged":true,"sha":"%s"}`, rel.Deployment.CandidateSHA)
 				case strings.HasPrefix(path, "branches/"):
+					if change == "lateTip" {
+						fmt.Fprintf(w, `{"commit":{"sha":"%s"}}`, strings.Repeat("f", 40))
+						return
+					}
 					fmt.Fprintf(w, `{"commit":{"sha":"%s"}}`, rel.Deployment.CandidateSHA)
 				case r.Method == "DELETE" && strings.HasPrefix(path, "git/refs/heads/nerv/"):
 					w.WriteHeader(204)
@@ -159,7 +165,11 @@ func TestGitHubReleaseFinalGuard(t *testing.T) {
 			if change == "clean" {
 				want = 1
 			}
-			if ci.Load() != 2 || !strings.HasPrefix(change, "ci") && prs.Load() != 3 || int(writes.Load()) != want || result.MergedCount != want {
+			wantCI := int32(2)
+			if change == "clean" || change == "lateTip" || change == "lateCI" {
+				wantCI = 3
+			}
+			if ci.Load() != wantCI || !strings.HasPrefix(change, "ci") && prs.Load() != 3 || int(writes.Load()) != want || result.MergedCount != want {
 				t.Fatalf("PR %d CI %d PUT %d result %+v", prs.Load(), ci.Load(), writes.Load(), result)
 			}
 		})

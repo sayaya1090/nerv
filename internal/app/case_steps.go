@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"log"
@@ -135,9 +136,6 @@ func normalizeCaseStepsSlice(in []CaseStep, nowISO string) []CaseStep {
 			}
 			rawTitle = cleaned
 		}
-		if assignedSeat != "" && !validSessionIDPattern.MatchString(assignedSeat) {
-			assignedSeat = ""
-		}
 		completion := st.Completion
 		rawTitle = strings.TrimSpace(rawTitle)
 		if strings.HasPrefix(rawTitle, "[test:") || strings.HasPrefix(rawTitle, "[change+test:") {
@@ -236,7 +234,7 @@ func parseStepListFromAnySlice(arr []any) []CaseStep {
 		}
 		assignedSeat := ""
 		for _, k := range []string{"assigned_seat", "seat", "owner", "agent"} {
-			if s, isStr := m[k].(string); isStr && validSessionIDPattern.MatchString(strings.TrimSpace(s)) {
+			if s, isStr := m[k].(string); isStr && strings.TrimSpace(s) != "" {
 				assignedSeat = strings.TrimSpace(s)
 				break
 			}
@@ -604,18 +602,34 @@ func (s *Service) writeCaseSteps(cleanID string, caseZone zone.Zone, change func
 	if err := identifySteps(prev, normalized); err != nil {
 		return nil, err
 	}
+	var seats map[string]archetype.Seat
 	for i := range normalized {
 		st := &normalized[i]
+		newOwner := st.AssignedSeat != ""
 		needsProof := st.Status == CaseStepDone && stepRunner(st.Completion) != "" && !st.verifiedNow
 		st.verifiedNow = false
 		var prior []CaseStep
 		for _, old := range prev {
 			if old.StepID == normalized[i].StepID {
+				newOwner = newOwner && old.AssignedSeat != st.AssignedSeat
 				if old.Status == CaseStepDone && old.Completion == st.Completion && old.AssignedSeat == st.AssignedSeat && old.Title == st.Title {
 					needsProof = false
 				}
 				prior = old.Todos
 				break
+			}
+		}
+		// Validate new assignments against the registry. Retired owners on
+		// historical steps must not prevent unrelated progress updates.
+		if newOwner && s.store != nil {
+			if seats == nil {
+				seats, err = s.ListSeats(context.Background(), caseZone)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if seat, ok := seats[st.AssignedSeat]; !ok || seat.Zone != caseZone {
+				return nil, fmt.Errorf("unknown step owner %q in zone %s", st.AssignedSeat, caseZone)
 			}
 		}
 		if needsProof {

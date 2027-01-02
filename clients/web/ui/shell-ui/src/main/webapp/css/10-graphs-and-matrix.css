@@ -71,31 +71,31 @@ p.panel-sub {
   font-weight: var(--md-sys-typescale-label-medium-weight);
 }
 .flow-edge { fill: none; stroke: var(--md-sys-color-outline); stroke-width: 1.75; transition: opacity 140ms ease, stroke-width 140ms ease; }
-.flow-edge.active { stroke: var(--md-sys-color-primary); stroke-width: 2.25; }
+.flow-edge.active { stroke: var(--dash-info-accent, var(--md-sys-color-primary)); stroke-width: 2.25; }
 .flow-edge.is-live-flow {
-  stroke: var(--md-sys-color-primary);
+  stroke: var(--dash-info-accent, var(--md-sys-color-primary));
   stroke-width: 2.25;
   stroke-dasharray: 8 6;
   animation: nerv-edge-flow 1.15s linear infinite;
 }
-.flow-edge.warn { stroke: var(--md-sys-color-tertiary); stroke-width: 2; }
-.flow-edge.dashed { stroke: var(--md-sys-color-tertiary); stroke-dasharray: 5 4; stroke-width: 1.75; }
+.flow-edge.warn { stroke: var(--dash-warn-accent, var(--md-sys-color-tertiary)); stroke-width: 2; }
+.flow-edge.dashed { stroke: var(--dash-warn-accent, var(--md-sys-color-tertiary)); stroke-dasharray: 5 4; stroke-width: 1.75; }
 @keyframes nerv-edge-flow {
   from { stroke-dashoffset: 28; }
   to { stroke-dashoffset: 0; }
 }
 @keyframes nerv-node-breathe {
   0%, 100% {
-    filter: drop-shadow(0 0 0 color-mix(in srgb, var(--md-sys-color-primary) 0%, transparent));
+    filter: drop-shadow(0 0 0 color-mix(in srgb, var(--dash-info-accent, var(--md-sys-color-primary)) 0%, transparent));
     stroke-width: 1.5;
   }
   50% {
-    filter: drop-shadow(0 0 8px color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent));
+    filter: drop-shadow(0 0 8px color-mix(in srgb, var(--dash-info-accent, var(--md-sys-color-primary)) 42%, transparent));
     stroke-width: 2.2;
   }
 }
 .flow-node.is-live-node .flow-node-box {
-  stroke: var(--md-sys-color-primary);
+  stroke: var(--dash-info-accent, var(--md-sys-color-primary));
   animation: nerv-node-breathe 2.4s ease-in-out infinite;
 }
 }
@@ -113,8 +113,8 @@ p.panel-sub {
 }
 @layer components {
 .flow-arrow { fill: var(--md-sys-color-outline); }
-.flow-arrow.active { fill: var(--md-sys-color-primary); }
-.flow-arrow.warn, .flow-arrow.dashed { fill: var(--md-sys-color-tertiary); }
+.flow-arrow.active { fill: var(--dash-info-accent, var(--md-sys-color-primary)); }
+.flow-arrow.warn, .flow-arrow.dashed { fill: var(--dash-warn-accent, var(--md-sys-color-tertiary)); }
 .flow-edge-label {
   fill: var(--md-sys-color-on-surface-variant);
   font-family: var(--nerv-font-sans);
@@ -147,9 +147,10 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   fill: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface-container-lowest));
   stroke: var(--md-sys-color-primary);
 }
-.flow-node[data-tone="active"] .flow-node-box { stroke: var(--md-sys-color-primary); }
-.flow-node[data-tone="warn"] .flow-node-box { stroke: var(--md-sys-color-tertiary); }
-.flow-node[data-tone="error"] .flow-node-box { stroke: var(--md-sys-color-error); }
+.flow-node[data-tone="active"] .flow-node-box { stroke: var(--dash-info-accent, var(--md-sys-color-primary)); }
+.flow-node[data-tone="done"] .flow-node-box { stroke: var(--dash-success-border, var(--md-sys-color-outline-variant)); }
+.flow-node[data-tone="warn"] .flow-node-box { stroke: var(--dash-warn-accent, var(--md-sys-color-tertiary)); }
+.flow-node[data-tone="error"] .flow-node-box { stroke: var(--dash-error-accent, var(--md-sys-color-error)); }
 .flow-node-pill { fill: var(--md-sys-color-surface-container-high); }
 .flow-node-badge {
   fill: var(--md-sys-color-on-surface-variant);
@@ -157,14 +158,14 @@ svg.flow-svg.has-node-focus .flow-edge-label.is-connected {
   font-size: var(--md-sys-typescale-label-small-size);
   font-weight: var(--md-sys-typescale-label-small-weight);
 }
-.flow-node[data-tone="active"] .flow-node-pill { fill: var(--md-sys-color-primary-container); }
-.flow-node[data-tone="active"] .flow-node-badge { fill: var(--md-sys-color-on-primary-container); }
-.flow-node[data-tone="done"] .flow-node-pill { fill: var(--md-sys-color-secondary-container); }
-.flow-node[data-tone="done"] .flow-node-badge { fill: var(--md-sys-color-on-secondary-container); }
-.flow-node[data-tone="warn"] .flow-node-pill { fill: var(--md-sys-color-tertiary-container); }
-.flow-node[data-tone="warn"] .flow-node-badge { fill: var(--md-sys-color-on-tertiary-container); }
-.flow-node[data-tone="error"] .flow-node-pill { fill: var(--md-sys-color-error-container); }
-.flow-node[data-tone="error"] .flow-node-badge { fill: var(--md-sys-color-on-error-container); }
+.flow-node[data-tone="active"] .flow-node-pill { fill: var(--dash-info-bg, var(--md-sys-color-primary-container)); }
+.flow-node[data-tone="active"] .flow-node-badge { fill: var(--dash-info-fg, var(--md-sys-color-on-primary-container)); }
+.flow-node[data-tone="done"] .flow-node-pill { fill: var(--dash-success-bg, var(--md-sys-color-secondary-container)); }
+.flow-node[data-tone="done"] .flow-node-badge { fill: var(--dash-success-fg, var(--md-sys-color-on-secondary-container)); }
+.flow-node[data-tone="warn"] .flow-node-pill { fill: var(--dash-warn-bg, var(--md-sys-color-tertiary-container)); }
+.flow-node[data-tone="warn"] .flow-node-badge { fill: var(--dash-warn-fg, var(--md-sys-color-on-tertiary-container)); }
+.flow-node[data-tone="error"] .flow-node-pill { fill: var(--dash-error-bg, var(--md-sys-color-error-container)); }
+.flow-node[data-tone="error"] .flow-node-badge { fill: var(--dash-error-fg, var(--md-sys-color-on-error-container)); }
 .flow-node-code {
   fill: var(--md-sys-color-on-surface-variant);
   font-family: var(--nerv-font-mono);
@@ -479,8 +480,8 @@ body.dock-side-right:not(.dock-collapsed) .lanes {
   background: color-mix(in srgb, var(--md-sys-color-outline-variant) 45%, transparent);
 }
 .ms-chk-ratio.is-done {
-  background: color-mix(in srgb, var(--nerv-green, #16a34a) 18%, transparent);
-  color: var(--nerv-green, #15803d);
+  background: color-mix(in srgb, var(--nerv-status-success-accent) 18%, transparent);
+  color: var(--nerv-status-success-fg);
 }
 .ms-chk-list {
   display: flex;
@@ -607,16 +608,16 @@ span.ms-label-chip.tone-blue {
   color: var(--md-sys-color-primary);
 }
 span.ms-label-chip.tone-amber {
-  background: color-mix(in srgb, var(--nerv-orange, #d97706) 18%, transparent);
-  color: var(--nerv-orange, #b45309);
+  background: color-mix(in srgb, var(--nerv-status-warn-accent) 18%, transparent);
+  color: var(--nerv-status-warn-fg);
 }
 span.ms-label-chip.tone-purple {
-  background: color-mix(in srgb, #7c3aed 16%, transparent);
-  color: #7c3aed;
+  background: color-mix(in srgb, var(--nerv-cat-purple-accent) 16%, transparent);
+  color: var(--nerv-cat-purple-accent);
 }
 span.ms-label-chip.tone-teal {
-  background: color-mix(in srgb, #0d9488 16%, transparent);
-  color: #0d9488;
+  background: color-mix(in srgb, var(--nerv-cat-teal-accent) 16%, transparent);
+  color: var(--nerv-cat-teal-accent);
 }
 .ms-due-chip {
   display: inline-flex;
@@ -634,8 +635,8 @@ span.ms-label-chip.tone-teal {
   color: var(--md-sys-color-error);
 }
 .ms-due-chip.is-soon {
-  background: color-mix(in srgb, var(--nerv-orange, #d97706) 20%, transparent);
-  color: var(--nerv-orange, #b45309);
+  background: color-mix(in srgb, var(--nerv-status-warn-accent) 20%, transparent);
+  color: var(--nerv-status-warn-fg);
 }
 .ms-trello-bar {
   display: flex;
@@ -660,8 +661,8 @@ span.ms-label-chip.tone-teal {
   color: var(--md-sys-color-on-surface-variant);
 }
 .ms-meta-pill.is-done {
-  background: color-mix(in srgb, var(--nerv-green, #16a34a) 16%, transparent);
-  color: var(--nerv-green, #15803d);
+  background: color-mix(in srgb, var(--nerv-status-success-accent) 16%, transparent);
+  color: var(--nerv-status-success-fg);
 }
 .ms-meta-link,
 .ms-meta-btn {

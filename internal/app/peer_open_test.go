@@ -53,7 +53,7 @@ func TestPeerOpenIntegration(t *testing.T) {
 		old, num int
 		advanced bool
 	}{
-		{"1435-advanced", 1494, 1512, true}, {"1434-same", 1498, 1511, false}, {"1434-conflict", 1498, 1511, true},
+		{"1604-first-conflict", 1494, 1607, true}, {"1435-advanced", 1494, 1512, true}, {"1434-same", 1498, 1511, false}, {"1434-conflict", 1498, 1511, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -86,6 +86,13 @@ func TestPeerOpenIntegration(t *testing.T) {
 			tip := base
 			if tc.advanced {
 				write("extra", "new release")
+				if tc.num == 1607 {
+					write("manifest.json", "release")
+					if e := os.Mkdir(filepath.Join(repo, "test"), 0700); e != nil {
+						t.Fatal(e)
+					}
+					write("test/package.json", "release")
+				}
 				if tc.name == "1434-conflict" {
 					write("fix.txt", "conflicting release edit")
 				}
@@ -146,7 +153,40 @@ func TestPeerOpenIntegration(t *testing.T) {
 			// The submitted snapshot may already contain the edit but have only
 			// the release as its parent (the #1435 checkpoint shape).
 			checkpoint := edit
-			if tc.advanced && tc.name != "1434-conflict" {
+			if tc.num == 1607 {
+				git("checkout", "-b", "unpublished", base)
+				if e := os.MkdirAll(filepath.Join(repo, "test"), 0700); e != nil {
+					t.Fatal(e)
+				}
+				write("manifest.json", "checkpoint")
+				write("test/package.json", "checkpoint")
+				checkpoint = commit("unpublished")
+				cp := caseCheckpoint{Step: "case_solve", Seat: seat.SeatID, Session: "sess", Repo: seat.RepoID, Branch: testDedicatedBranch}
+				if e = cp.record(ctx, s, parent, port.Cell{BaseSHA: base, HeadSHA: checkpoint}); e != nil {
+					t.Fatal(e)
+				}
+				first, cleanup, k, err := s.acquireCaseWorkspace(ctx, parent, seat, "sess", "case_solve", testDedicatedBranch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer cleanup()
+				if strings.Join(first.ReleaseCheckout.Conflicts, ",") != "manifest.json,test/package.json" || first.ReleaseCheckout.PRHead != edit {
+					t.Fatal(first.ReleaseCheckout)
+				}
+				for _, path := range first.ReleaseCheckout.Conflicts {
+					if err = os.WriteFile(filepath.Join(first.Path, path), []byte("release+checkpoint"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				resolved, _, err := provider.CommitWorkCell(ctx, first, "resolved")
+				if err != nil || !s.peerAncestor(ctx, "repo", checkpoint, resolved.HeadSHA) || s.peerAncestor(ctx, "repo", edit, resolved.HeadSHA) {
+					t.Fatal(err, resolved)
+				}
+				if err = k.record(ctx, s, parent, resolved); err != nil {
+					t.Fatal(err)
+				}
+				checkpoint = resolved.HeadSHA
+			} else if tc.advanced && tc.name != "1434-conflict" {
 				write("fix.txt", "fixed")
 				checkpoint = commit("submitted snapshot")
 				cp := caseCheckpoint{Step: "case_solve", Seat: seat.SeatID, Session: "sess", Repo: seat.RepoID, Branch: testDedicatedBranch}
@@ -194,6 +234,12 @@ func TestPeerOpenIntegration(t *testing.T) {
 			}
 			if !s.peerAncestor(ctx, "repo", checkpoint, w.HeadSHA) || !s.peerAncestor(ctx, "repo", edit, w.HeadSHA) || !s.peerAncestor(ctx, "repo", tip, w.HeadSHA) {
 				t.Fatal("lost parent")
+			}
+			if tc.num == 1607 {
+				if git("show", w.HeadSHA+":test/package.json") != "release+checkpoint" || git("show", w.HeadSHA+":fix.txt") != "fixed" || remote.pushes != 0 {
+					t.Fatal("missing resolution or premature push")
+				}
+				return
 			}
 			if tc.advanced && git("rev-parse", checkpoint+"^{tree}") != tree {
 				t.Fatal("changed submitted tree")

@@ -140,7 +140,7 @@
         th.setAttribute("scope", "col");
         th.style.textAlign = "left";
         th.style.padding = "8px 10px";
-        th.style.borderBottom = "1px solid var(--border, currentColor)";
+        th.style.borderBottom = "1px solid var(--md-sys-color-outline-variant)";
         headRow.append(th);
       }
       thead.append(headRow);
@@ -151,7 +151,7 @@
         for (const col of cols) {
           const td = createEl(doc, "td", "", row && typeof row === "object" ? (row[col.key] ?? "") : "");
           td.style.padding = "8px 10px";
-          td.style.borderBottom = "1px solid var(--border, rgba(128,128,128,0.2))";
+          td.style.borderBottom = "1px solid var(--md-sys-color-outline-variant)";
           tr.append(td);
         }
         tbody.append(tr);
@@ -194,13 +194,21 @@
         track.style.width = "100%";
         track.style.height = "8px";
         track.style.borderRadius = "4px";
-        track.style.background = "var(--surface-2, rgba(128,128,128,0.2))";
+        track.style.background = "var(--md-sys-color-surface-container-highest)";
         track.style.overflow = "hidden";
         const fill = createEl(doc, "div", "");
         fill.setAttribute("data-host-ui-bar-pct", String(pct));
         fill.style.width = pct + "%";
         fill.style.height = "100%";
-        fill.style.background = tone === "error" ? "var(--danger, #e5484d)" : (tone === "warn" ? "var(--warn, #f5a623)" : "var(--accent, #ff6b00)");
+        fill.style.background = tone === "error"
+          ? "var(--nerv-status-error-accent)"
+          : (tone === "warn"
+            ? "var(--nerv-status-warn-accent)"
+            : (tone === "done"
+              ? "var(--nerv-status-success-accent)"
+              : (tone === "neutral"
+                ? "var(--nerv-status-neutral-accent)"
+                : "var(--nerv-status-info-accent)")));
         track.append(fill);
         row.append(meta, track);
         list.append(row);

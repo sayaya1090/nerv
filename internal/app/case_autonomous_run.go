@@ -241,6 +241,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return s.pauseForCaseTime(ctx, c, seat.SeatID, sessID, 0)
 	}
 	if prep.resetSteps {
+		// Reject stale direct requests before resetting the new owner's steps.
+		if err := s.bindConsultReader(ctx, c, req, seat, sessID); err != nil {
+			return AutonomousSolveResult{}, err
+		}
 		reseeded := ExtractAgentTodoSteps(c.Details)
 		if reseeded == nil {
 			reseeded = []CaseStep{}
@@ -372,6 +376,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("작업공간 생성 실패 (대상 브랜치 %q): %v", targetBranch, err))
 	}
 	defer func() { release() }()
+	if req.Dispatch.DependencySeq != 0 && workCell.ReleaseCheckout != nil && len(workCell.ReleaseCheckout.Conflicts) > 0 {
+		return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, 0, fmt.Sprintf("체크포인트 충돌 · 자동 재개 중지 %q", workCell.ReleaseCheckout.Conflicts))
+	}
 	if c.Repair != nil && (!workCell.RepoBacked || workCell.RepoID != c.Repair.RepoID) {
 		return AutonomousSolveResult{}, errors.New("승인된 저장소의 Git 작업트리를 확인하세요")
 	}
@@ -743,6 +750,9 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 			if incompleteReason == "" {
 				assessTurn(hasChanges)
 			}
+			if errors.Is(assessmentErr, errReleaseMoved) && committedCell.ReleaseCheckout != nil {
+				moved, incompleteReason, assessmentErr = true, assessmentErr.Error(), nil
+			}
 			if assessmentErr == nil && c.Repair != nil && !waiting && incompleteReason == "" {
 				if !hasChanges || committedCell.HeadSHA == "" {
 					incompleteReason = "수정 커밋이 없어 독립 검증을 시작할 수 없습니다"
@@ -785,7 +795,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		// The commit is durable before we relinquish the previous workspace.
 		if moved {
 			if releaseRetries >= 2 || minutesElapsed >= maxMin {
-				break
+				return s.escalateAutonomousSolveFailure(ctx, c, seat, sessID, minutesElapsed, "재통합 한도 도달. 원격 이력과 후보를 확인한 뒤 재개하세요. "+incompleteReason)
 			}
 			releaseRetries++
 			next, cleanup, cp, e := s.acquireCaseWorkspace(ctx, c, seat, sessID, "case_solve", targetBranch)
@@ -978,7 +988,8 @@ func (s *Service) solveConsultationAttempt(ctx context.Context, c *caseflow.Case
 		} else if strings.TrimSpace(turn.Findings) == "" {
 			return result, nil
 		}
-		data, _ := json.Marshal(hillMovedPayload{FollowUp: follow, From: fresh.State, To: next, AssignedSeat: seat.SeatID, AssignedSession: session, Reason: reason})
+		keepSeat, keepSess := s.preserveReassignedOwner(ctx, c.ID, seat.SeatID, session)
+		data, _ := json.Marshal(hillMovedPayload{FollowUp: follow, From: fresh.State, To: next, AssignedSeat: keepSeat, AssignedSession: keepSess, Reason: reason})
 		if err := s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: data}); err != nil {
 			return AutonomousSolveResult{}, err
 		}
