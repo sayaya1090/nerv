@@ -51,16 +51,21 @@ LONG = {"e2e-uncovered-screens.cjs", "e2e-console-regressions.cjs",
 def slot(directory, name):
     with (directory / name).open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        while True:
-            for i in range(MAX_WORKERS):
-                with (directory / f"slot-{i}").open("a") as token:
-                    try:
-                        fcntl.flock(token, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        continue
-                    yield
-                    return
-            time.sleep(0.2)
+        # Stop short suites repeatedly reclaiming a slot while an earlier
+        # long suite is waiting. Only admission is serialized, never the test.
+        with (directory / "admission").open("a") as admission:
+            fcntl.flock(admission, fcntl.LOCK_EX)
+            while True:
+                for i in range(MAX_WORKERS):
+                    with (directory / f"slot-{i}").open("a") as token:
+                        try:
+                            fcntl.flock(token, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            continue
+                        fcntl.flock(admission, fcntl.LOCK_UN)
+                        yield
+                        return
+                time.sleep(0.05)
 
 
 def run_suites(names, workers, directory):
