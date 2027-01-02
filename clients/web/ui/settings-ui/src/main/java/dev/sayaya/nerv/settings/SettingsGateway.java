@@ -23,6 +23,7 @@ public interface SettingsGateway {
     void manageUsers();
     void saveSettings(String settingsJson);
     void manageOpenCodex(String bodyJson, Host.JsonCallback onDone);
+    void manageOpenAntigravity(String bodyJson, Host.JsonCallback onDone);
     void runDoctor(Host.JsonCallback onResult);
     void runSchedulerJob(String job);
     void loadPeers(Host.JsonCallback onDone);

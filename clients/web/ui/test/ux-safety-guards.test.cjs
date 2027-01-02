@@ -249,6 +249,10 @@ test('CASE-NERV-1449: only managed authentication opts out of resetting the dirt
     await ctx.manageOpenCodex(JSON.stringify({ action }), () => events.push('done'));
     assert.deepEqual(events.splice(0), ['/api/settings/open-codex', 'done'], action);
   }
+  for (const action of ['login', 'status', 'test', 'approve', 'refresh', 'revoke']) {
+    await ctx.manageOpenAntigravity(JSON.stringify({ action }), () => events.push('done'));
+    assert.deepEqual(events.splice(0), ['/api/settings/open-antigravity', 'done'], action);
+  }
   await ctx.saveSchedulerRoutine('{}', false, '', () => events.push('done'));
   assert.deepEqual(events.splice(0), ['/api/scheduler/routines', 'refresh', 'clear', 'done']);
   await ctx.apiRequest('POST', '/other', '{}', null, { refresh: false });
