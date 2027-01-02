@@ -484,112 +484,157 @@ func TestCaseAssignee1592_PreservesHistoryArtifactsReleaseApprovalCheckpointAndF
 		t.Fatalf("reassign expected 200, got %d body=%s", recOK.Code, recOK.Body.String())
 	}
 
-	// Verify ALL 4 HTTP projections immediately reflect seat-ui + queue_position=1 BEFORE execution starts.
-	getJSON := func(path string) []byte {
+	// Verify ALL 4 HTTP projections before and after reload (and zero duplicate rows/queued requests).
+	assertFourProjections := func(targetSrv *Server, phase string, expectQueued bool) {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil)
-		req.Header.Set("Authorization", "Bearer tok-admin")
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET %s expected 200, got %d body=%s", path, rec.Code, rec.Body.String())
+		fetchJSON := func(path string) []byte {
+			t.Helper()
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil)
+			req.Header.Set("Authorization", "Bearer tok-admin")
+			req.Header.Set("Cache-Control", "no-cache")
+			rec := httptest.NewRecorder()
+			targetSrv.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("[%s] GET %s expected 200, got %d body=%s", phase, path, rec.Code, rec.Body.String())
+			}
+			return rec.Body.Bytes()
 		}
-		return rec.Body.Bytes()
-	}
 
-	// (1) Detail: /api/cases/{id}
-	var detailResp struct {
-		Cases []struct {
-			CaseID            string `json:"case_id"`
-			AssignedSeat      string `json:"assigned_seat"`
-			AssignedSession   string `json:"assigned_session"`
-			QueuePosition     int    `json:"queue_position"`
-			TargetReleaseID   string `json:"target_release_id"`
-			AutoMergeOnVerify bool   `json:"auto_merge_on_verify"`
-			RecentOutputs     []struct {
-				SeatID string `json:"seat_id"`
-			} `json:"recent_outputs"`
-			SubmittedResults []struct {
-				Seat string `json:"seat"`
-			} `json:"submitted_results"`
-		} `json:"cases"`
-	}
-	_ = json.Unmarshal(getJSON("/api/cases/"+c.ID+"?zone=secure"), &detailResp)
-	if len(detailResp.Cases) != 1 {
-		t.Fatalf("detail expected 1 case, got %d", len(detailResp.Cases))
-	}
-	dc := detailResp.Cases[0]
-	if dc.AssignedSeat != "seat-ui" || dc.AssignedSession != "" || dc.QueuePosition != 1 || dc.TargetReleaseID != targetReleaseID || !dc.AutoMergeOnVerify {
-		t.Fatalf("detail projection mismatch: %+v", dc)
-	}
-	if len(dc.RecentOutputs) == 0 || dc.RecentOutputs[0].SeatID != "seat-core" {
-		t.Fatalf("prior run history owner not preserved: %+v", dc.RecentOutputs)
-	}
-	if len(dc.SubmittedResults) == 0 || dc.SubmittedResults[0].Seat != "seat-core" {
-		t.Fatalf("prior artifact/submitted_result owner not preserved: %+v", dc.SubmittedResults)
-	}
-
-	// (2) List: /api/cases & (3) Dashboard: /api/cases?dashboard=1
-	for _, ep := range []string{"/api/cases?zone=secure", "/api/cases?zone=secure&dashboard=1"} {
-		var listResp struct {
+		// (1) Detail: /api/cases/{id}
+		var detailResp struct {
 			Cases []struct {
-				CaseID        string `json:"case_id"`
-				AssignedSeat  string `json:"assigned_seat"`
-				Queued        bool   `json:"queued"`
-				QueuePosition int    `json:"queue_position"`
+				CaseID            string `json:"case_id"`
+				AssignedSeat      string `json:"assigned_seat"`
+				AssignedSession   string `json:"assigned_session"`
+				QueuePosition     int    `json:"queue_position"`
+				TargetReleaseID   string `json:"target_release_id"`
+				AutoMergeOnVerify bool   `json:"auto_merge_on_verify"`
+				RecentOutputs     []struct {
+					SeatID string `json:"seat_id"`
+				} `json:"recent_outputs"`
+				SubmittedResults []struct {
+					Seat string `json:"seat"`
+				} `json:"submitted_results"`
 			} `json:"cases"`
 		}
-		_ = json.Unmarshal(getJSON(ep), &listResp)
-		found := false
-		for _, row := range listResp.Cases {
-			if row.CaseID == c.ID {
-				found = true
-				isDashboard := ep == "/api/cases?zone=secure&dashboard=1"
-				if row.AssignedSeat != "seat-ui" || !row.Queued || (!isDashboard && row.QueuePosition != 1) {
-					t.Fatalf("%s mismatch: %+v", ep, row)
+		_ = json.Unmarshal(fetchJSON("/api/cases/"+c.ID+"?zone=secure"), &detailResp)
+		if len(detailResp.Cases) != 1 {
+			t.Fatalf("[%s] detail expected 1 case, got %d", phase, len(detailResp.Cases))
+		}
+		dc := detailResp.Cases[0]
+		if dc.AssignedSeat != "seat-ui" || dc.AssignedSession != "" || dc.TargetReleaseID != targetReleaseID || !dc.AutoMergeOnVerify {
+			t.Fatalf("[%s] detail projection mismatch: %+v", phase, dc)
+		}
+		if expectQueued && dc.QueuePosition != 1 {
+			t.Fatalf("[%s] detail expected queue_position=1, got %+v", phase, dc)
+		}
+		if len(dc.RecentOutputs) == 0 || dc.RecentOutputs[0].SeatID != "seat-core" {
+			t.Fatalf("[%s] prior run history owner not preserved: %+v", phase, dc.RecentOutputs)
+		}
+		if len(dc.SubmittedResults) == 0 || dc.SubmittedResults[0].Seat != "seat-core" {
+			t.Fatalf("[%s] prior artifact/submitted_result owner not preserved: %+v", phase, dc.SubmittedResults)
+		}
+
+		// (2) List: /api/cases & (3) Dashboard: /api/cases?dashboard=1 (also checks zero duplicate rows)
+		for _, ep := range []string{"/api/cases?zone=secure", "/api/cases?zone=secure&dashboard=1"} {
+			var listResp struct {
+				Cases []struct {
+					CaseID        string `json:"case_id"`
+					AssignedSeat  string `json:"assigned_seat"`
+					Queued        bool   `json:"queued"`
+					QueuePosition int    `json:"queue_position"`
+				} `json:"cases"`
+			}
+			_ = json.Unmarshal(fetchJSON(ep), &listResp)
+			matches := 0
+			for _, row := range listResp.Cases {
+				if row.CaseID == c.ID {
+					matches++
+					isDashboard := ep == "/api/cases?zone=secure&dashboard=1"
+					if row.AssignedSeat != "seat-ui" {
+						t.Fatalf("[%s] %s seat mismatch: %+v", phase, ep, row)
+					}
+					if expectQueued && (!row.Queued || (!isDashboard && row.QueuePosition != 1)) {
+						t.Fatalf("[%s] %s queue mismatch: %+v", phase, ep, row)
+					}
+				}
+			}
+			if matches != 1 {
+				t.Fatalf("[%s] %s expected exactly 1 row for %s (no duplicates), got %d", phase, ep, c.ID, matches)
+			}
+		}
+
+		// (4) Seat workloads/queues: /api/agents?zone=secure (verifies zero duplicate queued items)
+		var agentsResp struct {
+			CompanionWorkloads []struct {
+				SeatID       string `json:"seat_id"`
+				UpcomingWork []struct {
+					ID            string `json:"id"`
+					Status        string `json:"status"`
+					QueuePosition int    `json:"queue_position"`
+				} `json:"upcoming_work"`
+			} `json:"companion_workloads"`
+		}
+		_ = json.Unmarshal(fetchJSON("/api/agents?zone=secure"), &agentsResp)
+		var coreCount, uiCount, uiPos1Count int
+		for _, w := range agentsResp.CompanionWorkloads {
+			for _, q := range w.UpcomingWork {
+				if q.ID == c.ID {
+					if w.SeatID == "seat-core" {
+						coreCount++
+					}
+					if w.SeatID == "seat-ui" {
+						uiCount++
+						if q.QueuePosition == 1 {
+							uiPos1Count++
+						}
+					}
 				}
 			}
 		}
-		if !found {
-			t.Fatalf("%s missing case %s", ep, c.ID)
+		if coreCount != 0 {
+			t.Fatalf("[%s] /api/agents seat-core still has %d stale/duplicate upcoming items: %+v", phase, coreCount, agentsResp.CompanionWorkloads)
+		}
+		if expectQueued && (uiCount != 1 || uiPos1Count != 1) {
+			t.Fatalf("[%s] /api/agents seat-ui expected exactly 1 queued item at pos 1, got uiCount=%d uiPos1Count=%d workloads=%+v", phase, uiCount, uiPos1Count, agentsResp.CompanionWorkloads)
 		}
 	}
 
-	// (4) Seat workloads/queues: /api/agents?zone=secure
-	var agentsResp struct {
-		CompanionWorkloads []struct {
-			SeatID       string `json:"seat_id"`
-			UpcomingWork []struct {
-				ID            string `json:"id"`
-				Status        string `json:"status"`
-				QueuePosition int    `json:"queue_position"`
-			} `json:"upcoming_work"`
-		} `json:"companion_workloads"`
-	}
-	_ = json.Unmarshal(getJSON("/api/agents?zone=secure"), &agentsResp)
-	var coreHasQueued, uiHasQueued bool
-	for _, w := range agentsResp.CompanionWorkloads {
-		for _, q := range w.UpcomingWork {
-			if q.ID == c.ID {
-				if w.SeatID == "seat-core" {
-					coreHasQueued = true
-				}
-				if w.SeatID == "seat-ui" && q.QueuePosition == 1 {
-					uiHasQueued = true
-				}
-			}
-		}
-	}
-	if coreHasQueued || !uiHasQueued {
-		t.Fatalf("/api/agents companion_workloads mismatch: coreHasQueued=%v uiHasQueued=%v workloads=%+v", coreHasQueued, uiHasQueued, agentsResp.CompanionWorkloads)
-	}
+	// Before reload: immediately after reassignment acceptance.
+	assertFourProjections(srv, "before_reload", true)
 
-	// Verify fresh ledger reload preserves assignee, empty session, release, auto-merge, resolved approval, and checkpoint event.
+	// After client reload (fresh cache-bypass GETs against live server; verify zero duplicate queued requests).
+	assertFourProjections(srv, "after_client_reload", true)
+	srv.caseExecMu.Lock()
+	if len(srv.seatQueues["seat-core"]) != 0 || len(srv.seatQueues["seat-ui"]) != 1 || srv.caseQueued[c.ID] != "seat-ui" {
+		srv.caseExecMu.Unlock()
+		t.Fatalf("after_client_reload queue state mismatch: core=%d ui=%d mapped=%q", len(srv.seatQueues["seat-core"]), len(srv.seatQueues["seat-ui"]), srv.caseQueued[c.ID])
+	}
+	srv.caseExecMu.Unlock()
+
+	// After full ledger & server reload: reopen JSONL store + fresh Service + fresh Server and verify all 4 HTTP projections.
 	st2, err := jsonl.New(ledgerDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc2 := app.NewService(st2, declass.New())
+	svc2 := app.NewService(st2, declass.New()).
+		WithDeploymentTier("hybrid-zones").
+		WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"codex": stubRoutineWebDelegate{}})
+	svc2.WithWorkspaces(map[string]workspace.Workspace{
+		"ws-a": {ID: "ws-a", Name: "Alpha", Seats: []string{"seat-core", "seat-ui"}},
+		"ws-b": {ID: "ws-b", Name: "Beta", Seats: []string{"seat-other"}},
+	})
+	srv2, err := NewServer(svc2, st2, Config{
+		SessionToken: "tok-admin",
+		OpenToken:    "tok-open",
+		UserFile:     filepath.Join(t.TempDir(), "users.json"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv2.Close()
+	assertFourProjections(srv2, "after_ledger_reload", false)
+
 	reloaded, evs, err := svc2.LoadCaseWithEvents(ctx, c.ID)
 	if err != nil {
 		t.Fatal(err)
