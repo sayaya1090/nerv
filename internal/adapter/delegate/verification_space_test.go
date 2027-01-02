@@ -15,7 +15,7 @@ func TestVerificationWorkerCancellation(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "probe")
 	script := `#!/bin/sh
 set -eu
-test "$NERV_VERIFY_DIR" = "$TMPDIR/verify"
+test "$NERV_VERIFY_DIR" = "$(cd "$TMPDIR" && pwd -P)/verify"
 test "$NERV_VERIFY_GOMODCACHE" = "$NERV_VERIFY_DIR/mod"
 mkdir "$NERV_VERIFY_DIR/base/.github"
 mkdir "$NERV_VERIFY_GOMODCACHE/module"
