@@ -40,7 +40,9 @@ async function patchMockData(page) {
                 merged: false,
                 head_branch: 'nerv/case-nerv-1209',
                 base_branch: 'release/v0.10.107',
-                ci_status: 'success'
+                ci_status: 'success',
+                case_state: 'verified',
+                case_completed: true
               }
             ]
           };

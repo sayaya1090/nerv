@@ -12,6 +12,7 @@ import elemental2.dom.HTMLDetailsElement;
 import elemental2.dom.HTMLElement;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,7 +26,25 @@ final class ReleasePRAndCIPanel {
         this.host = host;
     }
 
+    static boolean isPRCaseCompleted(JSONObject pr, Map<String, JSONObject> caseById) {
+        if (pr == null) return false;
+        if (pr.containsKey("case_completed") && pr.get("case_completed") != null && pr.get("case_completed").isBoolean() != null) {
+            return pr.get("case_completed").isBoolean().booleanValue();
+        }
+        if (caseById == null) return false;
+        String cid = str(pr, "case_id").trim();
+        if (cid.isEmpty()) return false;
+        JSONObject c = caseById.get(cid);
+        if (c == null || bool(c, "aborted")) return false;
+        String st = str(c, "state").trim().toLowerCase();
+        return "verified".equals(st) || "closed".equals(st);
+    }
+
     void renderReleasePRGate(HTMLElement card, String relId, String relState, boolean canManage, JSONObject prRep) {
+        renderReleasePRGate(card, relId, relState, canManage, prRep, null);
+    }
+
+    void renderReleasePRGate(HTMLElement card, String relId, String relState, boolean canManage, JSONObject prRep, List<JSONObject> cases) {
         if (prRep == null) return;
         List<String> references = Releases.strings(prRep, "reference_urls");
         if (!references.isEmpty()) {
@@ -39,10 +58,36 @@ final class ReleasePRAndCIPanel {
         }
         List<JSONObject> prs = Releases.objects(prRep, "pull_requests");
         if (prs.isEmpty()) return;
-        int openCount = (int) num(prRep, "open_count");
-        int mergedCount = (int) num(prRep, "merged_count");
-        int conflictCount = (int) num(prRep, "conflict_count");
-        boolean allMerged = bool(prRep, "all_merged");
+        Map<String, JSONObject> caseById = new HashMap<>();
+        if (cases != null) {
+            for (JSONObject c : cases) {
+                String cid = str(c, "case_id").trim();
+                if (!cid.isEmpty()) caseById.put(cid, c);
+            }
+        }
+        List<JSONObject> visiblePRs = new ArrayList<>();
+        int visibleOpenCount = 0;
+        int visibleMergedCount = 0;
+        int visibleConflictCount = 0;
+        for (JSONObject pr : prs) {
+            if (!isPRCaseCompleted(pr, caseById)) continue;
+            visiblePRs.add(pr);
+            boolean merged = bool(pr, "merged");
+            String prState = str(pr, "state");
+            String errMsg = str(pr, "error");
+            boolean hasConflict = pr.containsKey("mergeable") && pr.get("mergeable").isBoolean() != null
+                    && !pr.get("mergeable").isBoolean().booleanValue();
+            if (merged && errMsg.isEmpty()) {
+                visibleMergedCount++;
+            } else if ("open".equals(prState)) {
+                visibleOpenCount++;
+                if (hasConflict) visibleConflictCount++;
+            }
+        }
+        int hiddenCount = prs.size() - visiblePRs.size();
+        boolean allMerged = !visiblePRs.isEmpty() && hiddenCount == 0
+                && visibleOpenCount == 0 && visibleConflictCount == 0
+                && visibleMergedCount == visiblePRs.size() && bool(prRep, "all_merged");
         boolean deployable = !"released".equals(relState) && !"rolled_back".equals(relState)
                 && !"deploying".equals(relState) && !"rolling_back".equals(relState);
 
@@ -55,10 +100,21 @@ final class ReleasePRAndCIPanel {
         HTMLElement head = add(box, "summary", "");
         head.className = "release-pr-gate-summary";
 
-        String summaryBadge = allMerged
-                ? "✓ " + Labels.t("releases.prAllMerged", "PR 모두 Merged") + " (" + mergedCount + "/" + prs.size() + ")"
-                : Labels.t("releases.prOpenCountNum", "Open PR {0}건", openCount)
-                    + (conflictCount > 0 ? " · " + Labels.t("releases.prConflictCountNum", "충돌 {0}건", conflictCount) : "");
+        String hiddenSuffix = hiddenCount > 0
+                ? " · " + Labels.t("releases.prHiddenIncompleteCount", "미완료 숨김 {0}건", hiddenCount)
+                : "";
+        String summaryBadge;
+        if (visiblePRs.isEmpty()) {
+            summaryBadge = Labels.t("releases.prNoCompletedTargets", "병합 대상 없음") + hiddenSuffix;
+        } else if (allMerged) {
+            summaryBadge = "✓ " + Labels.t("releases.prAllMerged", "PR 모두 Merged") + " (" + visibleMergedCount + "/" + visiblePRs.size() + ")";
+        } else if (visibleOpenCount == 0 && visibleConflictCount == 0 && visibleMergedCount == visiblePRs.size()) {
+            summaryBadge = "✓ " + Labels.t("releases.prCompletedMerged", "완료 케이스 PR Merged") + " (" + visibleMergedCount + "/" + visiblePRs.size() + ")" + hiddenSuffix;
+        } else {
+            summaryBadge = Labels.t("releases.prOpenCountNum", "Open PR {0}건", visibleOpenCount)
+                    + (visibleConflictCount > 0 ? " · " + Labels.t("releases.prConflictCountNum", "충돌 {0}건", visibleConflictCount) : "")
+                    + hiddenSuffix;
+        }
         HTMLElement title = add(head, "strong", Labels.t("releases.prGateTitle", "포함 케이스 PR Merge 게이트") + " — " + summaryBadge);
         title.style.setProperty("font-size", "0.84rem");
 
@@ -68,19 +124,30 @@ final class ReleasePRAndCIPanel {
             tip.setAttribute("title", branchHead);
             tip.className = "release-pr-head";
         }
-        if (canManage && deployable && openCount > 0 && conflictCount == 0) {
+        if (canManage && deployable && visibleOpenCount > 0 && visibleConflictCount == 0) {
+            final int batchCount = visibleOpenCount;
             HTMLElement mergeAllBtn = actionWithIcon(head,
                     Labels.t("releases.prMergeAll", "Open PR 일괄 Merge + SHA 갱신"),
-                    () -> Releases.currentGateway.mergeReleasePRs(relId, 0, "", "squash", Labels.t("releases.prMergeAllLabel", "{0}건 일괄 Merge", String.valueOf(openCount))),
+                    () -> Releases.currentGateway.mergeReleasePRs(relId, 0, "", "squash", Labels.t("releases.prMergeAllLabel", "{0}건 일괄 Merge", String.valueOf(batchCount))),
                     true, Icons.CODE_BRANCH, false);
             mergeAllBtn.id = "merge-all-prs-btn";
             mergeAllBtn.addEventListener("click", evt -> evt.stopPropagation());
-        } else if (canManage && deployable && conflictCount > 0) {
+        } else if (canManage && deployable && visibleConflictCount > 0) {
             HTMLElement hint = add(box, "p", Labels.t("releases.prConflictHint",
                     "Merge 충돌이 감지된 PR 옆의 '충돌 자동 해결'을 누르면 최신 기본 브랜치를 자동 Merge하거나 컴패니언에게 충돌 해소를 즉시 위임합니다."));
             hint.className = "inquiry-caution";
             hint.style.setProperty("margin", "6px 0 0");
             hint.style.setProperty("font-size", "0.78rem");
+        }
+
+        if (visiblePRs.isEmpty()) {
+            HTMLElement emptyNote = add(box, "p", Labels.t("releases.prIncompleteHiddenHint",
+                    "미완료 케이스 PR {0}건은 완료 후 이 패널에 표시됩니다. 진행 상황·CI·차단 사유는 기존 케이스 목록에서 확인할 수 있습니다.",
+                    hiddenCount));
+            emptyNote.className = "inquiry-caution release-pr-empty-note";
+            emptyNote.style.setProperty("margin", "8px 0 0");
+            emptyNote.style.setProperty("font-size", "0.78rem");
+            return;
         }
 
         HTMLElement list = add(box, "div", "");
@@ -89,7 +156,7 @@ final class ReleasePRAndCIPanel {
         list.style.setProperty("gap", "6px");
         list.style.setProperty("margin-top", "8px");
 
-        for (JSONObject pr : prs) {
+        for (JSONObject pr : visiblePRs) {
             String cid = str(pr, "case_id");
             int number = (int) num(pr, "number");
             String repo = str(pr, "repo");

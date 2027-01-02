@@ -496,6 +496,8 @@ type ReleasePRStatus struct {
 	Mergeable         *bool         `json:"mergeable,omitempty"`
 	CIStatus          CIStatusState `json:"ci_status,omitempty"`
 	CISummary         string        `json:"ci_summary,omitempty"`
+	CaseState         string        `json:"case_state,omitempty"`
+	CaseCompleted     bool          `json:"case_completed"`
 	Error             string        `json:"error,omitempty"`
 }
 
@@ -562,6 +564,7 @@ var (
 	ErrDeployCandidateMismatch = errors.New("candidate_sha does not match approved deploy decision target")
 	ErrPRHeadSHAMismatch       = errors.New("PR HEAD SHA does not match pinned merge target")
 	ErrPROutOfScope            = errors.New("PR is outside release included cases or target repository scope")
+	ErrPRCaseIncomplete        = errors.New("PR case is not completed")
 	ErrDeployDecisionReused    = errors.New("deploy approval decision was already consumed")
 	ErrStaleRollout            = errors.New("stale rollout revision does not match current candidate")
 	ErrPostDeployUnhealthy     = errors.New("post-deploy verification detected drift or degradation")
