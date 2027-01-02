@@ -1531,11 +1531,18 @@
         }
       } : null;
 
-      const progressiveRouteCtrl = (
+      const progressiveRouteEnabled = (
         !silent && !detail && !work &&
         (menu.id === "releases" || menu.id === "seats" || menu.id === "inbox") &&
         typeof createProgressiveRouteController === "function"
-      ) ? createProgressiveRouteController($("nerv-view"), menu.id, scope, reqOpts, isStaleRender) : null;
+      );
+      // The controller mounts the shell synchronously, before region requests settle.
+      if (progressiveRouteEnabled) {
+        await featurePkgReady;
+        if (isStaleRender()) return;
+      }
+      const progressiveRouteCtrl = progressiveRouteEnabled
+        ? createProgressiveRouteController($("nerv-view"), menu.id, scope, reqOpts, isStaleRender) : null;
 
       function mountSnapshot(body, source, draw, update) {
         $("nerv-view").dataset.screen = menu.id;
@@ -1574,8 +1581,7 @@
         mountedWorkspace = workspaceID;
         const [nativeDraw, settled] = await Promise.all([
           screen(menu.id).catch(() => null),
-          progressiveRouteCtrl.settled,
-          featurePkgReady
+          progressiveRouteCtrl.settled
         ]);
         if (isStaleRender()) { clearRouteLeaveState(); return; }
         clearRouteLeaveState();
