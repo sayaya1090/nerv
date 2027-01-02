@@ -39,21 +39,17 @@ async function open(browser, id, mobile=false, viewer=false, release=null) {
         return Response.json({contract_version:1,zone:"secure",workspace_id,revision:"guide-test",
           packages:[{id:"document-approval",version:"1.0.0",actions:[]}]});
       }
-      // The demo filters detail requests by ID before the fixture can rename the release.
-      const seedId="REL-2026.12.01";
-      const detailId=release?.release_id || seedId;
       const read=!viewer && (init.method || "GET")==="GET";
-      const detail=read && path.endsWith("/api/releases/"+encodeURIComponent(detailId));
       const seatDetail=read && path.endsWith("/api/seats/"+encodeURIComponent(id));
-      if (seatDetail || (detail && detailId!==seedId)) {
+      if (seatDetail) {
         const url=new URL(input,location.href);
-        url.pathname=path.slice(0,path.lastIndexOf("/")+1)+(seatDetail ? "orders-api" : seedId);
+        url.pathname=path.slice(0,path.lastIndexOf("/")+1)+"orders-api";
         input=url.href;
       }
       const res=await fetchDemo(input,init);
-      if (!viewer && (detail || path.endsWith("/api/releases"))) {
+      if (!viewer && path.endsWith("/api/releases")) {
         const body=await res.json();
-        const row=body.releases.find(r=>r.release.release_id===seedId);
+        const row=body.releases.find(r=>r.release.release_id==="REL-2026.12.01");
         row.release.target_ids=["orders-staging","orders-api"];
         if (release) {
           Object.assign(row.release, release);

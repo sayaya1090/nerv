@@ -38,7 +38,7 @@ function startStaticServer(rootDir) {
 
 async function main() {
   if (!fs.existsSync(path.join(demoDist, 'index.html'))) {
-    throw new Error(`demo/dist not found at ${demoDist}; run npm run pretest:e2e first`);
+    throw new Error(`demo/dist not found at ${demoDist}; run demo/build-demo.mjs first`);
   }
   const { server, url } = await startStaticServer(demoDist);
   const browser = await chromium.launch({ headless: true });
@@ -65,7 +65,13 @@ async function main() {
       }, { theme: tc.theme, lang: tc.lang });
 
       await page.goto(url + '/companions', { waitUntil: 'domcontentloaded' });
-      await page.getByText('관리자로 체험', { exact: true }).click({ timeout: 5000 });
+      const demoBtn = page.locator('[data-demo-role="admin"], .demo-role-card').first();
+      if (await demoBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+        await demoBtn.click();
+      } else {
+        const koBtn = page.getByText('관리자로 체험', { exact: true });
+        if (await koBtn.isVisible({ timeout: 2000 }).catch(() => false)) await koBtn.click();
+      }
 
       // 1. Companion list card edit button label
       const cardEditBtn = page.locator('.edit-seat-btn').first();
