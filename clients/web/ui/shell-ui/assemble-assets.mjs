@@ -15,6 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webappDir = path.join(__dirname, "src", "main", "webapp");
@@ -22,27 +23,47 @@ const demoDir = path.join(__dirname, "..", "demo");
 const packagesDir = path.join(webappDir, "packages");
 const checkOnly = process.argv.includes("--check");
 
-// CASE-NERV-1288: Feature-level lazy CSS & JS bundle split map.
+// CASE-NERV-1605: Shared CSS bundles emitted once and referenced by feature packages via css_deps.
+const SHARED_CSS_BUNDLES = {
+  "shared-workloads": {
+    css: ["26-companions-workloads.css"]
+  },
+  "shared-case-deps": {
+    css: ["36-case-dependencies.css"]
+  }
+};
+
+// CASE-NERV-1288 / CASE-NERV-1605: Feature-level lazy CSS & JS bundle split map.
 // Only self-contained feature assets are split out of initial console.js / console.css.
+// Shared cross-screen CSS is declared via shared_css so each source file is emitted exactly once.
 const FEATURE_PACKAGES = {
   dashboard: {
-    css: ["23-dashboard.css", "26-companions-workloads.css"],
+    css: ["23-dashboard.css"],
+    shared_css: ["shared-workloads"],
     js: []
   },
   releases: {
-    css: ["30-releases.css", "36-case-dependencies.css"],
+    css: ["30-releases.css"],
+    shared_css: ["shared-case-deps"],
     js: []
   },
   cases: {
-    css: ["23-work.css", "32-cases-detail-and-projects.css", "35-cases-and-issues.css", "36-case-dependencies.css", "37-case-project-settings.css"],
+    css: ["23-work.css", "32-cases-detail-and-projects.css", "35-cases-and-issues.css", "37-case-project-settings.css"],
+    shared_css: ["shared-case-deps"],
     js: []
   },
   seats: {
-    css: ["26-companions-workloads.css"],
+    css: ["26b-seats-hub.css"],
+    shared_css: ["shared-workloads"],
     js: []
   },
   agents: {
-    css: ["26-companions-workloads.css"],
+    css: [],
+    shared_css: ["shared-workloads"],
+    js: []
+  },
+  hub: {
+    css: ["28-hub-wiki.css"],
     js: []
   },
   cost: {
@@ -67,7 +88,10 @@ const FEATURE_PACKAGES = {
 const OPTIONAL_ESM_PACKAGES = ["repo", "connector", "releases", "stages"];
 
 const SPLIT_JS_SET = new Set(Object.values(FEATURE_PACKAGES).flatMap((p) => p.js));
-const SPLIT_CSS_SET = new Set(Object.values(FEATURE_PACKAGES).flatMap((p) => p.css));
+const SPLIT_CSS_SET = new Set([
+  ...Object.values(SHARED_CSS_BUNDLES).flatMap((p) => p.css),
+  ...Object.values(FEATURE_PACKAGES).flatMap((p) => p.css)
+]);
 
 // CASE-NERV-1331: Build single-source-of-truth icon registry (00a-icon-registry.js)
 // and shared SVG <symbol> sprite (nerv-icon-sprite.svg) from vendored Font Awesome Pro+ Sharp SVGs.
@@ -206,6 +230,57 @@ function sha256Short(text) {
   return crypto.createHash("sha256").update(text, "utf8").digest("hex").slice(0, 12);
 }
 
+function gzipBytes(text) {
+  return zlib.gzipSync(Buffer.from(text, "utf8"), { level: 9 }).length;
+}
+
+// CASE-NERV-1605: Safe deterministic deployment CSS minifier.
+// Preserves quoted strings, calc()/color-mix()/var() spacing, and @layer structure
+// while stripping /* ... */ comments and redundant whitespace/trailing semicolons.
+function minifyCss(css) {
+  const tokens = [];
+  let i = 0;
+  const n = css.length;
+  let buf = "";
+  const flush = () => {
+    if (!buf) return;
+    let s = buf.replace(/[ \t]*\r?\n[ \t]*/g, (m, off, str) => {
+      const prev = off > 0 ? str[off - 1] : "";
+      return prev === "," ? ",\n" : " ";
+    });
+    s = s.replace(/,,\n/g, ",\n");
+    s = s.replace(/[ \t]{2,}/g, " ");
+    s = s.replace(/[ \t]*([{};])[ \t]*/g, "$1");
+    s = s.replace(/}/g, "}\n");
+    tokens.push(s);
+    buf = "";
+  };
+  while (i < n) {
+    const c = css[i];
+    if (c === "\"" || c === "'") {
+      flush();
+      const q = c;
+      let j = i + 1;
+      while (j < n) {
+        if (css[j] === "\\") { j += 2; continue; }
+        if (css[j] === q) { j += 1; break; }
+        j += 1;
+      }
+      tokens.push(css.slice(i, j));
+      i = j;
+    } else if (c === "/" && i + 1 < n && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      i = end === -1 ? n : end + 2;
+      buf += " ";
+    } else {
+      buf += c;
+      i += 1;
+    }
+  }
+  flush();
+  return tokens.join("").trim() + "\n";
+}
+
 function writeOrCheck(target, content, label) {
   if (checkOnly) {
     const current = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : "";
@@ -223,14 +298,24 @@ function writeOrCheck(target, content, label) {
 
 function buildBuiltinPackageManifestPreamble(manifest) {
   const builtin = {};
+  const sharedOut = {};
+  const shared = manifest && manifest.shared_bundles ? manifest.shared_bundles : {};
+  for (const id of Object.keys(shared).sort()) {
+    const src = shared[id];
+    if (src && src.css_path) sharedOut[id] = { css_path: src.css_path };
+  }
   const pkgs = manifest && manifest.packages ? manifest.packages : {};
   for (const id of Object.keys(pkgs).sort()) {
     const src = pkgs[id];
-    if (!src || (!src.css_path && !src.bundle_path)) continue;
+    if (!src || (!src.css_path && !src.bundle_path && !(Array.isArray(src.css_deps) && src.css_deps.length))) continue;
     const entry = {};
     if (src.css_path) entry.css_path = src.css_path;
+    if (Array.isArray(src.css_deps) && src.css_deps.length > 0) entry.css_deps = src.css_deps;
     if (src.bundle_path) entry.bundle_path = src.bundle_path;
     builtin[id] = entry;
+  }
+  if (Object.keys(sharedOut).length > 0) {
+    builtin.__shared = sharedOut;
   }
   return (
     `// Auto-generated by assemble-assets.mjs from FEATURE_PACKAGES (packages/manifest.json single source of truth).\n` +
@@ -243,7 +328,7 @@ function buildBuiltinPackageManifestPreamble(manifest) {
   );
 }
 
-function assembleDir(dir, ext, target, label, excludeSet = null, preamble = "") {
+function assembleDir(dir, ext, target, label, excludeSet = null, preamble = "", transform = null) {
   const parts = fs
     .readdirSync(dir)
     .filter((f) => f.endsWith(ext) && (!excludeSet || !excludeSet.has(f)))
@@ -251,13 +336,14 @@ function assembleDir(dir, ext, target, label, excludeSet = null, preamble = "") 
   if (parts.length === 0) {
     throw new Error(`No *${ext} source parts found in ${dir}`);
   }
-  const combined =
+  const rawCombined =
     preamble +
     parts
       .map((f) => fs.readFileSync(path.join(dir, f), "utf8"))
       .join("");
-  const res = writeOrCheck(target, combined, label);
-  return { ...res, parts: parts.length };
+  const finalContent = typeof transform === "function" ? transform(rawCombined) : rawCombined;
+  const res = writeOrCheck(target, finalContent, label);
+  return { ...res, rawBytes: Buffer.byteLength(rawCombined, "utf8"), gzipBytes: gzipBytes(finalContent), parts: parts.length };
 }
 
 function wrapFeatureJsBundle(featureId, body) {
@@ -275,22 +361,81 @@ function wrapFeatureJsBundle(featureId, body) {
   );
 }
 
-function assembleFeaturePackages() {
-  const manifest = { contract_version: 1, packages: {} };
-  let totalCssBytes = 0;
+function assembleFeaturePackages(coreCssInfo) {
+  const manifest = { contract_version: 1, shared_bundles: {}, packages: {}, css_metrics: {} };
+  let totalSharedCssBytes = 0;
+  let totalSharedCssRawBytes = 0;
+  let totalSharedCssGzipBytes = 0;
+  let totalFeatureCssBytes = 0;
+  let totalFeatureCssRawBytes = 0;
+  let totalFeatureCssGzipBytes = 0;
   let totalJsBytes = 0;
+  const sourceUseCount = new Map();
+  let duplicateSourceBytes = 0;
+
+  const trackCssSources = (files, ownerId) => {
+    for (const f of files) {
+      const prev = sourceUseCount.get(f) || [];
+      if (prev.length > 0) {
+        const rawLen = fs.statSync(path.join(webappDir, "css", f)).size;
+        duplicateSourceBytes += rawLen;
+      }
+      prev.push(ownerId);
+      sourceUseCount.set(f, prev);
+    }
+  };
+
+  for (const [id, spec] of Object.entries(shellOnly ? {} : SHARED_CSS_BUNDLES)) {
+    trackCssSources(spec.css, id);
+    const rawCss = spec.css
+      .map((f) => fs.readFileSync(path.join(webappDir, "css", f), "utf8"))
+      .join("");
+    const minCss = minifyCss(rawCss);
+    const outPath = path.join(packagesDir, id, "bundle.css");
+    const info = writeOrCheck(outPath, minCss, `packages/${id}/bundle.css`);
+    const rawBytes = Buffer.byteLength(rawCss, "utf8");
+    const gzBytes = gzipBytes(minCss);
+    manifest.shared_bundles[id] = {
+      css_path: `/packages/${id}/bundle.css`,
+      css_hash: sha256Short(minCss),
+      css_bytes: info.bytes,
+      raw_bytes: rawBytes,
+      gzip_bytes: gzBytes,
+      sources: [...spec.css]
+    };
+    totalSharedCssBytes += info.bytes;
+    totalSharedCssRawBytes += rawBytes;
+    totalSharedCssGzipBytes += gzBytes;
+  }
+
   for (const [id, spec] of Object.entries(shellOnly ? {} : FEATURE_PACKAGES)) {
     const entry = {};
+    if (Array.isArray(spec.shared_css) && spec.shared_css.length > 0) {
+      for (const depId of spec.shared_css) {
+        if (!manifest.shared_bundles[depId]) {
+          throw new Error(`Feature package ${id} references unknown shared_css bundle: ${depId}`);
+        }
+      }
+      entry.css_deps = [...spec.shared_css];
+    }
     if (spec.css.length > 0) {
-      const cssContent = spec.css
+      trackCssSources(spec.css, id);
+      const rawCss = spec.css
         .map((f) => fs.readFileSync(path.join(webappDir, "css", f), "utf8"))
         .join("");
+      const minCss = minifyCss(rawCss);
       const outPath = path.join(packagesDir, id, "bundle.css");
-      const info = writeOrCheck(outPath, cssContent, `packages/${id}/bundle.css`);
+      const info = writeOrCheck(outPath, minCss, `packages/${id}/bundle.css`);
+      const rawBytes = Buffer.byteLength(rawCss, "utf8");
+      const gzBytes = gzipBytes(minCss);
       entry.css_path = `/packages/${id}/bundle.css`;
-      entry.css_hash = sha256Short(cssContent);
+      entry.css_hash = sha256Short(minCss);
       entry.css_bytes = info.bytes;
-      totalCssBytes += info.bytes;
+      entry.raw_bytes = rawBytes;
+      entry.gzip_bytes = gzBytes;
+      totalFeatureCssBytes += info.bytes;
+      totalFeatureCssRawBytes += rawBytes;
+      totalFeatureCssGzipBytes += gzBytes;
     }
     if (spec.js.length > 0) {
       const rawJs = spec.js
@@ -320,17 +465,77 @@ function assembleFeaturePackages() {
       esm_bytes: info.bytes
     };
   }
-  if (shellOnly && !Object.keys(manifest.packages).length) return { count: 0, totalCssBytes, totalJsBytes, manifest };
+  if (shellOnly && !Object.keys(manifest.packages).length) {
+    return { count: 0, sharedCount: 0, totalCssBytes: 0, totalJsBytes, manifest };
+  }
+
+  const totalCssBytes = totalSharedCssBytes + totalFeatureCssBytes;
+  const totalOutputBytes = coreCssInfo.bytes + totalCssBytes;
+  const totalOutputRawBytes = coreCssInfo.rawBytes + totalSharedCssRawBytes + totalFeatureCssRawBytes;
+  const totalOutputGzipBytes = coreCssInfo.gzipBytes + totalSharedCssGzipBytes + totalFeatureCssGzipBytes;
+  const duplicateRatio = totalOutputBytes > 0 ? Number((duplicateSourceBytes / totalOutputBytes).toFixed(6)) : 0;
+
+  if (duplicateSourceBytes > 0) {
+    throw new Error(`Duplicate CSS source files detected across bundles: ${duplicateSourceBytes}B`);
+  }
+
+  const screenList = ["dashboard", "releases", "cases", "seats", "agents", "hub", "cost", "settings", "projects", "onboarding", "inbox"];
+  const perScreenFirstLoad = {};
+  for (const sid of screenList) {
+    const pkg = manifest.packages[sid] || {};
+    const deps = Array.isArray(pkg.css_deps) ? pkg.css_deps : [];
+    let reqs = 1; // console.css
+    let minB = coreCssInfo.bytes;
+    let rawB = coreCssInfo.rawBytes;
+    let gzB = coreCssInfo.gzipBytes;
+    for (const depId of deps) {
+      const sh = manifest.shared_bundles[depId];
+      if (!sh) continue;
+      reqs += 1;
+      minB += sh.css_bytes;
+      rawB += sh.raw_bytes;
+      gzB += sh.gzip_bytes;
+    }
+    if (pkg.css_path) {
+      reqs += 1;
+      minB += pkg.css_bytes;
+      rawB += pkg.raw_bytes;
+      gzB += pkg.gzip_bytes;
+    }
+    perScreenFirstLoad[sid] = { css_requests: reqs, min_bytes: minB, raw_bytes: rawB, gzip_bytes: gzB };
+  }
+
+  manifest.css_metrics = {
+    core_bytes: coreCssInfo.bytes,
+    core_raw_bytes: coreCssInfo.rawBytes,
+    core_gzip_bytes: coreCssInfo.gzipBytes,
+    shared_bytes: totalSharedCssBytes,
+    feature_bytes: totalFeatureCssBytes,
+    total_output_bytes: totalOutputBytes,
+    total_output_raw_bytes: totalOutputRawBytes,
+    total_output_gzip_bytes: totalOutputGzipBytes,
+    duplicate_bytes: duplicateSourceBytes,
+    duplicate_ratio: duplicateRatio,
+    duplicate_ratio_denominator: "total_output_bytes (console.css + shared_bundles + feature_bundles)",
+    per_screen_first_load: perScreenFirstLoad
+  };
+
   const manifestJson = JSON.stringify(manifest, null, 2) + "\n";
   writeOrCheck(path.join(packagesDir, "manifest.json"), manifestJson, "packages/manifest.json");
-  return { count: Object.keys(manifest.packages).length, totalCssBytes, totalJsBytes, manifest };
+  return {
+    count: Object.keys(manifest.packages).length,
+    sharedCount: Object.keys(manifest.shared_bundles).length,
+    totalCssBytes,
+    totalJsBytes,
+    manifest
+  };
 }
 
 const iconInfo = assembleIconSystem();
-const pkgInfo = assembleFeaturePackages();
+const cssInfo = assembleDir(path.join(webappDir, "css"), ".css", path.join(webappDir, "console.css"), "console.css", SPLIT_CSS_SET, "", minifyCss);
+const pkgInfo = assembleFeaturePackages(cssInfo);
 const jsPreamble = buildBuiltinPackageManifestPreamble(pkgInfo.manifest);
 const jsInfo = assembleDir(path.join(webappDir, "js"), ".js", path.join(webappDir, "console.js"), "console.js", SPLIT_JS_SET, jsPreamble);
-const cssInfo = assembleDir(path.join(webappDir, "css"), ".css", path.join(webappDir, "console.css"), "console.css", SPLIT_CSS_SET);
 const demoMockDir = path.join(demoDir, "mock");
 const demoInfo = fs.existsSync(demoMockDir)
   ? assembleDir(demoMockDir, ".js", path.join(demoDir, "demo-mock.js"), "demo-mock.js")
@@ -339,11 +544,11 @@ const demoInfo = fs.existsSync(demoMockDir)
 if (checkOnly) {
   const demoSuffix = demoInfo ? ` & ${demoInfo.outFile} (${demoInfo.parts} parts)` : "";
   console.log(
-    `OK: ${jsInfo.outFile} (${jsInfo.parts} parts) & ${cssInfo.outFile} (${cssInfo.parts} parts) & ${pkgInfo.count} lazy packages${demoSuffix} in sync`
+    `OK: ${jsInfo.outFile} (${jsInfo.parts} parts) & ${cssInfo.outFile} (${cssInfo.parts} parts, ${cssInfo.bytes}B, gz=${cssInfo.gzipBytes}B) & ${pkgInfo.sharedCount} shared + ${pkgInfo.count} lazy packages (dup=0B)${demoSuffix} in sync`
   );
 } else {
   const demoSuffix = demoInfo ? ` & ${demoInfo.outFile} (${demoInfo.parts} parts, ${demoInfo.bytes}B)` : "";
   console.log(
-    `Assembled ${jsInfo.outFile} (${jsInfo.parts} parts, ${jsInfo.bytes}B) & ${cssInfo.outFile} (${cssInfo.parts} parts, ${cssInfo.bytes}B) & ${pkgInfo.count} lazy packages (css=${pkgInfo.totalCssBytes}B, js=${pkgInfo.totalJsBytes}B)${demoSuffix}`
+    `Assembled ${jsInfo.outFile} (${jsInfo.parts} parts, ${jsInfo.bytes}B) & ${cssInfo.outFile} (${cssInfo.parts} parts, ${cssInfo.bytes}B, raw=${cssInfo.rawBytes}B, gz=${cssInfo.gzipBytes}B) & ${pkgInfo.sharedCount} shared + ${pkgInfo.count} lazy packages (css=${pkgInfo.totalCssBytes}B, dup=0B, js=${pkgInfo.totalJsBytes}B)${demoSuffix}`
   );
 }

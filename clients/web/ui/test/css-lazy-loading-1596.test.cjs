@@ -15,13 +15,19 @@ const manifestJson = JSON.parse(fs.readFileSync(path.join(webappDir, 'packages/m
 
 function buildBuiltinManifestFromJson(manifest) {
   const out = {};
+  const shared = {};
+  for (const [id, entry] of Object.entries(manifest.shared_bundles || {})) {
+    if (entry && entry.css_path) shared[id] = { css_path: entry.css_path };
+  }
   for (const [id, entry] of Object.entries(manifest.packages || {})) {
-    if (!entry || (!entry.css_path && !entry.bundle_path)) continue;
+    if (!entry || (!entry.css_path && !entry.bundle_path && !(Array.isArray(entry.css_deps) && entry.css_deps.length))) continue;
     const spec = {};
     if (entry.css_path) spec.css_path = entry.css_path;
+    if (Array.isArray(entry.css_deps) && entry.css_deps.length) spec.css_deps = entry.css_deps;
     if (entry.bundle_path) spec.bundle_path = entry.bundle_path;
     out[id] = spec;
   }
+  if (Object.keys(shared).length) out.__shared = shared;
   return Object.freeze(out);
 }
 
@@ -53,6 +59,14 @@ function createLoaderHarness({ failOnceFor = new Set(), customFetch = null } = {
         if (mCss) {
           return headChildren.find((n) => n.tagName === 'LINK' && n.dataset.nervPkgCss === mCss[1]) || null;
         }
+        const mShLoaded = sel.match(/link\[data-nerv-shared-css="([^"]+)"\]\[data-loaded="1"\]/);
+        if (mShLoaded) {
+          return headChildren.find((n) => n.tagName === 'LINK' && n.dataset.nervSharedCss === mShLoaded[1] && n.dataset.loaded === '1') || null;
+        }
+        const mSh = sel.match(/link\[data-nerv-shared-css="([^"]+)"\]/);
+        if (mSh) {
+          return headChildren.find((n) => n.tagName === 'LINK' && n.dataset.nervSharedCss === mSh[1]) || null;
+        }
         const mJs = sel.match(/script\[data-nerv-pkg-js="([^"]+)"\]/);
         if (mJs) {
           return headChildren.find((n) => n.tagName === 'SCRIPT' && n.dataset.nervPkgJs === mJs[1]) || null;
@@ -64,12 +78,16 @@ function createLoaderHarness({ failOnceFor = new Set(), customFetch = null } = {
         if (mCss) {
           return headChildren.filter((n) => n.tagName === 'LINK' && n.dataset.nervPkgCss === mCss[1]);
         }
+        const mSh = sel.match(/link\[data-nerv-shared-css="([^"]+)"\]/);
+        if (mSh) {
+          return headChildren.filter((n) => n.tagName === 'LINK' && n.dataset.nervSharedCss === mSh[1]);
+        }
         return [];
       },
       append(node) {
         headChildren.push(node);
         if (node.tagName === 'LINK') {
-          const pkgId = node.dataset.nervPkgCss;
+          const pkgId = node.dataset.nervPkgCss || node.dataset.nervSharedCss;
           cssRequests.push({ id: pkgId, href: node.href });
           queueMicrotask(() => {
             if (failOnceFor.has(pkgId) && !failedOnce.has(pkgId)) {
@@ -130,7 +148,7 @@ test('CASE-NERV-1596: core console.css <= 400,000B, manifest single source of tr
   assert.equal(regSrc.includes('/packages/dashboard/'), false, '01b-ui-extension-registry.js must not hardcode /packages/dashboard/');
   assert.match(consoleJsSrc, /globalThis\.__nervBuiltinPackageManifest\s*=/, 'console.js must include generated builtin package manifest');
 
-  for (const pkgId of ['dashboard', 'cost', 'seats', 'agents', 'cases', 'releases']) {
+  for (const pkgId of ['dashboard', 'cost', 'seats', 'cases', 'releases', 'hub']) {
     const entry = manifestJson.packages[pkgId];
     assert.ok(entry, `manifest.packages.${pkgId} must exist`);
     assert.ok(entry.css_bytes > 0, `manifest.packages.${pkgId}.css_bytes must be > 0`);
@@ -138,11 +156,13 @@ test('CASE-NERV-1596: core console.css <= 400,000B, manifest single source of tr
     assert.equal(fs.existsSync(bundlePath), true, `${bundlePath} must exist`);
     assert.equal(fs.statSync(bundlePath).size, entry.css_bytes, `${pkgId} bundle.css size must match manifest`);
   }
+  assert.ok(manifestJson.packages.agents && Array.isArray(manifestJson.packages.agents.css_deps) && manifestJson.packages.agents.css_deps.includes('shared-workloads'),
+    'agents must reference shared-workloads via css_deps without duplicating bundle.css');
 
   const { R } = createLoaderHarness();
   assert.equal(R.getPackageSpec('dashboard')?.css_path, '/packages/dashboard/bundle.css');
   assert.equal(R.getPackageSpec('seats')?.css_path, '/packages/seats/bundle.css');
-  assert.equal(R.getPackageSpec('agents')?.css_path, '/packages/agents/bundle.css');
+  assert.equal(R.getPackageSpec('agents')?.css_deps?.[0]?.css_path, '/packages/shared-workloads/bundle.css');
   assert.equal(R.getPackageSpec('cost')?.css_path, '/packages/cost/bundle.css');
 });
 
@@ -164,11 +184,13 @@ test('CASE-NERV-1596: direct entry + concurrent deduplication + route round-trip
   const revisit = await L.ensureFeaturePackage('cost');
   assert.equal(revisit.deduped, true, 'revisiting /cost must be deduped');
 
-  for (const id of ['cost', 'dashboard', 'seats', 'agents', 'releases']) {
+  for (const id of ['cost', 'dashboard', 'seats', 'releases']) {
     assert.equal(cssRequests.filter((r) => r.id === id).length, 1, `${id} must have 0 duplicate CSS requests`);
     const link = doc.head.querySelector(`link[data-nerv-pkg-css="${id}"]`);
     assert.ok(link && link.dataset.loaded === '1', `${id} <link> must be mounted and marked loaded`);
   }
+  const sharedWlLink = doc.head.querySelector('link[data-nerv-shared-css="shared-workloads"]');
+  assert.ok(sharedWlLink && sharedWlLink.dataset.loaded === '1', 'shared-workloads <link> must be mounted once for dashboard/seats/agents');
 
   const m = L.getMetrics();
   assert.ok(m.deduped >= 2, `expected deduped >= 2 (got ${m.deduped})`);

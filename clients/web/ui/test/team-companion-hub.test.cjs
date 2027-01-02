@@ -56,7 +56,7 @@ test('CASE-NERV-651 / CASE-NERV-1073: SeatHubTabs provides unified 5-tab compani
 
 test('CASE-NERV-1094: #seats-filter-bar uses flexible compact search field, left-aligned filters, right-aligned actions, and full-width mobile search', () => {
   const seatsJava = read('seats-ui/src/main/java/dev/sayaya/nerv/seats/Seats.java');
-  const css = read('shell-ui/src/main/webapp/css/26-companions-workloads.css');
+  const css = read('shell-ui/src/main/webapp/css/26b-seats-hub.css');
   const bundleCss = read('shell-ui/src/main/webapp/packages/seats/bundle.css');
 
   assert.match(seatsJava, /searchField\.className\s*=\s*"agents-filter-search seats-search-field"/);

@@ -16,7 +16,7 @@ test('CASE-NERV-558 / CASE-NERV-581: Agents.java renders companion x status swim
   const agentsKo = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.ko.json'), 'utf8'));
   const agentsEn = JSON.parse(fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/i18n/language.en.json'), 'utf8'));
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/26-companions-workloads.css'), 'utf8');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/agents/bundle.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/shared-workloads/bundle.css'), 'utf8');
   const demoMock = fs.readFileSync(path.join(uiRoot, 'demo/demo-mock.js'), 'utf8');
 
   assert.match(agentsJava, /values\(payload,\s*"companion_workloads"\)/, 'Agents.java must read companion_workloads from payload');
@@ -84,7 +84,7 @@ test('CASE-NERV-603: card deck deal/restack and empty<->card fade transitions wi
     'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
   ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/26-companions-workloads.css'), 'utf8');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/agents/bundle.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/shared-workloads/bundle.css'), 'utf8');
 
   assert.match(agentsJava, /animatingExpandDecks/, 'Agents.java must track newly expanded decks for one-shot deal-out animation');
   assert.match(agentsJava, /is-collapsing/, 'Agents.java must apply .is-collapsing before collapsing deck');
@@ -131,7 +131,7 @@ test('CASE-NERV-620: uniform workload card sizing, cell leave/deck-top-in animat
     'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
   ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/26-companions-workloads.css'), 'utf8');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/agents/bundle.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/shared-workloads/bundle.css'), 'utf8');
 
   assert.match(agentsJava, /populateWorkloadMatrixCell\(td, seatId, colKey, cellItems, totalCount, true\)/, 'deck expand/collapse must update cell in-place without rebuilding whole table');
   assert.doesNotMatch(agentsJava, /payload\.get\("companion_workloads"\),\s*workloadRange,\s*expandedWorkloadDecks/, 'panel("workloads") must not depend on expandedWorkloadDecks so deck toggles never blink the whole table');
@@ -152,7 +152,7 @@ test('CASE-NERV-641: deck cards remove leading kind-tag gap, apply semantic stat
     'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsSchedulerPanel.java',
   ].map(p => fs.readFileSync(path.join(uiRoot, p), 'utf8')).join('\n');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/26-companions-workloads.css'), 'utf8');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/agents/bundle.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/shared-workloads/bundle.css'), 'utf8');
 
   assert.match(agentsJava, /deck\.setAttribute\("data-deck-tone",\s*topMode\)/, 'deck must expose data-deck-tone for semantic layer tinting');
   assert.match(agentsJava, /kindBadge\.setAttribute\("data-work-kind"/, 'kind badge must expose data-work-kind for semantic case/routine tinting');
@@ -172,7 +172,7 @@ test('CASE-NERV-790: workload cards render compact 1-line todo step progress (N/
     'utf8'
   );
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/26-companions-workloads.css'), 'utf8');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/agents/bundle.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/shared-workloads/bundle.css'), 'utf8');
 
   assert.match(workloadJava, /num\(item,\s*"todo_total"\)/, 'AgentsWorkloadMatrix must read todo_total from workload items');
   assert.match(workloadJava, /num\(item,\s*"todo_current_index"\)/, 'AgentsWorkloadMatrix must read todo_current_index');
@@ -276,7 +276,7 @@ test('CASE-NERV-1208: running workload cards show normalized 2-line output previ
   const dashJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
   const workloadJava = fs.readFileSync(path.join(uiRoot, 'agents-ui/src/main/java/dev/sayaya/nerv/agents/AgentsWorkloadMatrix.java'), 'utf8');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/26-companions-workloads.css'), 'utf8');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/agents/bundle.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/shared-workloads/bundle.css'), 'utf8');
 
   assert.match(dashJs, /function normalizeDashWorkloadOutputSnippet\(/, '16-dashboard.js must normalize markdown/log noise');
   assert.match(dashJs, /function attachActiveRunOutputsToWorkloads\(/, '16-dashboard.js must join active_runs latest_output');
@@ -300,7 +300,7 @@ test('CASE-NERV-1208: running workload cards show normalized 2-line output previ
 test('CASE-NERV-1210: dashboard deck restores expand/collapse/restack animations with reduced-motion guard, removes expanded outer border, and preserves card gradients', () => {
   const dashJs = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/js/16-dashboard.js'), 'utf8');
   const css = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/css/26-companions-workloads.css'), 'utf8');
-  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/agents/bundle.css'), 'utf8');
+  const consoleCss = fs.readFileSync(path.join(uiRoot, 'shell-ui/src/main/webapp/packages/shared-workloads/bundle.css'), 'utf8');
 
   assert.match(dashJs, /animatingExpandDecks/, '16-dashboard.js must track animatingExpandDecks');
   assert.match(dashJs, /animatingRestackDecks/, '16-dashboard.js must track animatingRestackDecks');

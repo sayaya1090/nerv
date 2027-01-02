@@ -95,5 +95,7 @@ test('CASE-NERV-975: ReleaseScopeBar uses md-chip-set + md-filter-chip with >=48
   assert.match(chip, /min-height:\s*48px;/);
   assert.match(chip, /--md-filter-chip-container-height:\s*32px;/);
   assert.match(chip, /--md-filter-chip-selected-container-color:\s*var\(--md-sys-color-primary-container\)/);
-  assert.ok(consoleCss.includes(chip), 'assembled CSS must include the release chip rules');
+  const normalizeCss = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').replace(/\s*([:;{}])\s*/g, '$1').trim();
+  const assembledChip = consoleCss.match(/md-filter-chip\.release-scope-chip\s*\{([^}]*)\}/)?.[1] || '';
+  assert.equal(normalizeCss(assembledChip), normalizeCss(chip), 'assembled CSS must include the exact release chip rules');
 });

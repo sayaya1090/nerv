@@ -55,7 +55,7 @@ test('CASE-NERV-532: card footers and form/panel action bars default to right al
 
 test('CASE-NERV-532: main card grid, form grid, release pipeline columns, and hub wiki widths are expanded', () => {
   const baseCss = readCss('01-shell-layout.css') + '\n' + readCss('01b-base-controls.css');
-  const kanbanCss = readCss('12-kanban-and-cards.css');
+  const kanbanCss = readCss('12-kanban-and-cards.css') + '\n' + readCss('28-hub-wiki.css');
   const settingsCss = readCss('20-settings-core.css');
   const releasesCss = readCss('30-releases.css');
 
