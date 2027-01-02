@@ -4,12 +4,14 @@
   // - Permission & enabled gating (never loads unregistered, disabled, or unauthorized features)
   // - Full lifecycle cleanup on disable / unregister / permission revocation
   const NervPackageLoader = (() => {
-    const loadedFeatures = new Map(); // id -> { cssLoaded, jsLoaded, i18nLang, cleanups: Set<Function> }
+    const loadedFeatures = new Map(); // id -> { cssLoaded, cssDepIds: Set<string>, jsLoaded, i18nLang, cleanups: Set<Function> }
+    const sharedCssRefs = new Map();  // sharedId -> Set<featureId>
     const inFlight = new Map();       // key -> Promise
     const generations = new Map();    // id -> monotonic generation counter (bumped on unload/revoke)
     const metrics = {
       loads: 0,
       cssLoads: 0,
+      sharedCssLoads: 0,
       jsLoads: 0,
       i18nLoads: 0,
       deduped: 0,
@@ -53,6 +55,89 @@
     function withBase(relPath) {
       const basePrefix = typeof BASE === "string" ? BASE : "";
       return basePrefix + relPath;
+    }
+
+    function loadSharedCssOnce(sharedId, cssPath) {
+      if (!validateSameOriginPath(cssPath)) {
+        return Promise.reject(new Error(`Rejected external shared CSS path for ${sharedId}: ${cssPath}`));
+      }
+      const existing = typeof document !== "undefined"
+        ? document.head?.querySelector(`link[data-nerv-shared-css="${sharedId}"]`)
+        : null;
+      if (existing && existing.dataset.loaded === "1") {
+        metrics.deduped++;
+        return Promise.resolve({ deduped: true });
+      }
+      const key = `shared-css:${sharedId}:${cssPath}`;
+      if (inFlight.has(key)) {
+        metrics.deduped++;
+        return inFlight.get(key);
+      }
+      if (typeof document === "undefined" || !document.head) {
+        return Promise.resolve({ skipped: true });
+      }
+      let p;
+      p = new Promise((resolve, reject) => {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.dataset.nervSharedCss = sharedId;
+        link.href = withBase(cssPath);
+        link.onload = () => {
+          if (inFlight.get(key) === p) inFlight.delete(key);
+          link.dataset.loaded = "1";
+          metrics.sharedCssLoads++;
+          resolve({ loaded: true });
+        };
+        link.onerror = () => {
+          link.remove();
+          if (inFlight.get(key) === p) inFlight.delete(key);
+          metrics.failures++;
+          reject(new Error(`Failed to load shared CSS bundle ${sharedId}: ${cssPath}`));
+        };
+        if (existing) existing.remove();
+        // Insert shared CSS BEFORE any feature-specific CSS so cascade order stays console.css -> shared -> feature.
+        const firstFeatureCss = document.head.querySelector("link[data-nerv-pkg-css]");
+        if (firstFeatureCss && typeof document.head.insertBefore === "function") {
+          document.head.insertBefore(link, firstFeatureCss);
+        } else {
+          document.head.append(link);
+        }
+      });
+      inFlight.set(key, p);
+      return p;
+    }
+
+    function retainSharedCss(sharedId, featureId) {
+      let refs = sharedCssRefs.get(sharedId);
+      if (!refs) {
+        refs = new Set();
+        sharedCssRefs.set(sharedId, refs);
+      }
+      refs.add(featureId);
+    }
+
+    function releaseSharedCssForFeature(featureId) {
+      let removedAny = false;
+      for (const [sharedId, refs] of [...sharedCssRefs.entries()]) {
+        if (!refs.has(featureId)) continue;
+        refs.delete(featureId);
+        if (refs.size === 0) {
+          sharedCssRefs.delete(sharedId);
+          if (typeof document !== "undefined" && document.head) {
+            const els = document.head.querySelectorAll
+              ? document.head.querySelectorAll(`link[data-nerv-shared-css="${sharedId}"]`)
+              : [];
+            if (els.length > 0) {
+              for (const el of els) el.remove();
+              removedAny = true;
+            } else {
+              const el = document.head.querySelector(`link[data-nerv-shared-css="${sharedId}"]`);
+              if (el) { el.remove(); removedAny = true; }
+            }
+          }
+        }
+      }
+      return removedAny;
     }
 
     function loadCssOnce(id, cssPath, gen = getGeneration(id)) {
@@ -231,6 +316,12 @@
 
       const targetLang = String(opts.lang || (typeof lang === "string" ? lang : "ko") || "ko");
       const existingState = loadedFeatures.get(key);
+      const cssDeps = Array.isArray(spec.css_deps) ? spec.css_deps.filter(d => d && d.id && d.css_path) : [];
+      const cssDepsMounted = typeof document === "undefined" || !document.head
+        ? true
+        : cssDeps.every(d => Boolean(document.head.querySelector(`link[data-nerv-shared-css="${d.id}"][data-loaded="1"]`)));
+      const cssDepsRetained = cssDeps.every(d => Boolean(sharedCssRefs.get(d.id)?.has(key)));
+      const needsCssDeps = cssDeps.length > 0 && (!cssDepsMounted || !cssDepsRetained);
       const cssMounted = typeof document === "undefined" || !document.head
         ? true
         : Boolean(document.head.querySelector(`link[data-nerv-pkg-css="${key}"][data-loaded="1"]`));
@@ -238,7 +329,7 @@
       const needsJs = Boolean(spec.bundle_path) && !(existingState && existingState.jsLoaded);
       const needsI18n = Boolean(spec.i18n_path) && !(existingState && existingState.i18nLang === targetLang);
 
-      if (!needsCss && !needsJs && !needsI18n) {
+      if (!needsCssDeps && !needsCss && !needsJs && !needsI18n) {
         metrics.deduped++;
         return { loaded: true, deduped: true };
       }
@@ -252,16 +343,35 @@
       const gen = getGeneration(key);
       let run;
       run = (async () => {
+        // Load declared shared CSS dependencies in order BEFORE feature-specific CSS to guarantee cascade order.
+        if (needsCssDeps) {
+          for (const dep of cssDeps) {
+            await loadSharedCssOnce(dep.id, dep.css_path);
+            if (!isCurrentGeneration(key, gen)) {
+              if (!sharedCssRefs.has(dep.id) || sharedCssRefs.get(dep.id).size === 0) {
+                if (typeof document !== "undefined" && document.head) {
+                  const orphan = document.head.querySelector(`link[data-nerv-shared-css="${dep.id}"]`);
+                  if (orphan) orphan.remove();
+                }
+              }
+              return { skipped: true, reason: "unloaded" };
+            }
+            retainSharedCss(dep.id, key);
+          }
+        }
         const tasks = [];
         if (needsCss) tasks.push(loadCssOnce(key, spec.css_path, gen));
         if (needsI18n) tasks.push(loadI18nOnce(key, spec.i18n_path, targetLang, gen));
         if (needsJs) tasks.push(loadJsOnce(key, spec.bundle_path, gen));
         await Promise.all(tasks);
         if (!isCurrentGeneration(key, gen)) {
+          releaseSharedCssForFeature(key);
           return { skipped: true, reason: "unloaded" };
         }
-        const cur = loadedFeatures.get(key) || { cssLoaded: false, jsLoaded: false, i18nLang: "", cleanups: new Set() };
+        const cur = loadedFeatures.get(key) || { cssLoaded: false, cssDepIds: new Set(), jsLoaded: false, i18nLang: "", cleanups: new Set() };
         if (spec.css_path) cur.cssLoaded = true;
+        if (!cur.cssDepIds) cur.cssDepIds = new Set();
+        for (const dep of cssDeps) cur.cssDepIds.add(dep.id);
         if (spec.bundle_path) cur.jsLoaded = true;
         if (spec.i18n_path) cur.i18nLang = targetLang;
         loadedFeatures.set(key, cur);
@@ -301,6 +411,9 @@
           if (cssEl) { cssEl.remove(); cleaned = true; }
         }
       }
+      if (releaseSharedCssForFeature(key)) {
+        cleaned = true;
+      }
       const st = loadedFeatures.get(key);
       if (st) {
         for (const fn of st.cleanups) {
@@ -334,9 +447,15 @@
     }
 
     function getMetrics() {
+      const sharedRefs = {};
+      for (const [sid, refs] of sharedCssRefs.entries()) {
+        sharedRefs[sid] = [...refs].sort();
+      }
       return {
         ...metrics,
         loadedIds: [...loadedFeatures.keys()].sort(),
+        sharedLoadedIds: [...sharedCssRefs.keys()].sort(),
+        sharedRefs,
         inFlightCount: inFlight.size
       };
     }

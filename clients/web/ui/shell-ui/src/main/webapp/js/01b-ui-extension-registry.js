@@ -52,6 +52,20 @@
           spec[field] = val;
         }
       }
+      if (Array.isArray(raw.css_deps)) {
+        const deps = [];
+        for (const dep of raw.css_deps) {
+          if (!dep || typeof dep !== "object") continue;
+          const depId = String(dep.id || "").trim();
+          const depPath = String(dep.css_path || "").trim();
+          if (!depId || !depPath) continue;
+          if (!isSafeSameOriginPath(depPath)) {
+            throw new Error(`Unsafe external or non-root-relative path for css_deps[${depId}]: ${depPath}`);
+          }
+          deps.push({ id: depId, css_path: depPath });
+        }
+        if (deps.length > 0) spec.css_deps = deps;
+      }
       if (Array.isArray(raw.scopes)) spec.scopes = raw.scopes.map(s => String(s || "").trim()).filter(Boolean);
       if (raw.data_version != null) spec.data_version = String(raw.data_version);
       return spec;
@@ -903,8 +917,18 @@
       if (!raw || typeof raw !== "object") return null;
       const out = {};
       if (raw.css_path && isSafeSameOriginPath(raw.css_path)) out.css_path = String(raw.css_path).trim();
+      if (Array.isArray(raw.css_deps) && raw.css_deps.length > 0 && m.__shared && typeof m.__shared === "object") {
+        const deps = [];
+        for (const depId of raw.css_deps) {
+          const sh = m.__shared[depId];
+          if (sh && sh.css_path && isSafeSameOriginPath(sh.css_path)) {
+            deps.push({ id: String(depId), css_path: String(sh.css_path).trim() });
+          }
+        }
+        if (deps.length > 0) out.css_deps = deps;
+      }
       if (raw.bundle_path && isSafeSameOriginPath(raw.bundle_path)) out.bundle_path = String(raw.bundle_path).trim();
-      return (out.css_path || out.bundle_path) ? out : null;
+      return (out.css_path || out.css_deps || out.bundle_path) ? out : null;
     }
 
     function getPackageSpec(id) {
@@ -914,7 +938,7 @@
       const manifestSpec = getBuiltinManifestSpec(key);
       const custom = entry?.package ? { ...entry.package } : {};
       const merged = { id: key, ...base, ...(manifestSpec || {}), ...custom };
-      return (merged.bundle_path || merged.css_path || merged.i18n_path || merged.api_path) ? merged : null;
+      return (merged.bundle_path || merged.css_path || (Array.isArray(merged.css_deps) && merged.css_deps.length > 0) || merged.i18n_path || merged.api_path) ? merged : null;
     }
 
     function isHostAllowed(id) {
@@ -985,6 +1009,10 @@
                   package: pkgSpec
                 });
               } else if (plugins.has(extId)) {
+                const prevPkg = plugins.get(extId).package;
+                if (prevPkg && Array.isArray(prevPkg.css_deps) && !Array.isArray(pkgSpec.css_deps)) {
+                  pkgSpec.css_deps = prevPkg.css_deps;
+                }
                 plugins.get(extId).package = pkgSpec;
               }
             }

@@ -100,7 +100,7 @@ test('CASE-NERV-298: Seats.java organizes seat edit into 4 sections with Markdow
   assert.match(seatsJava, /seat-switch-cancel-btn/);
 
   const baseCss = read('shell-ui/src/main/webapp/css/01-shell-layout.css') + '\n' + read('shell-ui/src/main/webapp/css/01b-base-controls.css');
-  const deckCss = ['20-settings-core.css', '22-mobile-deck-responsive.css', '25-settings-peers-and-routines.css', '26-companions-workloads.css'].map(f => read('shell-ui/src/main/webapp/css/' + f)).join('\n');
+  const deckCss = ['20-settings-core.css', '22-mobile-deck-responsive.css', '25-settings-peers-and-routines.css', '26-companions-workloads.css', '26b-seats-hub.css'].map(f => read('shell-ui/src/main/webapp/css/' + f)).join('\n');
   assert.match(deckCss, /\.seat-detail-aside\.is-editing[\s\S]*grid-column:\s*1\s*\/\s*-1/);
   assert.match(deckCss, /\.seat-detail-aside:has\(details\.seat-switch-box\[open\]\)/);
   assert.match(deckCss, /order:\s*-1/);

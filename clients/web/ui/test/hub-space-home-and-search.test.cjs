@@ -27,7 +27,7 @@ test("Hub.java defaults to #hub-wiki-home folder overview, supports #hub-back-ho
 
 test("console.css styles #hub-wiki-home, .hub-home-grid, .hub-search-result-card, and #hub-back-home-btn", () => {
   const css = fs.readFileSync(
-    path.join(uiRoot, "shell-ui/src/main/webapp/console.css"),
+    path.join(uiRoot, "shell-ui/src/main/webapp/packages/hub/bundle.css"),
     "utf8"
   );
   assert.match(css, /\.hub-wiki-home\b/);
@@ -40,7 +40,7 @@ test("console.css styles #hub-wiki-home, .hub-home-grid, .hub-search-result-card
 test("CASE-NERV-974: wiki home avoids duplicate title, count, and empty-search notice across mobile and desktop", () => {
   const hubJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/Hub.java"), "utf8");
   const treeJava = fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/java/dev/sayaya/nerv/hub/HubTreePanel.java"), "utf8");
-  const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/console.css"), "utf8");
+  const css = fs.readFileSync(path.join(uiRoot, "shell-ui/src/main/webapp/packages/hub/bundle.css"), "utf8");
   const ko = JSON.parse(fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/i18n/language.ko.json"), "utf8"));
   const en = JSON.parse(fs.readFileSync(path.join(uiRoot, "hub-ui/src/main/i18n/language.en.json"), "utf8"));
 

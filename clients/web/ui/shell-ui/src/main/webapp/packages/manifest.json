@@ -1,56 +1,113 @@
 {
   "contract_version": 1,
+  "shared_bundles": {
+    "shared-workloads": {
+      "css_path": "/packages/shared-workloads/bundle.css",
+      "css_hash": "c4c57678475b",
+      "css_bytes": 28810,
+      "raw_bytes": 31856,
+      "gzip_bytes": 4574,
+      "sources": [
+        "26-companions-workloads.css"
+      ]
+    },
+    "shared-case-deps": {
+      "css_path": "/packages/shared-case-deps/bundle.css",
+      "css_hash": "539c2d74bc10",
+      "css_bytes": 11590,
+      "raw_bytes": 12788,
+      "gzip_bytes": 2070,
+      "sources": [
+        "36-case-dependencies.css"
+      ]
+    }
+  },
   "packages": {
     "dashboard": {
+      "css_deps": [
+        "shared-workloads"
+      ],
       "css_path": "/packages/dashboard/bundle.css",
-      "css_hash": "ea139bd8eb02",
-      "css_bytes": 66317
+      "css_hash": "1c7aea5f4c62",
+      "css_bytes": 28577,
+      "raw_bytes": 29592,
+      "gzip_bytes": 4536
     },
     "releases": {
+      "css_deps": [
+        "shared-case-deps"
+      ],
       "css_path": "/packages/releases/bundle.css",
-      "css_hash": "7b96f79db2a8",
-      "css_bytes": 67716,
+      "css_hash": "bfff526c08b5",
+      "css_bytes": 49908,
+      "raw_bytes": 54928,
+      "gzip_bytes": 7138,
       "esm_path": "/packages/releases/bundle.mjs",
       "esm_hash": "693eaf2f2402",
       "esm_bytes": 10450
     },
     "cases": {
+      "css_deps": [
+        "shared-case-deps"
+      ],
       "css_path": "/packages/cases/bundle.css",
-      "css_hash": "79c88b6149a0",
-      "css_bytes": 127642
+      "css_hash": "ae75a9e48732",
+      "css_bytes": 103239,
+      "raw_bytes": 114854,
+      "gzip_bytes": 13536
     },
     "seats": {
+      "css_deps": [
+        "shared-workloads"
+      ],
       "css_path": "/packages/seats/bundle.css",
-      "css_hash": "7fe3db4cea07",
-      "css_bytes": 36725
+      "css_hash": "8a4fc3c71ccb",
+      "css_bytes": 4239,
+      "raw_bytes": 4891,
+      "gzip_bytes": 1224
     },
     "agents": {
-      "css_path": "/packages/agents/bundle.css",
-      "css_hash": "7fe3db4cea07",
-      "css_bytes": 36725
+      "css_deps": [
+        "shared-workloads"
+      ]
+    },
+    "hub": {
+      "css_path": "/packages/hub/bundle.css",
+      "css_hash": "420bfdd261e2",
+      "css_bytes": 16541,
+      "raw_bytes": 18495,
+      "gzip_bytes": 2790
     },
     "cost": {
       "css_path": "/packages/cost/bundle.css",
-      "css_hash": "d58887de5c56",
-      "css_bytes": 738
+      "css_hash": "9bb84afc14a3",
+      "css_bytes": 603,
+      "raw_bytes": 738,
+      "gzip_bytes": 286
     },
     "settings": {
       "css_path": "/packages/settings/bundle.css",
-      "css_hash": "06b8995f7d38",
-      "css_bytes": 29602,
+      "css_hash": "ecd090de0f56",
+      "css_bytes": 26771,
+      "raw_bytes": 29602,
+      "gzip_bytes": 3892,
       "bundle_path": "/packages/settings/bundle.js",
       "js_hash": "6afbd9965d01",
       "js_bytes": 39540
     },
     "projects": {
       "css_path": "/packages/projects/bundle.css",
-      "css_hash": "549575ce3db2",
-      "css_bytes": 10368
+      "css_hash": "2adfcdb46ccf",
+      "css_bytes": 9320,
+      "raw_bytes": 10368,
+      "gzip_bytes": 1792
     },
     "onboarding": {
       "css_path": "/packages/onboarding/bundle.css",
-      "css_hash": "568b6d7518a1",
-      "css_bytes": 49862,
+      "css_hash": "49b112b45537",
+      "css_bytes": 45334,
+      "raw_bytes": 49862,
+      "gzip_bytes": 5192,
       "bundle_path": "/packages/onboarding/bundle.js",
       "js_hash": "e5385c50086a",
       "js_bytes": 15529
@@ -69,6 +126,87 @@
       "esm_path": "/packages/stages/bundle.mjs",
       "esm_hash": "83b17ae07ee6",
       "esm_bytes": 8670
+    }
+  },
+  "css_metrics": {
+    "core_bytes": 325177,
+    "core_raw_bytes": 357962,
+    "core_gzip_bytes": 45963,
+    "shared_bytes": 40400,
+    "feature_bytes": 284532,
+    "total_output_bytes": 650109,
+    "total_output_raw_bytes": 715936,
+    "total_output_gzip_bytes": 92993,
+    "duplicate_bytes": 0,
+    "duplicate_ratio": 0,
+    "duplicate_ratio_denominator": "total_output_bytes (console.css + shared_bundles + feature_bundles)",
+    "per_screen_first_load": {
+      "dashboard": {
+        "css_requests": 3,
+        "min_bytes": 382564,
+        "raw_bytes": 419410,
+        "gzip_bytes": 55073
+      },
+      "releases": {
+        "css_requests": 3,
+        "min_bytes": 386675,
+        "raw_bytes": 425678,
+        "gzip_bytes": 55171
+      },
+      "cases": {
+        "css_requests": 3,
+        "min_bytes": 440006,
+        "raw_bytes": 485604,
+        "gzip_bytes": 61569
+      },
+      "seats": {
+        "css_requests": 3,
+        "min_bytes": 358226,
+        "raw_bytes": 394709,
+        "gzip_bytes": 51761
+      },
+      "agents": {
+        "css_requests": 2,
+        "min_bytes": 353987,
+        "raw_bytes": 389818,
+        "gzip_bytes": 50537
+      },
+      "hub": {
+        "css_requests": 2,
+        "min_bytes": 341718,
+        "raw_bytes": 376457,
+        "gzip_bytes": 48753
+      },
+      "cost": {
+        "css_requests": 2,
+        "min_bytes": 325780,
+        "raw_bytes": 358700,
+        "gzip_bytes": 46249
+      },
+      "settings": {
+        "css_requests": 2,
+        "min_bytes": 351948,
+        "raw_bytes": 387564,
+        "gzip_bytes": 49855
+      },
+      "projects": {
+        "css_requests": 2,
+        "min_bytes": 334497,
+        "raw_bytes": 368330,
+        "gzip_bytes": 47755
+      },
+      "onboarding": {
+        "css_requests": 2,
+        "min_bytes": 370511,
+        "raw_bytes": 407824,
+        "gzip_bytes": 51155
+      },
+      "inbox": {
+        "css_requests": 1,
+        "min_bytes": 325177,
+        "raw_bytes": 357962,
+        "gzip_bytes": 45963
+      }
     }
   }
 }
