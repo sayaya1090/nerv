@@ -128,3 +128,99 @@ test('CASE-NERV-1449: SettingsNodeConfigPanel adds open_codex_managed auth_mode 
     assert.ok(ko[key] && en[key], `missing symmetric i18n key ${key}`);
   }
 });
+
+test('CASE-NERV-1504: SettingsNodeConfigPanel adds open_agy_managed auth_mode and /api/settings/open-antigravity controls', () => {
+  const java = readModuleJava(uiRoot, "settings-ui/src/main/java/dev/sayaya/nerv/settings/Settings.java");
+  const bridgeJs = read('shell-ui/src/main/webapp/js/15-seats-cases-and-decisions.js');
+  const bootJs = read('shell-ui/src/main/webapp/js/50-agent-dock-ui-and-boot.js');
+  const hostJava = read('nerv-bridge/src/main/java/dev/sayaya/nerv/bridge/Host.java');
+
+  // Preserve Codex paths and add open_agy_managed
+  assert.ok(java.includes('"open_codex_chatgpt"'), 'must preserve open_codex_chatgpt');
+  assert.ok(java.includes('"open_codex_managed"'), 'must preserve open_codex_managed');
+  assert.ok(java.includes('"open_agy_managed"'), 'must add open_agy_managed auth_mode');
+  assert.ok(java.includes('"antigravity.google"'), 'open_agy_managed must enforce antigravity.google domain');
+  assert.ok(java.includes('"agy"'), 'open_agy_managed must enforce agy harness');
+
+  // Managed open-antigravity control ids & 6 actions
+  for (const id of [
+    'open-agy-managed-panel',
+    'open-agy-workspace',
+    'open-agy-seat',
+    'open-agy-profile',
+    'open-agy-model',
+    'open-agy-status',
+    'open-agy-login-btn',
+    'open-agy-status-btn',
+    'open-agy-test-btn',
+    'open-agy-approve-btn',
+    'open-agy-refresh-btn',
+    'open-agy-revoke-btn',
+  ]) {
+    assert.ok(java.includes(`"${id}"`), `SettingsNodeConfigPanel must expose id "${id}"`);
+  }
+  for (const act of ['"login"', '"status"', '"test"', '"approve"', '"refresh"', '"revoke"']) {
+    assert.ok(java.includes(act), `open-antigravity panel must support action ${act}`);
+  }
+  for (const st of ['"login_pending"', '"connected"', '"tested"', '"approved"', '"revoked"']) {
+    assert.ok(java.includes(st), `open-antigravity panel must handle status ${st}`);
+  }
+  for (const err of [
+    'agy_owner_required',
+    'agy_scope_denied',
+    'agy_unsupported',
+    'agy_login_required',
+    'agy_refresh_failed',
+    'agy_model_unsupported',
+    'agy_test_required',
+    'agy_busy',
+    'agy_failed',
+  ]) {
+    assert.ok(java.includes(`"${err}"`), `open-antigravity panel must handle error ${err}`);
+  }
+
+  // Host bridge & shell-ui endpoint contract
+  assert.ok(hostJava.includes('void manageOpenAntigravity(String bodyJson, JsonCallback onDone);'), 'Host.java must expose manageOpenAntigravity');
+  assert.ok(bridgeJs.includes('"/api/settings/open-antigravity"'), 'shell-ui must POST /api/settings/open-antigravity');
+  assert.ok(bootJs.includes('manageOpenAntigravity'), 'NervConsole must export manageOpenAntigravity');
+
+  // Symmetric KO/EN i18n keys
+  const ko = JSON.parse(read('settings-ui/src/main/i18n/language.ko.json'));
+  const en = JSON.parse(read('settings-ui/src/main/i18n/language.en.json'));
+  for (const key of [
+    'settings.epOpenAgyManaged',
+    'settings.epManagedAgyDomain',
+    'settings.epManagedAgyScope',
+    'settings.openAgyTitle',
+    'settings.openAgyDesc',
+    'settings.openAgyWorkspace',
+    'settings.openAgySeat',
+    'settings.openAgyProfile',
+    'settings.openAgyModel',
+    'settings.openAgyLoginBtn',
+    'settings.openAgyStatusBtn',
+    'settings.openAgyTestBtn',
+    'settings.openAgyApproveBtn',
+    'settings.openAgyRefreshBtn',
+    'settings.openAgyRevokeBtn',
+    'settings.openAgyRequired',
+    'settings.openAgyTestFirst',
+    'settings.openAgyBusy',
+    'settings.openAgyError',
+    'settings.openAgyHintOwner',
+    'settings.openAgyHintScope',
+    'settings.openAgyHintUnsupported',
+    'settings.openAgyHintLoginRequired',
+    'settings.openAgyHintRefreshFailed',
+    'settings.openAgyHintModel',
+    'settings.openAgyHintTestRequired',
+    'settings.openAgyHintBusy',
+    'settings.openAgyStatusLoginPending',
+    'settings.openAgyStatusConnected',
+    'settings.openAgyStatusTested',
+    'settings.openAgyStatusApproved',
+    'settings.openAgyStatusRevoked',
+  ]) {
+    assert.ok(ko[key] && en[key], `missing symmetric i18n key ${key}`);
+  }
+});

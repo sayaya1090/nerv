@@ -10703,6 +10703,13 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       refresh: false
     });
   }
+  function manageOpenAntigravity(bodyJson, onDone) {
+    return apiRequest("POST", "/api/settings/open-antigravity", String(bodyJson || "{}"), onDone, {
+      requireSecureManager: true,
+      preserveDirty: true,
+      refresh: false
+    });
+  }
   function saveSchedulerRoutine(routineJson, isUpdate, routineId, onDone) {
     const url = isUpdate && routineId
       ? "/api/scheduler/routines/" + encodeURIComponent(String(routineId).trim())
@@ -35240,7 +35247,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
     proposeRelease, planRelease, updateReleasePlan, loadReleaseRetrospective, loadConnectorCI, updateReleaseMilestone, setMilestoneOwner, saveMilestoneChecklist, updateMilestoneMeta, uploadMilestoneAttachment, requestReleaseDeploy, requestMilestoneWaive,
     saveProject, deleteProject, validateProject,
     inspectSeatFolder, provisionSeat, saveTeamRoles, saveJudge, diagnoseRoleGaps, submitOrgProposal, decideOrgProposal, provisionOrgProposal, loadPeers, createPeerInvite, registerPeerInvite, updatePeerPublish, deletePeer, loadClusterUpgrade, updateClusterUpgradeConfig, checkClusterUpgradeFeed, triggerClusterUpgrade, actClusterUpgrade, switchSeat, deleteSeat, loadSeatSessionTranscript, searchSeatSessions, changeSeatMemory, dreamSeat, restartSeat,
-    runSchedulerJob, refreshAgentQuota, apiRequest, manageOpenCodex, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
+    runSchedulerJob, refreshAgentQuota, apiRequest, manageOpenCodex, manageOpenAntigravity, saveSchedulerRoutine, toggleSchedulerRoutine, deleteSchedulerRoutine, runSchedulerRoutine, saveSettings, runDoctor,
     reloadWorkspacePackages: () => workspacePackages.reload(),
     steerCase, openCaseSteer, consumeSteerFocusCase,
     triageIssues, proposeIssues, syncWorkspaceIssues, closeIssue, askSeat,

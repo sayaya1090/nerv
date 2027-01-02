@@ -128,6 +128,7 @@ public final class Host {
     public static native void runSchedulerRoutine(String routineId, JsonCallback onDone);
     public static native void saveSettings(String settingsJson);
     public static native void manageOpenCodex(String bodyJson, JsonCallback onDone);
+    public static native void manageOpenAntigravity(String bodyJson, JsonCallback onDone);
     public static native void runDoctor(JsonCallback onResult);
     public static native void triageIssues(String bodyJson);
     public static native void proposeIssues(String bodyJson);

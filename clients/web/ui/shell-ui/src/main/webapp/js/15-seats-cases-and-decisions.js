@@ -242,6 +242,13 @@
       refresh: false
     });
   }
+  function manageOpenAntigravity(bodyJson, onDone) {
+    return apiRequest("POST", "/api/settings/open-antigravity", String(bodyJson || "{}"), onDone, {
+      requireSecureManager: true,
+      preserveDirty: true,
+      refresh: false
+    });
+  }
   function saveSchedulerRoutine(routineJson, isUpdate, routineId, onDone) {
     const url = isUpdate && routineId
       ? "/api/scheduler/routines/" + encodeURIComponent(String(routineId).trim())

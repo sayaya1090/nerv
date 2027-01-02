@@ -599,6 +599,7 @@ final class SettingsNodeConfigPanel {
                 "LLM 모델 엔드포인트 주소, 보안 구역, 인증 방식 및 허용 하네스를 추가·편집·삭제합니다. 저장 시 nerv.toml에 즉시 반영됩니다.")).className = "panel-sub";
         add(panel, "p", Labels.t("settings.epOpenCodex", "open_codex_chatgpt는 open 구역의 codex 전용입니다. 별도 인증 서비스에서 컴패니언을 연결하고 chatgpt.com을 허용하세요. 기본 URL과 인증 환경변수는 비우고 보안 구역 승인은 끄세요. 연결이 없으면 별도 Responses 프로필을 사용하세요.")).className = "panel-sub";
         add(panel, "p", Labels.t("settings.epOpenCodexManaged", "open_codex_managed는 개인 계정 전용이며 open 구역의 로컬 조회·루틴 전용 codex 인증 방식입니다. base_url과 auth_env를 비우고 chatgpt.com을 허용하며 보안 구역 승인은 끄세요. API 키 자동 전환은 제공하지 않습니다.")).className = "panel-sub";
+        add(panel, "p", Labels.t("settings.epOpenAgyManaged", "open_agy_managed는 secure 관리자 본인 전용 노드에서 관리자 본인 수동 실행과 본인 소유 예약 루틴에만 사용하는 open 구역 agy 전용 인증 방식입니다. base_url과 auth_env를 비우고 antigravity.google을 허용하며 보안 구역 승인은 끄고 모델을 지정하세요. 유료 API로 자동 대체하지 않습니다.")).className = "panel-sub";
         HTMLElement epListEl = add(panel, "div", "");
         epListEl.className = "settings-item-list";
 
@@ -610,7 +611,7 @@ final class SettingsNodeConfigPanel {
         eAuthMode.id = "add-ep-auth-mode";
         eAuthMode.setAttribute("label", Labels.t("settings.epAuthMode", "인증 방식 (auth_mode)"));
         Icons.slot(eAuthMode, "leading-icon", Icons.KEY);
-        for (String am : new String[]{"", "api_key", "none", "gemini_oauth", "claude_oauth", "codex_oauth", "open_codex_chatgpt", "open_codex_managed"}) {
+        for (String am : new String[]{"", "api_key", "none", "gemini_oauth", "claude_oauth", "codex_oauth", "open_codex_chatgpt", "open_codex_managed", "open_agy_managed"}) {
             appendOption(eAuthMode, am, am.isEmpty() ? "default (api_key / none)" : am, am.isEmpty());
         }
         addEpGrid.appendChild(eAuthMode);
@@ -630,12 +631,20 @@ final class SettingsNodeConfigPanel {
         addEpGrid.appendChild(eApproved);
 
         eAuthMode.addEventListener("change", evt -> {
-            if ("open_codex_managed".equals(fieldValue(eAuthMode).trim())) {
+            String selectedMode = fieldValue(eAuthMode).trim();
+            if ("open_codex_managed".equals(selectedMode)) {
                 setFieldValue(eZone, "open");
                 setFieldValue(eUrl, "");
                 setFieldValue(eAuthEnv, "");
                 if (fieldValue(eDomains).trim().isEmpty()) setFieldValue(eDomains, "chatgpt.com");
                 if (fieldValue(eHarnesses).trim().isEmpty()) setFieldValue(eHarnesses, "codex");
+                setFieldValue(eApproved, "false");
+            } else if ("open_agy_managed".equals(selectedMode)) {
+                setFieldValue(eZone, "open");
+                setFieldValue(eUrl, "");
+                setFieldValue(eAuthEnv, "");
+                if (fieldValue(eDomains).trim().isEmpty()) setFieldValue(eDomains, "antigravity.google");
+                if (fieldValue(eHarnesses).trim().isEmpty()) setFieldValue(eHarnesses, "agy");
                 setFieldValue(eApproved, "false");
             }
         });
@@ -700,7 +709,10 @@ final class SettingsNodeConfigPanel {
         java.util.function.Supplier<Boolean> commitPendingEp = () -> {
             epError.setAttribute("hidden", "");
             String nm = fieldValue(eName).trim();
-            boolean managed = "open_codex_managed".equals(fieldValue(eAuthMode).trim());
+            String selectedAuthMode = fieldValue(eAuthMode).trim();
+            boolean managedCodex = "open_codex_managed".equals(selectedAuthMode);
+            boolean managedAgy = "open_agy_managed".equals(selectedAuthMode);
+            boolean managed = managedCodex || managedAgy;
             if (nm.isEmpty() && !managed) return true;
             JSONObject existingEp = null;
             for (JSONObject item : endpoints) {
@@ -746,21 +758,27 @@ final class SettingsNodeConfigPanel {
             }
             ne.put("approved_for_secure", JSONBoolean.getInstance("true".equals(fieldValue(eApproved))));
             if (managed) {
+                String requiredDomain = managedAgy ? "antigravity.google" : "chatgpt.com";
+                String requiredHarness = managedAgy ? "agy" : "codex";
                 boolean allowed = false;
                 for (String domain : rawDomains.split(",")) {
-                    if ("chatgpt.com".equalsIgnoreCase(domain.trim())) allowed = true;
+                    if (requiredDomain.equalsIgnoreCase(domain.trim())) allowed = true;
                 }
                 JSONArray harnesses = ne.get("harnesses") == null ? null : ne.get("harnesses").isArray();
                 String error = "";
                 if (nm.isEmpty() || (fm.isEmpty() && values(ne, "models").isEmpty())) {
                     error = Labels.t("settings.epManagedRequired", "관리형 프로필 이름과 기본 모델을 입력하세요.");
                 } else if (!"open".equals(ez) || bool(ne, "approved_for_secure") || rawH.isEmpty()
-                        || harnesses == null || harnesses.size() != 1 || !"codex".equals(harnesses.get(0).isString().stringValue())) {
-                    error = Labels.t("settings.epManagedScope", "관리형 구독은 open 구역에서만 사용합니다. 보안 구역 승인을 끄고 허용 하네스에 codex만 입력하세요.");
+                        || harnesses == null || harnesses.size() != 1 || !requiredHarness.equals(harnesses.get(0).isString().stringValue())) {
+                    error = managedAgy
+                            ? Labels.t("settings.epManagedAgyScope", "open_agy_managed는 open 구역에서만 사용합니다. 보안 구역 승인을 끄고 허용 하네스에 agy만 입력하세요.")
+                            : Labels.t("settings.epManagedScope", "관리형 구독은 open 구역에서만 사용합니다. 보안 구역 승인을 끄고 허용 하네스에 codex만 입력하세요.");
                 } else if (!u.isEmpty() || !ae.isEmpty()) {
                     error = Labels.t("settings.epManagedCredentials", "관리형 구독을 사용하려면 기본 URL(base_url)과 인증 환경변수(auth_env)를 비우세요.");
                 } else if (!allowed) {
-                    error = Labels.t("settings.epManagedDomain", "허용 도메인에 chatgpt.com을 별도 항목으로 추가하세요.");
+                    error = managedAgy
+                            ? Labels.t("settings.epManagedAgyDomain", "허용 도메인에 antigravity.google을 별도 항목으로 추가하세요.")
+                            : Labels.t("settings.epManagedDomain", "허용 도메인에 chatgpt.com을 별도 항목으로 추가하세요.");
                 }
                 if (!error.isEmpty()) {
                     epError.textContent = error;
@@ -789,6 +807,7 @@ final class SettingsNodeConfigPanel {
 
         if ("secure".equals(Settings.currentGateway.currentZone())) {
             renderOpenCodexManagedPanel(panel, payload, endpoints);
+            renderOpenAntigravityManagedPanel(panel, payload, endpoints);
         }
 
         divider(panel);
@@ -1167,6 +1186,225 @@ final class SettingsNodeConfigPanel {
         allBtns[1] = testBtn;
         allBtns[2] = approveBtn;
         allBtns[3] = revokeBtn;
+        syncButtons.run();
+    }
+
+    private void renderOpenAntigravityManagedPanel(HTMLElement panel, JSONObject payload, List<JSONObject> endpoints) {
+        String defaultWorkspace = str(payload, "workspace_id").trim();
+        String defaultProfile = "";
+        String defaultModel = "";
+        for (JSONObject ep : endpoints) {
+            if ("open_agy_managed".equals(str(ep, "auth_mode").trim())) {
+                defaultProfile = str(ep, "name").trim();
+                defaultModel = str(ep, "fallback_model").trim();
+                break;
+            }
+        }
+
+        HTMLElement section = add(panel, "section", "");
+        section.id = "open-agy-managed-panel";
+        section.className = "ws-scope-group is-local open-agy-managed-panel";
+
+        HTMLElement head = add(section, "div", "");
+        head.className = "ws-scope-group-head";
+        Icons.inline(head, Icons.KEY);
+        add(head, "strong", Labels.t("settings.openAgyTitle", "open 구역 관리형 Antigravity 개인 계정 인증 (open_agy_managed)"));
+
+        add(section, "p", Labels.t("settings.openAgyDesc",
+                "secure 관리자 본인 전용 노드에서 관리자 본인 수동 실행과 본인 소유 예약 루틴에만 사용할 수 있습니다. 기존 컴패니언에 open_agy_managed 프로필을 저장·할당한 뒤, 로컬 공식 CLI 브라우저에서 계정을 직접 선택하고 키체인 승인을 완료하세요. 로그인 → 상태 조회/테스트 → 승인 순서로 진행하며, 인증정보는 화면에 표시하거나 별도 저장하지 않고 유료 API로 자동 대체하지 않습니다.")).className = "panel-sub";
+
+        HTMLElement grid = add(section, "div", "");
+        grid.className = "form-grid settings-add-grid";
+        HTMLElement wsInput = inputField(grid, "open-agy-workspace",
+                Labels.t("settings.openAgyWorkspace", "워크스페이스 ID (workspace_id)"), defaultWorkspace, "nerv", Icons.FOLDER_OPEN);
+        HTMLElement seatInput = inputField(grid, "open-agy-seat",
+                Labels.t("settings.openAgySeat", "컴패니언 ID (seat_id)"), "", "open-agy-seat", Icons.USERS);
+        HTMLElement profileInput = inputField(grid, "open-agy-profile",
+                Labels.t("settings.openAgyProfile", "엔드포인트 프로필 (profile)"), defaultProfile, "open-agy", Icons.SERVER);
+        HTMLElement modelInput = inputField(grid, "open-agy-model",
+                Labels.t("settings.openAgyModel", "대상 모델 (model)"), defaultModel, "gemini-2.5-pro", Icons.LIGHTBULB);
+
+        HTMLElement statusBox = add(section, "p", "");
+        statusBox.id = "open-agy-status";
+        statusBox.className = "panel-sub";
+        statusBox.setAttribute("role", "status");
+        statusBox.setAttribute("aria-live", "polite");
+
+        HTMLElement actions = add(section, "div", "");
+        actions.className = "open-agy-actions";
+        actions.style.display = "flex";
+        actions.style.flexWrap = "wrap";
+        actions.style.setProperty("gap", "8px");
+        actions.style.setProperty("margin-top", "8px");
+
+        boolean[] testedReady = new boolean[]{false};
+        boolean[] busy = new boolean[]{false};
+        HTMLElement[] approveBtnRef = new HTMLElement[1];
+        HTMLElement[] allBtns = new HTMLElement[6];
+
+        Runnable syncButtons = () -> {
+            for (HTMLElement field : new HTMLElement[]{wsInput, seatInput, profileInput, modelInput}) {
+                if (busy[0]) field.setAttribute("disabled", "");
+                else field.removeAttribute("disabled");
+            }
+            for (HTMLElement btn : allBtns) {
+                if (btn == null) continue;
+                boolean disable = busy[0] || (btn == approveBtnRef[0] && !testedReady[0]);
+                if (disable) btn.setAttribute("disabled", "");
+                else btn.removeAttribute("disabled");
+            }
+        };
+
+        Runnable invalidateTest = () -> {
+            testedReady[0] = false;
+            syncButtons.run();
+        };
+        for (HTMLElement field : new HTMLElement[]{wsInput, seatInput, profileInput, modelInput}) {
+            field.addEventListener("input", evt -> invalidateTest.run());
+            field.addEventListener("change", evt -> invalidateTest.run());
+        }
+
+        java.util.function.Consumer<String> runAction = action -> {
+            if (busy[0]) return;
+            String ws = fieldValue(wsInput).trim();
+            String seat = fieldValue(seatInput).trim();
+            String prof = fieldValue(profileInput).trim();
+            String mdl = fieldValue(modelInput).trim();
+            if (ws.isEmpty() || seat.isEmpty() || prof.isEmpty() || mdl.isEmpty()) {
+                statusBox.textContent = Labels.t("settings.openAgyRequired",
+                        "workspace_id, seat_id, profile, model 네 필드를 모두 입력해 주세요.");
+                statusBox.setAttribute("data-tone", "error");
+                return;
+            }
+            if ("approve".equals(action) && !testedReady[0]) {
+                statusBox.textContent = Labels.t("settings.openAgyTestFirst",
+                        "승인 전 연결·모델 테스트를 먼저 통과해야 합니다.");
+                statusBox.setAttribute("data-tone", "error");
+                return;
+            }
+            busy[0] = true;
+            syncButtons.run();
+            statusBox.textContent = Labels.t("settings.openAgyBusy", "요청을 처리하고 있습니다…");
+            statusBox.removeAttribute("data-tone");
+
+            JSONObject req = new JSONObject();
+            req.put("action", new JSONString(action));
+            req.put("workspace_id", new JSONString(ws));
+            req.put("seat_id", new JSONString(seat));
+            req.put("profile", new JSONString(prof));
+            req.put("model", new JSONString(mdl));
+
+            Settings.currentGateway.manageOpenAntigravity(req.toString(), raw -> {
+                busy[0] = false;
+                JSONObject res = null;
+                try {
+                    JSONValue parsed = raw != null && !raw.trim().isEmpty() ? JSONParser.parseStrict(raw) : null;
+                    if (parsed != null) res = parsed.isObject();
+                } catch (Exception ignored) {
+                    res = null;
+                }
+                String errCode = res == null ? "" : str(res, "error").trim();
+                String st = res == null ? "" : str(res, "status").trim();
+                boolean expected = ("login".equals(action) && ("login_pending".equals(st) || "connected".equals(st)))
+                        || ("status".equals(action) && ("login_pending".equals(st) || "connected".equals(st)
+                                || "tested".equals(st) || "approved".equals(st) || "revoked".equals(st)))
+                        || ("test".equals(action) && ("tested".equals(st) || "approved".equals(st)))
+                        || ("approve".equals(action) && "approved".equals(st))
+                        || ("refresh".equals(action) && ("connected".equals(st) || "tested".equals(st) || "approved".equals(st)))
+                        || ("revoke".equals(action) && "revoked".equals(st));
+                if (!expected || !errCode.isEmpty()) {
+                    testedReady[0] = false;
+                    String safeCode = errCode.matches("agy_[a-z_]+") ? errCode : "agy_failed";
+                    switch (safeCode) {
+                        case "agy_owner_required":
+                            statusBox.textContent = Labels.t("settings.openAgyHintOwner", "secure 관리자 본인 전용 노드에서만 사용할 수 있습니다. 노드 소유자 권한을 확인하세요. ({0})", safeCode);
+                            break;
+                        case "agy_scope_denied":
+                            statusBox.textContent = Labels.t("settings.openAgyHintScope", "open 구역, agy 단일 하네스, antigravity.google 허용 도메인, 보안 구역 미승인 및 컴패니언 할당을 확인하세요. ({0})", safeCode);
+                            break;
+                        case "agy_unsupported":
+                            statusBox.textContent = Labels.t("settings.openAgyHintUnsupported", "로컬 공식 Antigravity CLI 지원 환경인지 확인하세요. 유료 API 키로 자동 대체하지 않습니다. ({0})", safeCode);
+                            break;
+                        case "agy_login_required":
+                            statusBox.textContent = Labels.t("settings.openAgyHintLoginRequired", "로컬 공식 CLI 브라우저에서 개인 계정 로그인과 키체인 승인을 먼저 완료하세요. ({0})", safeCode);
+                            break;
+                        case "agy_refresh_failed":
+                            statusBox.textContent = Labels.t("settings.openAgyHintRefreshFailed", "인증 갱신에 실패했습니다. 키체인 접근을 확인하거나 공식 CLI 브라우저에서 다시 로그인하세요. ({0})", safeCode);
+                            break;
+                        case "agy_model_unsupported":
+                            statusBox.textContent = Labels.t("settings.openAgyHintModel", "이 계정에서 지원되는 모델을 프로필과 컴패니언에 동일하게 지정하세요. ({0})", safeCode);
+                            break;
+                        case "agy_test_required":
+                            statusBox.textContent = Labels.t("settings.openAgyHintTestRequired", "승인 전에 연결·모델 테스트를 먼저 통과해야 합니다. ({0})", safeCode);
+                            break;
+                        case "agy_busy":
+                            statusBox.textContent = Labels.t("settings.openAgyHintBusy", "진행 중인 로그인 또는 실행이 끝난 뒤 다시 시도하세요. ({0})", safeCode);
+                            break;
+                        default:
+                            statusBox.textContent = Labels.t("settings.openAgyError",
+                                    "요청을 완료하지 못했습니다 ({0}). 프로필 저장·컴패니언 할당·키체인 승인 상태를 확인해 주세요.", safeCode);
+                    }
+                    statusBox.setAttribute("data-tone", "error");
+                    syncButtons.run();
+                    return;
+                }
+
+                if ("login_pending".equals(st)) {
+                    testedReady[0] = false;
+                    statusBox.textContent = Labels.t("settings.openAgyStatusLoginPending",
+                            "공식 CLI 브라우저 로그인 대기 중 ({0}). 로컬 브라우저에서 계정을 직접 선택하고 키체인 승인을 마친 뒤 상태 조회 또는 테스트를 실행하세요.", st);
+                    statusBox.setAttribute("data-tone", "active");
+                } else if ("connected".equals(st)) {
+                    testedReady[0] = false;
+                    statusBox.textContent = Labels.t("settings.openAgyStatusConnected",
+                            "로컬 공식 CLI 계정이 연결되었습니다 ({0}). 승인 전에 연결·모델 테스트를 실행하세요.", st);
+                    statusBox.setAttribute("data-tone", "active");
+                } else if ("tested".equals(st)) {
+                    testedReady[0] = true;
+                    statusBox.textContent = Labels.t("settings.openAgyStatusTested",
+                            "인증 및 모델 확인 완료 ({0}). 이제 승인을 진행할 수 있습니다.", st);
+                    statusBox.setAttribute("data-tone", "done");
+                } else if ("approved".equals(st)) {
+                    testedReady[0] = false;
+                    statusBox.textContent = Labels.t("settings.openAgyStatusApproved",
+                            "open 구역 관리형 Antigravity 인증이 승인되었습니다 ({0}).", st);
+                    statusBox.setAttribute("data-tone", "done");
+                } else if ("revoked".equals(st)) {
+                    testedReady[0] = false;
+                    statusBox.textContent = Labels.t("settings.openAgyStatusRevoked",
+                            "open 구역 관리형 Antigravity 인증을 해제했습니다 ({0}).", st);
+                    statusBox.setAttribute("data-tone", "neutral");
+                }
+                syncButtons.run();
+            });
+        };
+
+        HTMLElement loginBtn = actionWithIcon(actions, Labels.t("settings.openAgyLoginBtn", "1. 공식 CLI 브라우저 로그인"),
+                () -> runAction.accept("login"), false, Icons.KEY, false);
+        loginBtn.id = "open-agy-login-btn";
+        HTMLElement statusBtn = actionWithIcon(actions, Labels.t("settings.openAgyStatusBtn", "상태 조회"),
+                () -> runAction.accept("status"), false, Icons.FILE_LINES, false);
+        statusBtn.id = "open-agy-status-btn";
+        HTMLElement testBtn = actionWithIcon(actions, Labels.t("settings.openAgyTestBtn", "2. 연결·모델 테스트"),
+                () -> runAction.accept("test"), false, Icons.WAVE_PULSE, false);
+        testBtn.id = "open-agy-test-btn";
+        HTMLElement approveBtn = actionWithIcon(actions, Labels.t("settings.openAgyApproveBtn", "3. 승인"),
+                () -> runAction.accept("approve"), true, Icons.SHIELD_CHECK, false);
+        approveBtn.id = "open-agy-approve-btn";
+        approveBtnRef[0] = approveBtn;
+        HTMLElement refreshBtn = actionWithIcon(actions, Labels.t("settings.openAgyRefreshBtn", "인증 갱신"),
+                () -> runAction.accept("refresh"), false, Icons.ARROWS_ROTATE, false);
+        refreshBtn.id = "open-agy-refresh-btn";
+        HTMLElement revokeBtn = actionWithIcon(actions, Labels.t("settings.openAgyRevokeBtn", "연결 해제"),
+                () -> runAction.accept("revoke"), false, Icons.BAN, false);
+        revokeBtn.id = "open-agy-revoke-btn";
+
+        allBtns[0] = loginBtn;
+        allBtns[1] = statusBtn;
+        allBtns[2] = testBtn;
+        allBtns[3] = approveBtn;
+        allBtns[4] = refreshBtn;
+        allBtns[5] = revokeBtn;
         syncButtons.run();
     }
 
