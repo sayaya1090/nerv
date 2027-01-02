@@ -12097,7 +12097,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
             });
         }
         const running = active;
-        const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued ? "scheduled" :
+        const status = running ? delayed(at) ? "delayed" : "running" : open && c.queued && !["blocked", "decision"].includes(progress.state) ? "scheduled" :
           !["ready", "waiting", "decision"].includes(progress.state) && failed && data.at - at < 7 * 86400000 ? "failed" : "";
         if (status) flow("case", id, c.goal, active?.seat_id || c.assigned_seat, status, at, dashCase(id), active?.run_id || recent?.run_id);
       }

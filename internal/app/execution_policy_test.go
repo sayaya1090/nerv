@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/sayaya1090/nerv/internal/adapter/gitrepo"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/delivery"
@@ -86,5 +88,44 @@ func TestStepRunnerReceiptInvalidation(t *testing.T) {
 	ev[0].Data, _ = json.Marshal(r)
 	if reusableStep(ev, "k", now) != "" {
 		t.Fatal("tamper")
+	}
+}
+
+type delayedPublication struct {
+	fakePRConnector
+	after func()
+}
+
+func (p *delayedPublication) CreatePullRequest(ctx context.Context, req port.CreatePRRequest) (port.CreatedPR, error) {
+	created, e := p.fakePRConnector.CreatePullRequest(ctx, req)
+	p.after()
+	return created, e
+}
+func TestExecutionDelayedPublication(t *testing.T) {
+	s, _, c := newTestPeerGroup(t, nil)
+	ctx := t.Context()
+	s.repository = gitrepo.Local()
+	s.cells = &fakePRCellProvider{slug: "org/repo"}
+	conn := &delayedPublication{fakePRConnector: fakePRConnector{name: "gh", target: "org/repo", autoPR: true, allowPush: true, token: "fake"}}
+	conn.after = func() {
+		for _, seat := range []string{"other", c.AssignedSeat} {
+			data, _ := json.Marshal(caseAssignedPayload{AssignedSeat: seat, AssignedSession: c.AssignedSession})
+			if _, e := s.store.AppendCase(ctx, c.ID, ledger.Event{Type: ledger.CaseAssigned, CaseID: c.ID, Zone: c.Zone, Data: data}); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	pr, err := s.deliverCasePR(ctx, c, archetype.Seat{SeatID: c.AssignedSeat, Zone: c.Zone, RepoID: "nerv"}, c.AssignedSession, "case_solve", port.Cell{RepoBacked: true, RepoID: "nerv", HeadSHA: strings.Repeat("b", 40)}, "main", "ok", conn, conn)
+	if !errors.Is(err, errResumeChanged) || pr.Number != 123 {
+		t.Fatalf("late result: %+v %v", pr, err)
+	}
+	_, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if e.Type == ledger.CasePRLinked {
+			t.Fatal("stale link")
+		}
 	}
 }
