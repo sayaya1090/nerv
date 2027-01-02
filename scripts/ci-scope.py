@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+from collections import defaultdict
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -67,9 +68,59 @@ def ui_areas(paths):
     return " ".join(sorted(areas)) or "all"
 
 
+def go_callers(paths, directories):
+    """Follow production imports transitively and include tests of their consumers."""
+    fields = ("Dir,ImportPath,Incomplete,Imports,TestImports,XTestImports,"
+              "EmbedFiles,TestEmbedFiles,XTestEmbedFiles")
+    data = subprocess.check_output(
+        ["go", "list", "-mod=readonly", "-race", "-json=" + fields, "./..."],
+        text=True, timeout=90)
+    decoder = json.JSONDecoder()
+    names = {}
+    callers = defaultdict(set)
+    tests = defaultdict(set)
+    changed = set(paths)
+    # A test-only edit changes its own suite, not the package imported by others.
+    affected_dirs = {str(Path(p).parent) for p in paths
+                     if not p.endswith("_test.go") and str(Path(p).parent) in directories}
+    pos = 0
+    while pos < len(data):
+        if data[pos].isspace():
+            pos += 1
+            continue
+        package, pos = decoder.raw_decode(data, pos)
+        if not isinstance(package, dict) or package.get("Incomplete") or not package.get("ImportPath"):
+            raise ValueError("incomplete Go package")
+        directory = Path(package["Dir"]).relative_to(Path.cwd()).as_posix()
+        name = package["ImportPath"]
+        if not re.fullmatch(r"[a-zA-Z0-9_./-]+", directory) or directory in names:
+            raise ValueError("unsafe or duplicate package directory")
+        names[directory] = name
+        for dep in package.get("Imports", []):
+            callers[dep].add(directory)
+        for kind in ("TestImports", "XTestImports"):
+            for dep in package.get(kind, []):
+                tests[dep].add(directory)
+        for kind in ("EmbedFiles", "TestEmbedFiles", "XTestEmbedFiles"):
+            if any((Path(directory) / file).as_posix() in changed for file in package.get(kind, [])):
+                affected_dirs.add(directory)
+
+    if not directories.issubset(names):
+        raise ValueError("changed package missing from go list")
+    pending = list(affected_dirs)
+    test_dirs = set()
+    while pending:
+        name = names[pending.pop()]
+        test_dirs.update(tests[name])
+        for caller in callers[name] - affected_dirs:
+            affected_dirs.add(caller)
+            pending.append(caller)
+    return sorted(directories | affected_dirs | test_dirs)
+
+
 def select(paths, shared, previous=None):
     paths = list(paths)
-    packages = []
+    packages = set()
     ui = full = False
     for path in paths:
         def matches(*patterns):
@@ -80,16 +131,22 @@ def select(paths, shared, previous=None):
             plugin = Path(*Path(path).parts[:2])
             if (plugin / "go.mod").is_file() and (plugin / "ci.json").is_file():
                 continue
-        if matches("go.mod", "go.sum", "internal/*", "cmd/*", "*.go"):
-            directory = Path(path).parent
-            if matches("go.mod", "go.sum") or not re.fullmatch(r"[a-zA-Z0-9_./-]+", str(directory)) or not any(directory.glob("*.go")):
-                full = True
-            elif str(directory) not in packages:
-                packages.append(str(directory))
+        if matches("go.mod", "go.sum", "go.work", "go.work.sum"):
+            full = True
+        elif matches("internal/*", "cmd/*", "*.go", "sdk/plugin/*.js", "sdk/plugin/*.cjs", "sdk/example/*"):
+            packages.add(str(Path(path).parent))
         if matches(UI + "*", "scripts/test-ci-scope.py", "scripts/verify-package-isolation.py", "scripts/verify-document-package.py",
                    ".github/workflows/ci.yml", "scripts/ci-scope.py", "scripts/ci_*.py", "scripts/test-ci-staging.py", "scripts/ci-e2e.py", "scripts/ci-restore-checkout.sh"):
             ui = True
 
+    if packages and not full:
+        try:
+            expanded = go_callers(paths, packages)
+            print("Go packages added by dependency analysis:", " ".join(sorted(set(expanded) - packages)) or "(none)")
+            packages = expanded
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as err:
+            print(f"Go impact unknown ({type(err).__name__}), testing ./...")
+            full = True
     checks = discover()
     relevant = [p for p in paths if p not in (SERVER, PACKAGE) or shared(p)]
     suites = affected(relevant, checks, checks if previous is None else previous) if relevant or not paths else set()

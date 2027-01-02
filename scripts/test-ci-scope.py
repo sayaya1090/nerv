@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("ci-scope.py").resolve()
 scope = runpy.run_path(str(SCRIPT))
@@ -81,6 +82,47 @@ class Scope(unittest.TestCase):
         for path in ("scripts/verify-package-isolation.py", "scripts/verify-document-package.py"):
             self.assertTrue(scope["select"]([path], None)["ui"])
 
+    def test_go_callers(self):
+        def packages(*paths):
+            result = scope["select"](paths, lambda _: True)
+            self.assertTrue(result["go"])
+            return result["go_packages"].split()
+
+        # #1558 changed app behavior without touching TestMagiStatsReport.
+        contract = "internal/app/org_impact.go"
+        engine = "./internal/adapter/engine"
+        self.assertIn(engine, packages(contract))
+        self.assertEqual(packages("internal/app/org_impact_test.go"), ["./internal/app"])
+        affected = packages("internal/adapter/features/repository/package.go",
+                            "internal/adapter/web/packages.go", contract)
+        self.assertIn(engine, affected)
+        self.assertEqual(affected, sorted(set(affected)))
+        self.assertIn(engine, packages("sdk/organalysis/contract.go"))
+        self.assertIn("./cmd/nerv-plugin", packages("sdk/plugin/host.go"))
+        self.assertIn("./cmd/nerv-plugin", packages("sdk/plugin/ui.js"))
+        self.assertEqual(packages("cmd/nerv-plugin/main.go"), ["./cmd/nerv-plugin"])
+        for path in ("docs/readme.md", "clients/web/ui/test/dashboard.cjs"):
+            result = scope["select"]([path], None)
+            self.assertFalse(result["go"])
+            self.assertEqual(result["go_packages"], "")
+
+    def test_go_unknown(self):
+        def check(path):
+            result = scope["select"]([path], None)
+            self.assertTrue(result["go"])
+            self.assertEqual(result["go_packages"], "./...")
+
+        check("internal/removed/contract.go")
+        incomplete = json.dumps(dict(Dir=str(Path.cwd() / "internal/app"),
+                                     ImportPath="example.org/internal/app", Incomplete=True))
+        for output in ("", "not-json", "{}", "null", incomplete):
+            with patch.object(subprocess, "check_output", return_value=output):
+                check("internal/app/org_impact.go")
+        for error in (FileNotFoundError(), subprocess.CalledProcessError(1, "go"),
+                      subprocess.TimeoutExpired("go", 90)):
+            with patch.object(subprocess, "check_output", side_effect=error):
+                check("internal/app/org_impact.go")
+
     def test_discovery(self):
         import shutil
         with tempfile.TemporaryDirectory() as tmp:
@@ -131,6 +173,18 @@ class Scope(unittest.TestCase):
             for folder in ("plugins", ".github/checks"):
                 if (SCRIPT.parents[1] / folder).exists():
                     shutil.copytree(SCRIPT.parents[1] / folder, Path(tmp) / folder)
+            # A real module exercises production, internal-test and external-test edges.
+            for path, body in {
+                "internal/contract/api.go": "package contract",
+                "internal/service/api.go": 'package service\nimport _ "example.org/fixture/internal/contract"',
+                "internal/client/api.go": 'package client\nimport _ "example.org/fixture/internal/service"',
+                "internal/tests/api_test.go": 'package tests\nimport _ "example.org/fixture/internal/service"',
+                "internal/external/api_test.go": 'package external_test\nimport _ "example.org/fixture/internal/client"',
+            }.items():
+                file = Path(tmp, path)
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(body + "\n")
+            Path(tmp, "go.mod").write_text("module example.org/fixture\n\ngo 1.22\n")
             base = commit("package web\n", "node plugin-ui.cjs")
             def run(rev):
                 output = Path(tmp, "outputs")
@@ -141,6 +195,15 @@ class Scope(unittest.TestCase):
                 selected = {item["name"] for g in ("parallel","isolated") for item in json.loads(data[g])}
                 return dict(data, **{n: str(n in selected).lower() for n in SUITES})
 
+            Path(tmp, "internal/contract/api.go").write_text("package contract\ntype API interface{}\n")
+            changed = commit("package web\n", "node plugin-ui.cjs")
+            result = run(base)
+            self.assertEqual(result["go"], "true")
+            self.assertEqual(result["go_packages"].split(), [
+                "./internal/client", "./internal/contract", "./internal/external",
+                "./internal/service", "./internal/tests"])
+            self.assertEqual(result["ui"], "false")
+            base = changed
             tests = "node plugin-ui.cjs && node settings-open-codex-managed-browser.cjs"
             wiring = 'package web\nif cfg.StateDir != "" {\n svc.WithManagedCodex(delegate.NewManagedCodex(cfg.StateDir))\n}\n'
             auth = commit(wiring, tests)
