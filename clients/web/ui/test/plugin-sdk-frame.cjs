@@ -52,15 +52,27 @@ const path = require("node:path");
       await page.evaluate(async code=>{window.rev="r-"+code;window.denial=code;await workspacePackages.sync();},status);
       await page.waitForFunction(code=>window.lastDenied===code,status);
       await page.locator("iframe").waitFor({state:"detached"});
-      // #1433 security invariant: repeated sync under the same denied revision must NOT re-register or remount.
+      // #1433 security invariant: repeated sync AND locale switch under the same denied revision must NOT re-register or remount.
       const beforeSameRev = await page.evaluate(() => window.registerCount);
       await page.evaluate(async ()=>{window.denial=0;await workspacePackages.sync();});
       assert.equal(await page.locator("iframe").count(),0,`status ${status}: same-revision sync must not remount denied iframe`);
       assert.equal(await page.evaluate(() => window.registerCount),beforeSameRev,`status ${status}: same-revision sync must not re-register denied plugin`);
+      for (const nextLang of ["ko","en"]) {
+        await page.evaluate(async locale=>{window.lang=locale;await workspacePackages.sync();},nextLang);
+        assert.equal(await page.locator("iframe").count(),0,`status ${status}: locale=${nextLang} under same denied revision must not remount`);
+        assert.equal(await page.evaluate(() => window.registerCount),beforeSameRev,`status ${status}: locale=${nextLang} under same denied revision must not re-register`);
+      }
     }
+    // 503 transient failure must still recover on retry without requiring a revision bump.
+    await page.evaluate(async ()=>{window.rev="r-503";window.denial=503;await workspacePackages.sync();});
+    await page.waitForFunction(()=>window.lastDenied===503);
+    await page.locator("iframe").waitFor({state:"detached"});
+    await page.evaluate(async ()=>{window.denial=0;await workspacePackages.sync();});
+    await page.frameLocator("iframe").getByText("Workspace · Demo",{exact:true}).waitFor();
+
     await page.evaluate(async ()=>{window.rev="r-reauth";window.denial=0;await workspacePackages.sync();});
     await page.frameLocator("iframe").getByText("Workspace · Demo",{exact:true}).waitFor();
-    console.log("PASS 401/403/404 iframe removal, same-revision no-remount guard, and new-revision reauthorization");
+    console.log("PASS 401/403/404 iframe removal, same-revision (+locale) no-remount guard, 503 recovery, and new-revision reauthorization");
     await page.evaluate(async ()=>{window.zone="open";await workspacePackages.sync();});
     assert.equal(await page.locator("iframe").count(),0);
     console.log("PASS real shell loader, generated sandbox frame, read, ko/en, open cleanup");
