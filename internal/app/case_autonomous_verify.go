@@ -73,10 +73,7 @@ func (s *Service) solveCaseBySteps(
 				return current
 			})
 		}
-		stepSeatID := strings.TrimSpace(workingSteps[i].AssignedSeat)
-		if stepSeatID == "" {
-			stepSeatID = leadSeat.SeatID
-		}
+		stepSeatID := firstNonEmptyStr(workingSteps[i].AssignedSeat, leadSeat.SeatID)
 		stepSeat, ok := seats[stepSeatID]
 		if !ok {
 			return s.escalateAutonomousSolveFailure(ctx, c, leadSeat, leadSessID, totalMinutes, fmt.Sprintf("단계 %d 담당 에이전트(%s)가 등록되어 있지 않습니다", i+1, stepSeatID))
@@ -320,7 +317,9 @@ func (s *Service) solveCaseBySteps(
 			for _, step := range s.ListCaseSteps(c.ID, c.Zone, c.Zone) {
 				if step.StepID == workingSteps[i].StepID {
 					// A streamed done marker cannot turn a failed execution into success.
-					sameOwner := step.AssignedSeat == stepSeatID && step.AssignedSession == stepSessID
+					// Legacy rows can retain only the session. Resolve the same
+					// lead fallback as dispatch, never the current worker by default.
+					sameOwner := firstNonEmptyStr(step.AssignedSeat, leadSeat.SeatID) == stepSeatID && step.AssignedSession == stepSessID
 					stillAssigned = sameOwner && (step.Status == "in_progress" || execErr != nil)
 					workingSteps[i].Todos = step.Todos
 					break
