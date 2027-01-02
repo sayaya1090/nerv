@@ -531,7 +531,7 @@
     } else if (cardMode === "queued") {
       stateLabel = item.queue_position > 0 ? t("agents.workloadOutcomeQueued", "대기") + " #" + item.queue_position :
         item.progress?.state ? t("cases.progress." + item.progress.state, item.progress.state) : t("agents.workloadOutcomeQueued", "대기");
-      stateTone = "warn";
+      stateTone = "neutral";
       stateIcon = "clock";
     } else {
       stateLabel = t("agents.workloadOutcomeDone", "완료");
@@ -1497,9 +1497,9 @@
     renderPanel($("nerv-view"), "dashboard-shell", "v1", root => {
       const shell = add(root, "div", "dash");
       add(shell, "div", "dash-slot").dataset.dashSlot = "topbar";
+      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "workloads";
       add(shell, "div", "dash-slot").dataset.dashSlot = "signals";
-      add(shell, "div", "dash-slot").dataset.dashSlot = "overview";
       add(shell, "div", "dash-slot").dataset.dashSlot = "details";
       add(shell, "div", "dash-slot").dataset.dashSlot = "extensions";
     });
