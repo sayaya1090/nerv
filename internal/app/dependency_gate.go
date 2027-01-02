@@ -181,6 +181,15 @@ func (s *Service) countDependencyBlocks(ctx context.Context, c *caseflow.Case, p
 	d := projection.all
 	status := projection.status[c.ID]
 	remaining := status.pending()
+	for _, card := range c.Decisions {
+		if card.Kind == caseflow.KindCaseSplit && !card.Resolved {
+			remaining++
+			break
+		}
+	}
+	if c.Split != nil && c.Split.SyncPending != "" {
+		remaining++
+	}
 	for id := range d.walk(d[c.ID]) {
 		remaining += projection.status[id].pending()
 		p := s.scopedDependency(ctx, c.Zone, c.WorkspaceID, id)

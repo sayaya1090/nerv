@@ -132,6 +132,16 @@
     } else if (overrideJson && typeof overrideJson === "object" && Object.keys(overrideJson).length > 0) {
       parsedOverride = overrideJson;
     }
+    if (option === "approve_split") {
+      if (!parsedOverride?.split || submitting || pending || (!manager && workspaceRole !== "admin") || zone !== "secure") return;
+      const split = parsedOverride.split;
+      pending = {kind:"decision", body:{case_id:caseId, decision_id:decisionId, option, snapshot_token:snapshot, proposal_override:parsedOverride}};
+      $("confirm-body").textContent = [caseId, t("split.title","케이스 분할"), split.reason,
+        split.source_ref && split.source_ref + "\n" + t("split.outbound","승인하면 GitHub 원본에 배정 내역을 추가하고 연결된 이슈가 없는 후속 케이스의 이슈를 생성합니다.")
+      ].filter(Boolean).join("\n");
+      openConfirm("shell.confirm.title", "결정 확인", "shell.apply.decision", "결정 적용");
+      return;
+    }
     return resolveDirective(caseId,decisionId,option,snapshot,"","","","",parsedOverride);
   }
   async function resolveDirective(caseId,decisionId,option,snapshot,answer,seatId,sessionId,directive,proposalOverride) {

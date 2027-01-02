@@ -66,6 +66,8 @@ public class Inbox implements EntryPoint {
     final Set<String> expandedDirectives = new HashSet<>();
     final Set<String> expandedProposalEdits = new HashSet<>();
     final Map<String, String> draftInstructions = new HashMap<>();
+    final Map<String, JSONObject> pageSplitDrafts = new HashMap<>();
+    final Map<String, JSONObject> drawerSplitDrafts = new HashMap<>();
     final Map<String, String> draftProposalGoals = new HashMap<>();
     final Map<String, String> draftProposalDetails = new HashMap<>();
     final Map<String, String> draftProposalSeats = new HashMap<>();
@@ -363,6 +365,8 @@ public class Inbox implements EntryPoint {
             Element loadingOrEmpty = drawerContainer.querySelector(":scope > .inbox-drawer-empty");
             if (loadingOrEmpty != null) loadingOrEmpty.remove();
         }
+        Map<String, JSONObject> splitDrafts = effSurface.isDrawer() ? drawerSplitDrafts : pageSplitDrafts;
+        Set<String> editableSplits = new HashSet<>();
         List<JSONObject> decisionRows = new ArrayList<>();
         Set<String> activeKeys = new HashSet<>();
         Set<String> allBatchEligibleKeys = new HashSet<>();
@@ -375,6 +379,7 @@ public class Inbox implements EntryPoint {
             if (effSurface.isDrawer() && bool(row, "resolved")) continue;
             String id = str(row, "decision_id"), caseId = str(row, "case_id");
             String cardKey = caseId + "/" + id;
+            if (!bool(row, "resolved") && obj(row, "split") != null) editableSplits.add(cardKey);
             activeKeys.add(cardKey);
             decisionRows.add(row);
             String cat = filterCategoryForDecisionKind(str(row, "kind"));
@@ -387,6 +392,7 @@ public class Inbox implements EntryPoint {
                 batchEligibleRows.put(cardKey, row);
             }
         }
+        splitDrafts.keySet().retainAll(editableSplits);
         List<JSONValue> handoffs = values(payload, "remote_requests");
         List<JSONValue> orgProposals = values(payload, "org_proposals");
         boolean canApproveOrg = bool(payload, "can_approve_org_proposals");

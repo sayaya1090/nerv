@@ -70,7 +70,7 @@ func (s *Service) ProposeCaseForIssuesInWorkspace(ctx context.Context, issueIDs 
 			if strings.TrimSpace(iss.ActiveCaseID) != "" {
 				return nil, nil, fmt.Errorf("%w: %s is already linked to case %s", ErrIssueAlreadyAssigned, iss.IssueID, iss.ActiveCaseID)
 			}
-			if !issueEligibleForProposal(iss) {
+			if !issueEligibleForProposal(iss) || s.pendingSplitIssue(ctx, iss) {
 				return nil, nil, fmt.Errorf("%w: %s (status=%s)", ErrIssueAlreadyFinalized, iss.IssueID, iss.Status)
 			}
 			if iss.Zone == zone.Secure {
@@ -374,7 +374,7 @@ func (s *Service) commitIssueProposal(ctx context.Context, ids []string, caseID 
 		return err
 	}
 	for _, id := range ids {
-		if !issueEligibleForProposal(issues[id]) {
+		if !issueEligibleForProposal(issues[id]) || s.pendingSplitIssue(ctx, issues[id]) {
 			return fmt.Errorf("%w: %s", ErrIssueAlreadyFinalized, id)
 		}
 	}
@@ -421,7 +421,7 @@ func (s *Service) proposeUnlinkedIssues(ctx context.Context, z zone.Zone, ws *wo
 	}
 	ids := make([]string, 0, len(allIssues))
 	for id, iss := range allIssues {
-		if !issueEligibleForProposal(iss) || alreadyProposed[id] || (ws != nil && !s.IssueBelongsToWorkspace(iss, *ws)) {
+		if !issueEligibleForProposal(iss) || s.pendingSplitIssue(ctx, iss) || alreadyProposed[id] || (ws != nil && !s.IssueBelongsToWorkspace(iss, *ws)) {
 			continue
 		}
 		ids = append(ids, id)

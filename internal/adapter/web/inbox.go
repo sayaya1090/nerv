@@ -42,6 +42,13 @@ func (s *Server) reviewInbox(ctx context.Context) ([]caseflow.DecisionItem, erro
 	var retries []caseflow.DecisionItem
 	for _, row := range rows {
 		for _, card := range row.Case.Decisions {
+			if x := row.Case.Split; card.Kind == caseflow.KindCaseSplit && card.Resolved && card.SelectedOption == "approve_split" && x != nil && x.DecisionID == card.DecisionID && x.SyncPending != "" {
+				card.Split = s.svc.SplitProgress(ctx, row.Case)
+				card.Options = []caseflow.DecisionOption{{OptionID: "approve_split", Label: "승인된 분할 연결 재시도"}}
+				card.SystemActions = nil
+				retries = append(retries, card)
+				continue
+			}
 			if !card.Resolved || card.Declassify == nil || !slices.Contains(card.ApproveOptions, card.SelectedOption) {
 				continue
 			}

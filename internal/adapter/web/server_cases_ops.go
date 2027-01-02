@@ -415,6 +415,7 @@ func (s *Server) ResumeConsultations(ctx context.Context) {
 	if s.svc == nil || !s.svc.HasInvestigationEngine() {
 		return
 	}
+	s.svc.ResumeCaseSplits(ctx)
 	s.svc.VisitDependencyResumes(ctx, func(c *caseflow.Case, seq int64) {
 		for _, r := range s.svc.ListActiveRuns(c.Zone) {
 			if r.CaseID == c.ID {

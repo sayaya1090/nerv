@@ -43,6 +43,7 @@ func (s HillState) IsUphill() bool {
 type DecisionKind string
 
 const (
+	KindCaseSplit            DecisionKind = "case_split"
 	KindCasePropose          DecisionKind = "case_propose"
 	KindPactRatify           DecisionKind = "pact_ratify"
 	KindDeclassify           DecisionKind = "declassify"
@@ -65,7 +66,7 @@ const (
 // Valid reports whether k is one of the canonical DecisionKind values.
 func (k DecisionKind) Valid() bool {
 	switch k {
-	case KindCasePropose, KindPactRatify, KindDeclassify, KindProvisionSeat,
+	case KindCaseSplit, KindCasePropose, KindPactRatify, KindDeclassify, KindProvisionSeat,
 		KindBudgetTripped, KindRetriesExhausted, KindContest,
 		KindContractRetire, KindUntaintApprove, KindTaintedMergeApprove,
 		KindDeployApprove, KindMilestoneWaive, KindDelegateFailover,
@@ -197,6 +198,7 @@ type DefectRequest struct {
 }
 
 type DecisionItem struct {
+	Split            *CaseSplit          `json:"split,omitempty"`
 	Defect           *DefectRequest      `json:"defect,omitempty"`
 	Repair           *RepairAssignment   `json:"repair,omitempty"`
 	CandidateTargets []ApprovalCandidate `json:"candidate_targets,omitempty"`
@@ -408,6 +410,7 @@ type SeatCandidate struct {
 }
 
 type Case struct {
+	Split              *CaseSplit              `json:"split,omitempty"`
 	ApprovedDefects    string                  `json:"-"` // Replayed subset of Details for isolated peer review.
 	SeatRecommendation *SeatRecommendation     `json:"seat_recommendation,omitempty"`
 	Repair             *RepairAssignment       `json:"repair,omitempty"`

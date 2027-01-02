@@ -95,6 +95,9 @@ func (s *Service) preflightPublication(ctx context.Context, c *caseflow.Case, se
 	if err != nil || fresh.WorkspaceID != c.WorkspaceID || fresh.Zone != c.Zone || fresh.State == caseflow.Verified || fresh.State == caseflow.Closed || fresh.Aborted || fresh.Interrupted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
 		return nil, publicationMismatch("case", c.ID, "확인 불가", "케이스 상태·승인을 확인하세요.")
 	}
+	if e := s.checkSplitPublication(ctx, c, fresh); e != nil {
+		return nil, e
+	}
 	if conn == nil || s.prepareWorkSeat(fresh.WorkspaceID, fresh.Zone, seat) != nil {
 		return nil, publicationMismatch("seat/connector", seat.SeatID, "권한 확인 불가", "담당자와 게시 권한을 확인하세요.")
 	}

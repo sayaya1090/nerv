@@ -739,19 +739,26 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	currSnap := webInboxSnapshot(currentInbox)
-	if req.SnapshotToken != currSnap {
-		writeNoStoreJSON(w, http.StatusConflict, map[string]any{
-			"error":          "inbox queue shifted since snapshot; refresh before resolving",
-			"snapshot_token": currSnap,
-		})
-		return
-	}
 	var card *caseflow.DecisionItem
 	for i := range currentInbox {
 		if currentInbox[i].DecisionID == req.DecisionID && (currentInbox[i].CaseID == req.CaseID || currentInbox[i].CaseID == "") {
 			card = &currentInbox[i]
 			break
 		}
+	}
+	if card == nil && req.CaseID != "" && (req.Option == "approve_split" || req.Option == "reject_split") {
+		if c, e := s.svc.LoadCase(r.Context(), req.CaseID); e == nil && c != nil {
+			if d, ok := c.Decisions[req.DecisionID]; ok && d.Kind == caseflow.KindCaseSplit && d.Resolved && d.SelectedOption == req.Option {
+				card = &d
+			}
+		}
+	}
+	if req.SnapshotToken != currSnap && !(card != nil && card.Resolved && card.Kind == caseflow.KindCaseSplit && card.SelectedOption == req.Option) {
+		writeNoStoreJSON(w, http.StatusConflict, map[string]any{
+			"error":          "inbox queue shifted since snapshot; refresh before resolving",
+			"snapshot_token": currSnap,
+		})
+		return
 	}
 	if card == nil || (card.Resolved && req.Option != card.SelectedOption) {
 		writeJSONError(w, http.StatusConflict, "decision is no longer in the inbox")
@@ -833,7 +840,12 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		err = s.svc.ResolveDecisionVerifiedWithOverride(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, s.webActorID(r), proposalOverride)
 	}
 	if err != nil {
-		if errors.Is(err, app.ErrIssueAlreadyAssigned) {
+		if errors.Is(err, app.ErrSplitSyncPending) {
+			s.broadcastSSE(card.Zone)
+			writeNoStoreJSON(w, http.StatusAccepted, map[string]any{"resolved": true, "decision_id": req.DecisionID, "sync_pending": true, "action_error": app.ErrSplitSyncPending.Error()})
+			return
+		}
+		if card.Kind == caseflow.KindCaseSplit && errors.Is(err, port.ErrLedgerSeqConflict) || errors.Is(err, app.ErrSplitChanged) || errors.Is(err, app.ErrIssueAlreadyAssigned) {
 			writeJSONError(w, http.StatusConflict, err.Error())
 			return
 		}

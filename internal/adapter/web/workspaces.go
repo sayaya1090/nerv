@@ -257,7 +257,7 @@ func (s *Server) workspaceDecisionAllowed(r *http.Request, card caseflow.Decisio
 			}
 		}
 		return false
-	case caseflow.KindCasePropose,
+	case caseflow.KindCaseSplit, caseflow.KindCasePropose,
 		caseflow.KindPactRatify,
 		caseflow.KindBudgetTripped,
 		caseflow.KindRetriesExhausted,

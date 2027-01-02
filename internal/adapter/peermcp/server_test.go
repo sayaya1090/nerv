@@ -54,10 +54,11 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 		t.Fatalf("missing discovery or handoff instructions: init=%+v tools=%d", initRes, len(toolsRes))
 	}
 	newTools := map[string]bool{
-		"case_project_settings": false,
-		"get_assignment":        false,
-		"report_defect":         false,
-		"list_handoffs":         false, "ask_operator": false, "reply_operator": false, "request_protected_paths": false, "submit_result": false,
+		"case_project_settings":   false,
+		"get_assignment":          false,
+		"nerv_propose_case_split": false,
+		"report_defect":           false,
+		"list_handoffs":           false, "ask_operator": false, "reply_operator": false, "request_protected_paths": false, "submit_result": false,
 		"nerv_system_guide": false, "nerv_workspace_overview": false, "nerv_runtime_overview": false,
 		"nerv_case_overview": false, "nerv_release_overview": false, "nerv_hub_overview": false,
 		"nerv_release_update_plan": false, "nerv_release_update_milestone": false,
@@ -122,8 +123,8 @@ func TestAuthenticatedConnectionFollowsActiveTurn(t *testing.T) {
 
 func TestToolsList_IncludesHighRiskApprovalTools(t *testing.T) {
 	tools := toolsList()
-	if len(tools) != 41 {
-		t.Fatalf("expected 41 MCP tools, got %d", len(tools))
+	if len(tools) != 42 {
+		t.Fatalf("expected 42 MCP tools, got %d", len(tools))
 	}
 	want := map[string]bool{
 		"request_protected_paths":     false,
@@ -171,6 +172,7 @@ func TestToolsList_ReadOnlyHintAnnotations(t *testing.T) {
 
 		// Mutating, approval-requesting, or UI side-effect tools must NOT declare readOnlyHint: true
 		"case_project_settings":         false,
+		"nerv_propose_case_split":       false,
 		"report_defect":                 false,
 		"ask_operator":                  false,
 		"reply_operator":                false,
@@ -273,6 +275,7 @@ func TestInitializeInstructionsIncludesGlobalProtocol(t *testing.T) {
 		"git push",
 		"gh pr create",
 		"report_defect",
+		"nerv_propose_case_split",
 		"ask_operator",
 		"request_protected_paths",
 		"nerv_release_request_deploy",

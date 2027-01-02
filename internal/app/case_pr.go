@@ -157,6 +157,9 @@ func (s *Service) publishCasePR(
 		if err != nil {
 			return port.CreatedPR{}, err
 		}
+		if e := s.checkSplitPublication(ctx, c, current); e != nil {
+			return port.CreatedPR{}, e
+		}
 		if current.ApprovedDefects != c.ApprovedDefects {
 			return port.CreatedPR{}, fmt.Errorf("승인 범위 변경. 완료 판정 및 PR 검증을 다시 실행하세요")
 		}
@@ -328,6 +331,9 @@ func (s *Service) publishCasePR(
 	if s.store != nil {
 		latest, e := s.LoadCase(ctx, c.ID)
 		if e != nil {
+			return port.CreatedPR{}, e
+		}
+		if e := s.checkSplitPublication(ctx, c, latest); e != nil {
 			return port.CreatedPR{}, e
 		}
 		if latest.ApprovedDefects != c.ApprovedDefects {

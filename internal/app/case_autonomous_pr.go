@@ -123,6 +123,9 @@ func (s *Service) formatLinkedCaseIssueContext(ctx context.Context, c *caseflow.
 	if c == nil {
 		return ""
 	}
+	if p := c.SplitPart(); p != nil && (p.Create || c.Split.Parts[0].CaseID == c.ID) {
+		return splitInstructions(c)
+	}
 	allIssues, err := s.ListIssues(ctx, seatZone)
 	if err != nil || len(allIssues) == 0 {
 		return ""
@@ -143,6 +146,9 @@ func (s *Service) formatLinkedCaseIssueContext(ctx context.Context, c *caseflow.
 	}
 	slices.Sort(ids)
 	var b strings.Builder
+	if c.SplitPart() != nil {
+		b.WriteString(splitInstructions(c) + "\n")
+	}
 	b.WriteString("연결된 이슈 상세:")
 	for _, id := range ids {
 		iss := allIssues[id]
@@ -156,6 +162,9 @@ func (s *Service) formatLinkedCaseIssueContext(ctx context.Context, c *caseflow.
 		b.WriteString(": ")
 		b.WriteString(strings.TrimSpace(iss.Title))
 		canIncludeBody := iss.Zone == zone.Secure || seatZone == zone.Open || !iss.IsTainted(feedbackByID)
+		if canIncludeBody && iss.Zone == c.Zone && iss.OriginalBody != "" && iss.OriginalBody != iss.Body {
+			b.WriteString("\n  최초 기준 (이슈 편집만으로 축소할 수 없음):\n  " + strings.ReplaceAll(iss.OriginalBody, "\n", "\n  "))
+		}
 		if body := strings.TrimSpace(iss.Body); body != "" && canIncludeBody {
 			b.WriteString("\n  원문:\n  ")
 			b.WriteString(strings.ReplaceAll(body, "\n", "\n  "))
