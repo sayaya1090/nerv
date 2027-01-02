@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
@@ -17,7 +19,11 @@ func TestRoleDeltaFollowsInstanceAcrossRestart(t *testing.T) {
 	root := t.TempDir()
 	st := archetype.Seat{SeatID: "lead", Zone: zone.Secure}
 	service := func() *Service {
-		s := NewService(nil, nil).WithHomeDir(t.TempDir())
+		store, err := jsonl.New(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := NewService(store, nil).WithHomeDir(t.TempDir())
 		s.stateRoot = root
 		s.SetResidentSession(st.Zone, st.SeatID, "main", true)
 		return s
@@ -65,4 +71,54 @@ func TestRoleDeltaFollowsInstanceAcrossRestart(t *testing.T) {
 	send("main", "task", false)
 	set(3, "peer | release review")
 	send("main", "[팀 업무 분장 R&R - rev 3]\n당신의 에이전트 ID: lead (직접 배정된 고정 업무 없음)\n- peer | release review"+handoffHint+"\n\ntask", false)
+}
+
+func TestTeamRolesDisplayRename(t *testing.T) {
+	ctx := t.Context()
+	store, err := jsonl.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := zone.EndpointProfile{Name: "local", Zone: zone.Secure, BaseURL: "http://127.0.0.1:11434/v1", ApprovedForSecure: true}
+	svc := NewService(store, nil).WithEndpoints([]zone.EndpointProfile{ep})
+	st := archetype.Seat{SeatID: "seat-original", DisplayName: "조직 분석", Zone: zone.Secure, ArchetypeID: archetype.BackendDev, EndpointProfile: ep.Name, Delegate: "codex", AllowedNamespaces: []string{"services/**"}, Responsibility: "검토"}
+	if err := svc.ProvisionSeat(ctx, st, ep); err != nil {
+		t.Fatal(err)
+	}
+	initial, _, err := svc.SyncTeamRolesFromSeats(ctx, st.Zone)
+	if err != nil || initial.Text != "seat-original | 검토" {
+		t.Fatal(initial, err)
+	}
+	send := func(want string) {
+		t.Helper()
+		_, err := svc.roleTurn(ctx, st, "same", "task", func(_ context.Context, msg string) (port.RunOutput, error) {
+			if want == "" && msg != "task" || want != "" && (!strings.Contains(msg, "당신의 에이전트 ID: seat-original") || !strings.Contains(msg, "- "+want+" (본인) | 검토")) {
+				t.Fatalf("notice %q", msg)
+			}
+			return port.RunOutput{}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("조직 분석")
+	send("")
+	if err := svc.SwitchSeatRouting(ctx, st.SeatID, st.Zone, SeatRoutingUpdate{NewDisplayName: "조직 진단"}); err != nil {
+		t.Fatal(err)
+	}
+	current, changed, err := svc.SyncTeamRolesFromSeats(ctx, st.Zone)
+	if err != nil || changed || current != initial {
+		t.Fatal(current, changed, err)
+	}
+	send("조직 진단")
+	send("")
+}
+
+func TestTeamRolesLegacyLabels(t *testing.T) {
+	roster := TeamRoles{Text: "seat-old | legacy\nlead | work\nseat-missing | review"}
+	seats := map[string]archetype.Seat{"seat-old": {Zone: zone.Secure}, "lead": {Zone: zone.Secure, DisplayName: "seat-old"}, "seat-missing": {Zone: zone.Open, DisplayName: "hidden"}}
+	view, own := roster.forDisplay(zone.Secure, seats, "seat-old")
+	if !own || view.Text != "seat-old (본인) | legacy\nseat-old | work\nseat-missing | review" {
+		t.Fatal(view)
+	}
 }

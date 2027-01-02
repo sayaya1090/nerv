@@ -281,7 +281,9 @@ async function openCaseBoard(page) {
     const createdCard = manager.locator('[data-seat-card]').filter({hasText:'billing-api'});
     await createdCard.waitFor();
     const billingID = await createdCard.getAttribute('data-seat-card');
-    assert.match(billingID, /^seat-/);
+    assert.match(billingID, /^[a-z0-9][a-z0-9-]+$/);
+    assert.doesNotMatch(billingID, /^seat-/);
+    assert.notEqual(billingID, "billing-api");
     const billingCard = manager.locator(`[data-seat-card="${billingID}"]`);
     await billingCard.filter({hasText: '검증 근거를 함께 기록'}).first().waitFor();
     await billingCard.filter({hasText: 'anthropic'}).first().waitFor();

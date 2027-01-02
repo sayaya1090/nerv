@@ -92,7 +92,7 @@ final class CaseDetailOverviewTab {
                     host.caseLink(metricsGrid,label + " · " + str(progress,key),str(progress,key));
                     continue;
                 }
-                if (!str(progress, key).isEmpty()) EntityLinks.fieldWithLinks(metricsGrid, Labels.t("cases.progress." + key, key), str(progress, key));
+                if (!str(progress, key).isEmpty()) EntityLinks.fieldWithLinks(metricsGrid, Labels.t("cases.progress." + key, key), "owner".equals(key) ? seatDisplayName(payload, str(progress, key)) : str(progress, key));
             }
         }
         List<JSONValue> dispatches = values(row,"dispatch_history");
@@ -198,7 +198,7 @@ final class CaseDetailOverviewTab {
             seatChip.setAttribute("tabindex", "0");
             Icons.inline(seatChip, Icons.USERS);
             add(seatChip, "span", seatDisplayName(payload, detailAssignedSeat)).className = "pill-text";
-            seatChip.title = detailAssignedSeat;
+            seatChip.title = seatDisplayName(payload, detailAssignedSeat);
             final String targetSeatId = detailAssignedSeat;
             seatChip.addEventListener("click", evt -> Cases.currentGateway.go("/companions/" + URL.encodePathSegment(targetSeatId)));
             if (!detailAssignedSess.isEmpty()) {

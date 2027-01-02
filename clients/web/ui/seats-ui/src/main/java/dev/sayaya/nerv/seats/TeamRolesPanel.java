@@ -136,7 +136,8 @@ final class TeamRolesPanel {
                 seatSel.setAttribute("label", Labels.t("roles.seatLabel", "컴패니언"));
                 Icons.slot(seatSel, "leading-icon", Icons.USERS);
                 if (missingSeat) {
-                    appendSelectOpt(seatSel, entry[0], entry[0] + " (" + Labels.t("roles.missingSeat", "미등록 에이전트") + ")", true);
+                    String name = str(obj(payload, "seat_names"), entry[0]).trim();
+                    appendSelectOpt(seatSel, entry[0], (name.isEmpty() ? entry[0] : name) + " (" + Labels.t("roles.missingSeat", "미등록 에이전트") + ")", true);
                 }
                 for (String sid : seatIds) {
                     appendSelectOpt(seatSel, sid, seatLabels.get(sid), !missingSeat && sid.equals(entry[0]));
