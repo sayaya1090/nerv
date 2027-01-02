@@ -196,7 +196,7 @@ func (s *Service) RepairReleaseAssignments(ctx context.Context, z zone.Zone, app
 				break
 			}
 			indexes = append(indexes, len(report.Rows))
-			changes = append(changes, assignmentChange{c, row.Sequence, "", c.AutoMergeOnVerify})
+			changes = append(changes, assignmentChange{c, row.Sequence, "", c.AutoMergeOnVerify, nil})
 		case next.ReleaseID == c.TargetReleaseID:
 			// The plan may already be synchronized while the old PR is still open.
 			if len(c.PullRequests) == 0 || !slices.ContainsFunc(evs, func(ev ledger.Event) bool {
@@ -225,7 +225,7 @@ func (s *Service) RepairReleaseAssignments(ctx context.Context, z zone.Zone, app
 			row.Branch = assignmentBranch(next)
 			row.PRs = s.assignmentPRs(ctx, c, next)
 			indexes = append(indexes, len(report.Rows))
-			changes = append(changes, assignmentChange{c, row.Sequence, next.ReleaseID, c.AutoMergeOnVerify})
+			changes = append(changes, assignmentChange{c, row.Sequence, next.ReleaseID, c.AutoMergeOnVerify, nil})
 		}
 		report.Rows = append(report.Rows, row)
 	}
