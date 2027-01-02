@@ -492,6 +492,14 @@ var httpRouteDefs = []routeDef{
 	},
 	{
 		spec: RouteSpec{
+			Method: http.MethodGet, Path: "/api/inbox/proposal-defaults",
+			ZoneScope: ZoneScopeSecureOnly, WorkspaceZoneScope: ZoneScopeZoneParam, AuthRequired: true,
+			WorkspaceScope: WorkspaceScopeRead, MinWorkspaceRole: WorkspaceRoleAdmin, WorkspaceHandler: (*Server).wsMuxDelegate,
+		},
+		bind: func(s *Server) http.HandlerFunc { return s.handleProposalDefaults },
+	},
+	{
+		spec: RouteSpec{
 			Method: http.MethodGet, Path: "/api/inbox/{decisionID}",
 			ZoneScope: ZoneScopeSecureOnly, WorkspaceZoneScope: ZoneScopeZoneParam,
 			AuthRequired: true, Mutates: false,

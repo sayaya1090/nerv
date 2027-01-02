@@ -21,6 +21,8 @@ public interface InboxGateway {
     void resolve(String caseId, String decisionId, String option, String label, String snapshot, String evidenceToken);
     void resolveBatch(String itemsJson, String mode);
     void resolveCaseProposal(String caseId, String decisionId, String option, String snapshot, String overrideJson);
+    void resolveCaseProposalWithResult(String caseId, String decisionId, String option, String snapshot, String overrideJson, Host.JsonCallback onDone);
+    void loadProposalDefaults(String decisionId, String workspaceId, String projectId, String caseId, Host.JsonCallback onDone);
     void resolveDirective(String caseId, String decisionId, String option, String snapshot, String answer, String seatId, String sessionId, String directive);
     void resolveQuick(String caseId, String decisionId, String option, String snapshot, String answer);
     String sortCompanionIds(String zone, String workspaceId, String seatIdsJson);

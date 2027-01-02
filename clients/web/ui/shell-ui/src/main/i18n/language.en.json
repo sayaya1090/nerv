@@ -1766,5 +1766,8 @@
   "plugin.hostUi.commandFailed": "Command failed.",
   "plugin.hostUi.unsupportedSchema": "Unsupported host UI payload",
   "plugin.hostUi.accessDenied": "Plugin access denied.",
-  "plugin.hostUi.loadFailed": "Failed to load plugin data."
+  "plugin.hostUi.loadFailed": "Failed to load plugin data.",
+  "shell.error.busyOrForbidden": "Another request is in progress or approval permission is required.",
+  "shell.done.proposal_approved_case": "Approved proposal and applied to case ({id}).",
+  "shell.done.proposal_approved": "Proposal approved."
 }

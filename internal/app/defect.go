@@ -13,12 +13,15 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 	"github.com/sayaya1090/nerv/internal/core/zone"
+	"github.com/sayaya1090/nerv/internal/port"
 )
 
 const acceptDefect = "approve_defect"
 const rejectDefect = "reject_defect"
 
 type defectExpansion struct {
+	*ProposalAudit
+	Session  string                 `json:"assigned_session,omitempty"`
 	Source   string                 `json:"source"`
 	Decision string                 `json:"decision_id"`
 	Request  caseflow.DefectRequest `json:"request"`
@@ -52,6 +55,10 @@ func defectBudget(c *caseflow.Case) string {
 }
 
 func defectSnapshot(c *caseflow.Case) string {
+	b, _ := json.Marshal([]any{legacyDefectSnapshot(c), c.Appetite.MaxMinutes, c.Appetite.MaxCostUSD, c.TargetBranch, c.AutoMergeOnVerify, c.ApprovedDefects})
+	return sha256Hex(b)
+}
+func legacyDefectSnapshot(c *caseflow.Case) string {
 	b, _ := json.Marshal([]any{c.ID, c.Zone, c.WorkspaceID, c.State, c.AssignedSeat, c.AssignedSession, c.TargetReleaseID, c.Goal, c.Details, c.ProjectID})
 	return sha256Hex(b)
 }
@@ -307,7 +314,8 @@ func (g *peerGroup) reportDefect(ctx context.Context, args json.RawMessage) (any
 
 // The target ledger is the durable receipt. If writing the Todo or the
 // source resolution fails, the same approval resumes from that receipt.
-func (s *Service) resolveDefect(ctx context.Context, source, id, option, verification, token string) error {
+func (s *Service) resolveDefect(ctx context.Context, source, id, option, verification, token string, override *CaseProposalOverride) error {
+	override = override.Normalized()
 	err := s.withDefectLock(func() error {
 		c, evs, e := s.LoadCaseWithEvents(ctx, source)
 		if e != nil {
@@ -315,14 +323,14 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 		}
 		card := c.Decisions[id]
 		d := card.Defect
-		if d == nil || d.Workspace != c.WorkspaceID || card.Zone != c.Zone || card.RefID != c.AssignedSeat {
+		if d == nil || d.Workspace != c.WorkspaceID || card.Zone != c.Zone {
 			return errors.New("finding context changed")
 		}
 		if card.Resolved {
 			if card.SelectedOption == option {
-				return nil
+				return proposalRetry(evs, id, option, override)
 			}
-			return errors.New("already decided")
+			return alreadyResolved()
 		}
 		approve := option == acceptDefect || option == priorityDefect || option == separateDefect
 		if option != "defer" && option != rejectDefect && (!approve || !hasDecisionOption(card, option)) {
@@ -352,6 +360,25 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 				}
 			}
 		}
+		if option != acceptDefect && override != nil {
+			return invalidProposal("proposal_override")
+		}
+		if err := s.validateProposalEdit(c, override); err != nil {
+			return err
+		}
+		if override != nil && override.WorkspaceID != "" && override.WorkspaceID != c.WorkspaceID {
+			return forbiddenProposal()
+		}
+		// Read the original receipt even when a partial apply changed eligibility.
+		if option == acceptDefect && !d.Create && (d.Target == "" || override != nil && override.TargetCaseID != "" && override.TargetCaseID != d.Target) {
+			resolved, err := s.defectDestination(ctx, c, card, override)
+			if err != nil {
+				return err
+			}
+			d = resolved
+		} else if override != nil && override.TargetCaseID != "" && override.TargetCaseID != d.Target {
+			return targetRequired(nil)
+		}
 		x := defectExpansion{Source: source, Decision: id, Request: *d}
 		var target *caseflow.Case
 		var history []ledger.Event
@@ -359,25 +386,44 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 		if d.Target != "" {
 			target, history, e = s.LoadCaseWithEvents(ctx, d.Target)
 			if e != nil && !d.Create && (approve || d.SeparateID == "") {
-				return e
+				return targetRequired(s.proposalCandidates(ctx, c, card))
 			}
 			if target != nil {
 				if target.WorkspaceID != c.WorkspaceID || target.Zone != c.Zone {
-					return errors.New("target outside workspace")
+					return forbiddenProposal()
 				}
 				for _, ev := range history {
-					var receipt defectExpansion
-					if ev.Type == ledger.CaseScopeExpanded && ev.Actor.Kind == "manager" && json.Unmarshal(ev.Data, &receipt) == nil && receipt == x {
-						applied = true
+					if ev.Type == ledger.CaseScopeExpanded && ev.Actor.Kind == "manager" {
+						var receipt defectExpansion
+						if json.Unmarshal(ev.Data, &receipt) == nil && receipt.Source == source && receipt.Decision == id {
+							applied = true
+							x = receipt
+						}
+					}
+					if d.Create && ev.Type == ledger.CaseOpened {
+						var p caseOpenedPayload
+						if json.Unmarshal(ev.Data, &p) == nil && p.ProposalAudit != nil && p.Decision == id {
+							applied = true
+							x.ProposalAudit = p.ProposalAudit
+						} else if p.ProposalAudit == nil && target.Details == x.details() {
+							applied = true
+						}
 					}
 				}
-				if d.Create {
-					if target.Details != x.details() {
-						return errors.New("new case ID conflict")
-					}
-					applied = true
+				if d.Create && !applied {
+					return alreadyResolved()
 				}
 			}
+		}
+		if applied && x.ProposalAudit != nil {
+			if x.RequestHash != proposalHash(override) {
+				return alreadyResolved()
+			}
+			x.Request.Criteria = x.Final.Criteria
+			x.Request.Checks = x.Final.Checks
+		}
+		if card.RefID != c.AssignedSeat && !(applied && d.Target == source) {
+			return forbiddenProposal()
 		}
 		if applied && !approve {
 			return errors.New("scope already applied, retry approval to repair the source link")
@@ -391,29 +437,70 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 			}
 			if !applied {
 				if d.Create {
-					if d.Snapshot != defectBudget(c) {
-						return errors.New("new case budget or project changed")
+					if d.Snapshot != defectBudget(c) || override != nil && override.ExpectedSnapshot != "" && override.ExpectedSnapshot != defectSnapshot(c) {
+						expected := d.Snapshot
+						if override != nil && override.ExpectedSnapshot != "" {
+							expected = override.ExpectedSnapshot
+						}
+						if override == nil || !override.ConfirmDiff || expected != defectSnapshot(c) {
+							return proposalChanged(c, evs, expected)
+						}
 					}
-					target, e = s.OpenCaseWithOptions(ctx, OpenCaseOptions{ID: d.Target, WorkspaceID: c.WorkspaceID, ProjectID: c.ProjectID, Zone: c.Zone, Goal: "결함 수정 · " + d.Key, Details: x.details(), MaxMinutes: c.Appetite.MaxMinutes, MaxCostUSD: c.Appetite.MaxCostUSD})
-					if e != nil {
-						return e
-					}
+					target = &caseflow.Case{ID: d.Target, WorkspaceID: c.WorkspaceID, Zone: c.Zone, Goal: "결함 수정 · " + d.Key, ProjectID: c.ProjectID, Appetite: c.Appetite}
 				} else {
-					if d.Target == source && card.BlockingCase && target.State == caseflow.BlockedOnDecision {
-						target.State = target.ResumeTarget
-					}
-					if !s.defectEligible(target, c) || (d.Snapshot != "" || d.RelatedDecision == "") && defectSnapshot(target) != d.Snapshot {
-						return errors.New("target changed, reject and review the updated case")
+					proposalTargetState(target, card)
+					if !s.defectEligible(target, c) {
+						return targetRequired(s.proposalCandidates(ctx, c, card))
 					}
 					if card.BlockingCase && target.ID != source {
 						if err := s.defectEdge(ctx, c, target.ID, true); err != nil {
 							return err
 						}
 					}
-					raw, _ := json.Marshal(x)
-					if e = s.appendCaseIfSeq(ctx, d.Target, history[len(history)-1].Seq, ledger.Event{Type: ledger.CaseScopeExpanded, CaseID: d.Target, Zone: c.Zone, Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: raw}); e != nil {
-						return e
+					expected := d.Snapshot
+					if expected == "" && d.RelatedDecision != "" && override == nil {
+						expected = defectSnapshot(target)
 					}
+					if override != nil && override.ExpectedSnapshot != "" {
+						expected = override.ExpectedSnapshot
+					}
+					if expected != defectSnapshot(target) || expected != d.Snapshot && (override != nil && !override.ConfirmDiff) {
+						if expected == defectSnapshot(target) {
+							expected = d.Snapshot
+						}
+						return proposalChanged(target, history, expected)
+					}
+				}
+				if err := s.applyDefectEdit(ctx, &x, target, override); err != nil {
+					return err
+				}
+				v := x.Final
+				if d.Create {
+					target, e = s.OpenCaseWithOptions(ctx, OpenCaseOptions{ID: d.Target, Zone: c.Zone, WorkspaceID: c.WorkspaceID, ProjectID: v.ProjectID, Goal: v.Goal, Details: v.Details, AssignedSeat: v.AssignedSeat, MaxMinutes: v.MaxMinutes, MaxCostUSD: c.Appetite.MaxCostUSD, TargetBranch: v.TargetBranch, TargetReleaseID: v.TargetReleaseID, AutoMergeOnVerify: v.AutoMergeOnVerify, proposalAudit: x.ProposalAudit})
+				} else {
+					raw, _ := json.Marshal(x)
+					ev := ledger.Event{Type: ledger.CaseScopeExpanded, CaseID: d.Target, Zone: c.Zone, Actor: ledger.Actor{Kind: "manager", ID: x.Approver}, Data: raw}
+					seq := history[len(history)-1].Seq
+					if target.TargetReleaseID != v.TargetReleaseID || target.AutoMergeOnVerify != v.AutoMergeOnVerify {
+						_, e = s.editAssignmentWithScope(ctx, d.Target, v.TargetReleaseID, v.AutoMergeOnVerify, seq, &ev)
+					} else {
+						e = s.appendCaseIfSeq(ctx, d.Target, seq, ev)
+					}
+				}
+				if errors.Is(e, port.ErrLedgerSeqConflict) && !d.Create {
+					latest, stream, err := s.LoadCaseWithEvents(ctx, d.Target)
+					if err != nil || latest.Zone != c.Zone || latest.WorkspaceID != c.WorkspaceID {
+						return forbiddenProposal()
+					}
+					proposalTargetState(latest, card)
+					return proposalChanged(latest, stream, defectSnapshot(target))
+				}
+				if e != nil {
+					return e
+				}
+			} else if d.Create && target.TargetReleaseID != "" {
+				if e = s.ensureCaseIncludedInRelease(ctx, target.TargetReleaseID, target.ID); e != nil {
+					return e
 				}
 			}
 			_, e = s.editCaseSteps(target.ID, target.Zone, func(plan []CaseStep) []CaseStep {
@@ -423,7 +510,7 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 						return plan
 					}
 				}
-				return append(plan, CaseStep{StepID: stepID, Title: "승인 수정 · " + d.Criteria, Detail: "검증 · " + d.Checks + x.observations(), Status: CaseStepPending})
+				return append(plan, CaseStep{StepID: stepID, Title: "승인 수정 · " + x.Request.Criteria, Detail: "검증 · " + x.Request.Checks + x.observations(), Status: CaseStepPending})
 			})
 			if e != nil {
 				return e
@@ -438,7 +525,7 @@ func (s *Service) resolveDefect(ctx context.Context, source, id, option, verific
 		if e = c.ResolveDecision(id, option, 0, 0); e != nil {
 			return e
 		}
-		raw, _ := json.Marshal(decisionResolvedPayload{DecisionID: id, Action: option, SourceZone: c.Zone, EvidenceVerification: verification, EvidenceTokenSHA256: token})
+		raw, _ := json.Marshal(decisionResolvedPayload{ProposalAudit: x.ProposalAudit, DecisionID: id, Action: option, SourceZone: c.Zone, EvidenceVerification: verification, EvidenceTokenSHA256: token})
 		events := []ledger.Event{{Type: ledger.DecisionResolved, CaseID: source, Zone: c.Zone, Actor: ledger.Actor{Kind: "manager", ID: "local"}, Data: raw}}
 		if card.BlockingCase && approve && d.Target != source {
 			wait, err := s.linkDefect(ctx, c, d.Target, id, option == priorityDefect)
