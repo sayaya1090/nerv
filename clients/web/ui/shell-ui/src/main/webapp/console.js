@@ -2920,6 +2920,8 @@
     let generation = 0;
     let guideSeq = 0;
     let lastSyncedKey = "";
+    let deniedFrameScopeKey = "";
+    const deniedFrameFeatures = new Set();
     const cleanups = [];
     const VALID_GUIDE_STATUS = new Set(["success", "missing", "duplicate", "forbidden", "disabled", "cancelled", "timeout", "mismatch", "dirty", "hidden", "partial"]);
     const guideRegistrations = new Map(); // featureId -> { workspaceId, version, route, guideEnabled, instance, waiters: Set }
@@ -2943,6 +2945,8 @@
     }
     async function sync() {
       if (zone !== "secure" || (!workspaceID && !nodeAdmin)) {
+        deniedFrameScopeKey = "";
+        deniedFrameFeatures.clear();
         clear();
         return;
       }
@@ -2959,9 +2963,15 @@
           .filter(f => f && f.effective_state === "enabled" && f.package && Array.isArray(f.permissions))
           .flatMap(f => f.permissions.map(p => String(p || "").trim()).filter(Boolean))
       )).sort();
+      const scopeKey = JSON.stringify([zone, ws, catalog.revision]);
+      if (scopeKey !== deniedFrameScopeKey) {
+        deniedFrameFeatures.clear();
+        deniedFrameScopeKey = scopeKey;
+      }
       const nextKey = JSON.stringify([
         zone,
         ws,
+        typeof lang === "string" ? lang : "",
         catalog.revision,
         catalog.features.map(f => [
           f.id,
@@ -3084,6 +3094,7 @@
             return;
           }
 
+          if (deniedFrameFeatures.has(feature.id)) return;
           if (!extId || !isSafePackageAsset(prefix, framePath) || spec.api_path !== prefix + "read" ||
               !registry.isSafeSameOriginPath(spec.route)) {
             rollback();
@@ -3276,6 +3287,7 @@
                         reload();
                       } else if ([401, 403, 404, 503].includes(err.status)) {
                         if (err.status === 503) lastSyncedKey = "";
+                        else if (deniedFrameScopeKey === scopeKey) deniedFrameFeatures.add(feature.id);
                         rollback();
                         if (typeof render === "function") render({ silent: true });
                       }
