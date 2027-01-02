@@ -25,6 +25,8 @@ func caseOpenedEvent(c *caseflow.Case, actor ledger.Actor, data json.RawMessage)
 }
 
 type caseOpenedPayload struct {
+	*ProposalAudit
+	TargetBranch       string                       `json:"target_branch,omitempty"`
 	SeatRecommendation *caseflow.SeatRecommendation `json:"seat_recommendation,omitempty"`
 	ProjectID          string                       `json:"project_id,omitempty"`
 	WorkspaceID        string                       `json:"workspace_id,omitempty"`
@@ -150,6 +152,12 @@ func (s *Service) ExtendCaseBudget(ctx context.Context, caseID string, addMinute
 
 // CaseProposalOverride carries optional operator edits applied right before admitting a `case_propose` card.
 type CaseProposalOverride struct {
+	Paths                string `json:"paths,omitempty"`
+	Criteria             string `json:"criteria,omitempty"`
+	Checks               string `json:"checks,omitempty"`
+	TargetCaseID         string `json:"target_case_id,omitempty"`
+	ExpectedSnapshot     string `json:"expected_snapshot,omitempty"`
+	ConfirmDiff          bool   `json:"confirm_diff,omitempty"`
 	Goal                 string `json:"goal,omitempty"`
 	Details              string `json:"details,omitempty"`
 	AssignedSeat         string `json:"assigned_seat,omitempty"`
@@ -190,6 +198,8 @@ func (o *CaseProposalOverride) Normalized() *CaseProposalOverride {
 		return nil
 	}
 	n := &CaseProposalOverride{
+		Paths: strings.TrimSpace(o.Paths), Criteria: strings.TrimSpace(o.Criteria), Checks: strings.TrimSpace(o.Checks),
+		TargetCaseID: strings.TrimSpace(o.TargetCaseID), ExpectedSnapshot: strings.TrimSpace(o.ExpectedSnapshot), ConfirmDiff: o.ConfirmDiff,
 		Goal:                 strings.TrimSpace(o.Goal),
 		Details:              strings.TrimSpace(o.Details),
 		AssignedSeat:         strings.TrimSpace(o.AssignedSeat),
@@ -202,7 +212,7 @@ func (o *CaseProposalOverride) Normalized() *CaseProposalOverride {
 		TargetReleaseIDSet:   o.TargetReleaseIDSet || strings.TrimSpace(o.TargetReleaseID) != "",
 		AutoMergeOnVerifySet: o.AutoMergeOnVerifySet || o.AutoMergeOnVerify,
 	}
-	if n.Goal == "" && n.Details == "" && n.AssignedSeat == "" && n.MaxMinutes == 0 &&
+	if n.Paths == "" && n.Criteria == "" && n.Checks == "" && n.TargetCaseID == "" && n.ExpectedSnapshot == "" && !n.ConfirmDiff && n.Goal == "" && n.Details == "" && n.AssignedSeat == "" && n.MaxMinutes == 0 &&
 		n.WorkspaceID == "" && n.TargetBranch == "" && n.TargetReleaseID == "" &&
 		!n.AutoMergeOnVerify && n.ProjectID == "" && !n.TargetReleaseIDSet && !n.AutoMergeOnVerifySet {
 		return nil
@@ -211,6 +221,8 @@ func (o *CaseProposalOverride) Normalized() *CaseProposalOverride {
 }
 
 type decisionResolvedPayload struct {
+	ExecutionAction string `json:"execution_action,omitempty"`
+	*ProposalAudit
 	DecisionID           string                `json:"decision_id"`
 	Action               string                `json:"action"`
 	ExtendMinutes        int                   `json:"extend_minutes,omitempty"`
@@ -235,6 +247,8 @@ type caseReleaseOptionsUpdatedPayload struct {
 
 // OpenCaseOptions configures direct Case creation with optional multi-line Markdown details and explicit Seat/Session binding.
 type OpenCaseOptions struct {
+	proposalAudit      *ProposalAudit
+	TargetBranch       string
 	coordinatorOnly    bool
 	ProjectID          string
 	WorkspaceID        string
@@ -387,6 +401,7 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 		}
 	}
 	c.Details = cleanDetails
+	c.TargetBranch = opts.TargetBranch
 	c.TargetReleaseID = targetRelID
 	c.AutoMergeOnVerify = targetRelID != "" && opts.AutoMergeOnVerify
 	c.ExternalRef = strings.TrimSpace(opts.ExternalRef)
@@ -452,7 +467,11 @@ func (s *Service) OpenCaseWithOptions(ctx context.Context, opts OpenCaseOptions)
 			}
 		}
 	}
+	if opts.proposalAudit != nil {
+		opts.proposalAudit.finish(c)
+	}
 	openData, err := json.Marshal(caseOpenedPayload{
+		ProposalAudit: opts.proposalAudit, TargetBranch: c.TargetBranch,
 		SeatRecommendation: c.SeatRecommendation,
 		WorkspaceID:        c.WorkspaceID, ProjectID: c.ProjectID,
 		VerificationTarget: c.VerificationTarget,

@@ -172,6 +172,7 @@ func (s *Service) ResolveDecisionVerifiedWithOverride(ctx context.Context, caseI
 	if c == nil {
 		return s.resolveGlobalDecision(ctx, decItem, option, evMode, tokenHash)
 	}
+	ctx = context.WithValue(ctx, proposalActorKey{}, channel)
 	return s.resolveDecisionWithProvenance(ctx, c, canonicalCaseID, decisionID, option, evMode, tokenHash, override)
 }
 
@@ -380,16 +381,20 @@ func (s *Service) HasLiveQuestion(decisionID string) bool {
 
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, override *CaseProposalOverride, nativeText ...string) error {
 	decItem := c.Decisions[decisionID]
-	if decItem.Defect != nil {
-		return s.resolveDefect(ctx, caseID, decisionID, option, evVerification, tokenSHA)
+	if strings.HasPrefix(decisionID, transferPrefix) && option == acceptTransfer && (!strings.HasPrefix(evVerification, "one_time_token") || tokenSHA == "") {
+		return errTransfer
 	}
-	if decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && len(decItem.CaseProposal.IssueIDs) > 0 {
+	var proposalEvents []ledger.Event
+	if decItem.Defect != nil {
+		return s.resolveDefect(ctx, caseID, decisionID, option, evVerification, tokenSHA, override)
+	}
+	if decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil {
 		// A sync can invalidate a decision between inbox inspection and acceptance.
 		// Keep the final read, decision append and issue assignment in one critical section.
 		s.issueProposalMu.Lock()
 		defer s.issueProposalMu.Unlock()
 		var err error
-		c, err = s.LoadCase(ctx, caseID)
+		c, proposalEvents, err = s.LoadCaseWithEvents(ctx, caseID)
 		if err != nil {
 			return err
 		}
@@ -403,7 +408,39 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	if option == caseflow.AssignRepair || (decItem.Repair != nil && option != "defer" && option != "abort_case" && option != "reject_repair") {
 		return errors.New("수정 배정은 수신함의 전용 승인으로 처리하세요")
 	}
+	var receipt *ProposalAudit
+	if decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && option == "admit_case" {
+		if decItem.Resolved {
+			if decItem.SelectedOption != option {
+				return alreadyResolved()
+			}
+			if err := proposalRetry(proposalEvents, decisionID, option, override); err != nil {
+				return err
+			}
+		} else {
+			if err := s.validateProposalEdit(c, override); err != nil {
+				return err
+			}
+			if o := override.Normalized(); o != nil {
+				if o.TargetCaseID != "" && o.TargetCaseID != c.ID {
+					return targetRequired(nil)
+				}
+				if o.Paths != "" || o.Criteria != "" || o.Checks != "" {
+					return invalidProposal("paths")
+				}
+				if o.ExpectedSnapshot != "" && o.ExpectedSnapshot != defectSnapshot(c) {
+					return proposalChanged(c, proposalEvents, o.ExpectedSnapshot)
+				}
+			}
+			receipt = newAudit(ctx, decisionID, ProposalContent{ProposalValues: proposalCase(c).ProposalValues, TargetCaseID: c.ID}, override)
+		}
+	}
 	if decItem.Resolved && decItem.Kind == caseflow.KindCasePropose && decItem.CaseProposal != nil && decItem.SelectedOption == option {
+		if option == "admit_case" && c.TargetReleaseID != "" {
+			if err := s.ensureCaseIncludedInRelease(ctx, c.TargetReleaseID, caseID); err != nil {
+				return err
+			}
+		}
 		return s.applyCaseProposalResolution(ctx, c, decItem, option)
 	}
 	if decItem.NativeQuestion != nil && option == "answer_text" && len(nativeText) != 1 {
@@ -502,7 +539,10 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 				}
 				if norm.WorkspaceID != "" {
 					if _, ok := s.Workspace(norm.WorkspaceID); !ok {
-						return fmt.Errorf("workspace %q is not configured", norm.WorkspaceID)
+						return invalidProposal("workspace_id")
+					}
+					if c.WorkspaceID != norm.WorkspaceID && (c.WorkspaceID != "" || c.ParentCase != "" || c.ProjectID != "" && norm.ProjectID == "" || c.TargetReleaseID != "" && !norm.TargetReleaseIDSet) {
+						return forbiddenProposal()
 					}
 					c.WorkspaceID = norm.WorkspaceID
 				}
@@ -513,10 +553,10 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 					}
 					st, ok := eligibleSeats[norm.AssignedSeat]
 					if !ok {
-						return fmt.Errorf("assigned_seat %q is not provisioned for this case", norm.AssignedSeat)
+						return invalidProposal("assigned_seat")
 					}
-					if c.Zone == zone.Open && st.Zone == zone.Secure {
-						return errors.New("cannot assign a secure seat to an open-zone case")
+					if st.Zone != c.Zone || s.IsSeatProvisionIncomplete(ctx, c.Zone, norm.AssignedSeat) {
+						return forbiddenProposal()
 					}
 					c.AssignedSeat = norm.AssignedSeat
 					c.AssignedSession = ""
@@ -536,14 +576,26 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 				if norm.ProjectID != "" {
 					ws, ok := s.Workspace(c.WorkspaceID)
 					if !ok || ws.Projects[norm.ProjectID].ID == "" || c.Zone != zone.Secure {
-						return fmt.Errorf("project %q is not configured in workspace %q", norm.ProjectID, c.WorkspaceID)
+						return invalidProposal("project_id")
 					}
 					c.ProjectID = norm.ProjectID
 				}
 			}
-			activeRelIDs := s.ActiveReleaseIDsForWorkspace(ctx, c.Zone, c.WorkspaceID)
-			resolvedDefaults := ResolveCaseProposalDefaults(c.TargetReleaseID, c.AutoMergeOnVerify, activeRelIDs, norm)
+			resolvedDefaults, branch, err := s.proposalDefaults(ctx, c, norm)
+			if err != nil {
+				return err
+			}
+			if branch != c.TargetBranch {
+				if norm == nil {
+					norm = &CaseProposalOverride{}
+				}
+				norm.TargetBranch = branch
+				c.TargetBranch = branch
+			}
 			if resolvedDefaults.TargetReleaseID != "" {
+				if !slices.Contains(s.ActiveReleaseIDsForWorkspace(ctx, c.Zone, c.WorkspaceID), resolvedDefaults.TargetReleaseID) {
+					return invalidProposal("target_release_id")
+				}
 				if err := s.validateTargetReleaseForCase(ctx, resolvedDefaults.TargetReleaseID, c.WorkspaceID); err != nil {
 					return err
 				}
@@ -634,7 +686,21 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			}
 		}
 	}
-	resData, _ := json.Marshal(decisionResolvedPayload{CorrectionNote: replyNote,
+	executionAction := ""
+	if decItem.Kind == caseflow.KindAgentClarify && strings.HasPrefix(option, "answer_") {
+		answer := replyNote
+		for _, o := range decItem.Options {
+			if o.OptionID == option && option != "answer_text" {
+				answer = o.Label
+				break
+			}
+		}
+		executionAction = "continue"
+		if holdAnswer(answer) {
+			executionAction = "hold"
+		}
+	}
+	resData, _ := json.Marshal(decisionResolvedPayload{ExecutionAction: executionAction, CorrectionNote: replyNote,
 		DecisionID:           decisionID,
 		Action:               option,
 		ExtendMinutes:        extendMinutes,
@@ -707,7 +773,36 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvData,
 		})
 	}
-	if _, err := s.store.AppendCase(ctx, caseID, evs...); err != nil {
+	if decItem.IsDefectRecheck(option) && (c.State == caseflow.Coordinating || c.State == caseflow.Investigating) {
+		// Persist the intent in the resolution batch. Queue placement does not consume it.
+		evs = append(evs, dispatchEvent(c, CaseDispatch{Source: "dependencies", Request: decisionID, Phase: "dependency_wait", Seat: c.AssignedSeat}))
+	}
+	if receipt != nil {
+		receipt.finish(c)
+		var p decisionResolvedPayload
+		if err := json.Unmarshal(evs[0].Data, &p); err != nil {
+			return err
+		}
+		p.ProposalAudit = receipt
+		evs[0].Data, _ = json.Marshal(p)
+		if err := s.appendCaseIfSeq(ctx, caseID, proposalEvents[len(proposalEvents)-1].Seq, evs...); err != nil {
+			if errors.Is(err, port.ErrLedgerSeqConflict) {
+				latest, history, readErr := s.LoadCaseWithEvents(ctx, caseID)
+				if readErr != nil || latest.Zone != c.Zone || latest.WorkspaceID != receipt.Original.WorkspaceID {
+					return forbiddenProposal()
+				}
+				if latest.Decisions[decisionID].Resolved {
+					return proposalRetry(history, decisionID, option, override)
+				}
+				snapshot := ""
+				if override != nil {
+					snapshot = override.ExpectedSnapshot
+				}
+				return proposalChanged(latest, history, snapshot)
+			}
+			return err
+		}
+	} else if _, err := s.store.AppendCase(ctx, caseID, evs...); err != nil {
 		return err
 	}
 	if c.Aborted || c.State == caseflow.Closed {
@@ -715,7 +810,9 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 	}
 	if postAppendProposalAdmit {
 		if strings.TrimSpace(c.TargetReleaseID) != "" {
-			_ = s.ensureCaseIncludedInRelease(ctx, c.TargetReleaseID, caseID)
+			if err := s.ensureCaseIncludedInRelease(ctx, c.TargetReleaseID, caseID); err != nil {
+				return err
+			}
 		}
 		return s.applyCaseProposalResolution(ctx, c, decItem, option)
 	}

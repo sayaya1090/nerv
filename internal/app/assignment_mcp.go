@@ -356,6 +356,12 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 				return nil, errors.New("unknown Todo in this assignment")
 			}
 		}
+		if g.boundStep && !slices.ContainsFunc(g.svc.ListCaseSteps(g.c.ID, g.c.Zone, g.c.Zone), func(st CaseStep) bool { return st.StepID == g.step && st.OwnerGeneration == g.stepGeneration }) {
+			return nil, errResumeChanged
+		}
+		if fresh.ExecutionGeneration != g.c.ExecutionGeneration || fresh.Interrupted || fresh.Aborted || operatorHold(fresh, evs) != "" {
+			return nil, errResumeChanged
+		}
 		if len(evs) == 0 {
 			return nil, errors.New("case no longer exists")
 		}
@@ -377,7 +383,7 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 		if err != nil {
 			return nil, err
 		}
-		err = g.svc.appendCaseIfSeq(ctx, g.c.ID, evs[len(evs)-1].Seq, ledger.Event{Type: ledger.AssignmentResultSubmitted, CaseID: g.c.ID, Zone: g.c.Zone, Actor: ledger.Actor{Kind: "seat", ID: g.owner.SeatID}, Data: raw})
+		err = g.svc.appendTurnIfCurrent(ctx, fresh, evs[len(evs)-1].Seq, ledger.Event{Type: ledger.AssignmentResultSubmitted, CaseID: g.c.ID, Zone: g.c.Zone, Actor: ledger.Actor{Kind: "seat", ID: g.owner.SeatID}, Data: raw})
 		if errors.Is(err, port.ErrLedgerSeqConflict) && ctx.Err() == nil {
 			continue
 		}

@@ -270,6 +270,7 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		c.VerificationTarget = p.VerificationTarget
 		c.RemoteHandoff = p.RemoteHandoff
 		c.ParentCase = p.ParentCase
+		c.TargetBranch = p.TargetBranch
 		c.Details = p.Details
 		c.SeatRecommendation = p.SeatRecommendation
 		c.AssignedSeat = p.AssignedSeat
@@ -305,6 +306,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		}
 		c.State = p.To
 		c.Interrupted = p.To == caseflow.Coordinating && (p.Interrupted || ev.Actor == (ledger.Actor{Kind: "manager", ID: "steer"}) || p.Reason == stalledRunRecoveryReason)
+		if c.Interrupted || p.To == caseflow.Closed {
+			c.ExecutionGeneration = ev.Seq
+		}
 		if p.To != caseflow.Closed {
 			c.Aborted = false
 		}
@@ -474,6 +478,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		}
 	case ledger.CaseDispatch:
 		var d CaseDispatch
+		if c != nil && json.Unmarshal(ev.Data, &d) == nil && d.Phase == "dispatch" {
+			c.ExecutionGeneration = ev.Seq
+		}
 		if c != nil && json.Unmarshal(ev.Data, &d) == nil && d.Phase == "dependency_wait" && d.DefectSource == c.ID && c.ID != "" {
 			clear(passedTasks)
 			c.GatesPassed = 0
@@ -486,7 +493,14 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		}
 		if c != nil && ev.Actor.Kind == "manager" && change.Request.Target == c.ID {
 			c.ApprovedDefects += "\n" + change.details()
-			c.Details = strings.TrimSpace(c.Details + "\n\n" + change.details())
+			if change.ProposalAudit == nil {
+				c.Details = strings.TrimSpace(c.Details + "\n\n" + change.details())
+			} else {
+				v := change.Final
+				c.Goal, c.Details, c.AssignedSeat, c.AssignedSession = v.Goal, v.Details, v.AssignedSeat, change.Session
+				c.Appetite.MaxMinutes, c.ProjectID = v.MaxMinutes, v.ProjectID
+				c.TargetBranch, c.TargetReleaseID, c.AutoMergeOnVerify = v.TargetBranch, v.TargetReleaseID, v.AutoMergeOnVerify
+			}
 			clear(passedTasks)
 			c.GatesPassed = 0
 			c.EvidenceSecured = false
@@ -523,6 +537,14 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		var p decisionResolvedPayload
 		if err := json.Unmarshal(ev.Data, &p); err != nil {
 			return nil, err
+		}
+		if p.Action == acceptDefect && p.ProposalAudit != nil {
+			if card, ok := c.Decisions[p.DecisionID]; ok && card.Defect != nil {
+				d := *card.Defect
+				d.Paths, d.Criteria, d.Checks, d.Target = p.Final.Paths, p.Final.Criteria, p.Final.Checks, p.Final.TargetCaseID
+				card.Defect = &d
+				c.Decisions[p.DecisionID] = card
+			}
 		}
 		if p.Action == "admit_case" && p.ProposalOverride != nil {
 			if g := strings.TrimSpace(p.ProposalOverride.Goal); g != "" {
@@ -584,6 +606,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 			return nil, err
 		}
 		if seat := strings.TrimSpace(p.AssignedSeat); seat != "" {
+			if seat != c.AssignedSeat || strings.TrimSpace(p.AssignedSession) != c.AssignedSession {
+				c.ExecutionGeneration = ev.Seq
+			}
 			c.AssignedSeat = seat
 			c.AssignedSession = strings.TrimSpace(p.AssignedSession)
 		}

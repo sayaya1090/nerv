@@ -43,6 +43,11 @@ func (s *Service) escalateAutonomousSolveFailure(
 // Peer verdicts belong to one ledger snapshot. Use a blocking next-turn
 // decision so unattended dispatch cannot resolve it as a generic retry.
 func (s *Service) escalateSolveFailure(ctx context.Context, c *caseflow.Case, seat archetype.Seat, sessID string, spentMin int, reason string, peerSeq int64) (AutonomousSolveResult, error) {
+	unlock, err := s.guardVerificationWrite(ctx, c)
+	if err != nil {
+		return AutonomousSolveResult{}, err
+	}
+	defer unlock()
 	if !strings.HasPrefix(reason, publicationBlocked) {
 		curSteps := s.ListCaseSteps(c.ID, c.Zone, c.Zone)
 		for i := range curSteps {
@@ -301,7 +306,7 @@ func (s *Service) requestTurnClarification(
 		AssignedSession: sessID,
 		Reason:          "agent paused awaiting operator input in decision inbox",
 	})
-	appendErr := s.appendCaseIfSeq(ctx, c.ID, events[len(events)-1].Seq,
+	appendErr := s.appendTurnIfCurrent(ctx, c, events[len(events)-1].Seq,
 		ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: decBytes},
 		ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvBytes},
 	)

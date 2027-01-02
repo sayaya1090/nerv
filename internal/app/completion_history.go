@@ -373,6 +373,13 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 			return port.Judgment{}, failure
 		}
 	}
+	freshCase, e := s.LoadCase(ctx, c.ID)
+	if e != nil {
+		return port.Judgment{}, e
+	}
+	if freshCase.ExecutionGeneration != c.ExecutionGeneration {
+		return port.Judgment{}, errResumeChanged
+	}
 	h := s.completionHistory(ctx, c, t, events)
 	failure.bind(h)
 	audit.WithoutHistory = h == nil
@@ -395,7 +402,7 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 			failure.record("history", "criteria_unavailable", planErr)
 			return false
 		}
-		if fresh.State == caseflow.Verified || fresh.State == caseflow.Closed || fresh.Aborted || fresh.Interrupted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, latest) != "" ||
+		if fresh.ExecutionGeneration != c.ExecutionGeneration || fresh.State == caseflow.Verified || fresh.State == caseflow.Closed || fresh.Aborted || fresh.Interrupted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, latest) != "" ||
 			fresh.Goal != c.Goal || fresh.Details != c.Details || !reflect.DeepEqual(approvalScope(fresh), approvalScope(c)) || fresh.WorkspaceID != c.WorkspaceID || fresh.TargetReleaseID != c.TargetReleaseID || fresh.ProtectedPathsAllowed() != c.ProtectedPathsAllowed() ||
 			!reflect.DeepEqual(fresh.VerificationTarget, c.VerificationTarget) || !reflect.DeepEqual(currentPlan, plan) ||
 			!reflect.DeepEqual(s.completionHistory(ctx, fresh, t, latest), h) {
@@ -411,7 +418,7 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 				continue
 			}
 			switch event.Type {
-			case ledger.DecisionRequested, ledger.DecisionResolved, ledger.CaseWorkspaceAssigned, ledger.CellCheckpoint, ledger.HillMoved:
+			case ledger.DecisionRequested, ledger.DecisionResolved, ledger.CaseWorkspaceAssigned, ledger.CellCheckpoint, ledger.HillMoved, ledger.CaseAssigned:
 				failure.record("binding", "case_changed", nil)
 				return false
 			}
@@ -464,6 +471,27 @@ func (s *Service) judgeCaseCompletion(ctx context.Context, c *caseflow.Case, req
 		return s.assessmentFingerprint(ctx, provider, c, request, report, steps, plan, changed, wf)
 	}
 	audit.Fingerprint = fingerprint(j)
+	// Only fully bound, reusable assessments share a writer. A waiter
+	// must revalidate the ledger even when it raced with a finished writer.
+	if key := audit.Fingerprint; key != "" {
+		for {
+			done := make(chan struct{})
+			active, loaded := s.completionLocks.LoadOrStore(key, done)
+			if !loaded {
+				defer func() { s.completionLocks.Delete(key); close(done) }()
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return port.Judgment{}, ctx.Err()
+			case <-active.(chan struct{}):
+			}
+		}
+		if !valid() {
+			return port.Judgment{}, failure
+		}
+		seq = events[len(events)-1].Seq
+	}
 	previous, basis := priorComplete(events, c, t, audit.Fingerprint)
 	audit.Basis = basis
 	var v port.Judgment
@@ -563,7 +591,7 @@ func (s *Service) requestAssessmentRetry(ctx context.Context, c *caseflow.Case, 
 	data, _ := json.Marshal(card)
 	move, _ := json.Marshal(hillMovedPayload{From: c.State, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.Coordinating, SpentMinutes: minutes, AssignedSeat: t.seat, AssignedSession: t.session, Reason: card.Headline})
 	actor := ledger.Actor{Kind: "coordinator", ID: "nerv"}
-	return s.appendCaseIfSeq(ctx, c.ID, seq,
+	return s.appendTurnIfCurrent(ctx, c, seq,
 		ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: data},
 		ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: move})
 }

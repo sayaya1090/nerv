@@ -24,20 +24,25 @@ const (
 )
 
 type PeerRecovery struct {
-	Release   string `json:"release_id"`
-	Branch    string `json:"base_branch"`
-	Candidate string `json:"candidate_sha"`
-	Head      string `json:"head_sha"`
-	Merge     string `json:"merge_sha"`
-	Base      string `json:"pr_base_sha,omitempty"`
-	Restored  string `json:"last_path_change,omitempty"`
-	Paths     string `json:"paths_sha256"`
-	Squash    bool   `json:"non_ancestral_head"`
+	TransferDecision string `json:"transfer_decision,omitempty"`
+	TransferPR       int    `json:"transfer_pr,omitempty"`
+	TransferMode     string `json:"transfer_mode,omitempty"`
+	Release          string `json:"release_id"`
+	Branch           string `json:"base_branch"`
+	Candidate        string `json:"candidate_sha"`
+	Head             string `json:"head_sha"`
+	Merge            string `json:"merge_sha"`
+	Base             string `json:"pr_base_sha,omitempty"`
+	Restored         string `json:"last_path_change,omitempty"`
+	Paths            string `json:"paths_sha256"`
+	Squash           bool   `json:"non_ancestral_head"`
 }
 
 func peerBlocker(p PeerWork) string {
 	reason := p.Publication.Blocker
 	switch {
+	case p.Publication.PR == 0 && p.Publication.Recovery.TransferDecision != "" && reason != "":
+		return fmt.Sprintf("피어 이관 %s · %s", p.SHA, reason)
 	case p.Publication.PR <= 0:
 		return fmt.Sprintf("피어 수정 %s · %s", p.SHA, peerMissing)
 	case reason == "" && p.Publication.Verification == "failed":
@@ -72,10 +77,10 @@ func (s *Service) pendingPeerReview(ctx context.Context, c *caseflow.Case, event
 
 func (s *Service) peerNeedsReview(ctx context.Context, c *caseflow.Case, p PeerWork) bool {
 	pub := p.Publication
-	if pub.PR <= 0 || pub.Verification != "passed" {
+	if (pub.PR <= 0 && (pub.Recovery.TransferDecision == "" || pub.Recovery.Candidate == "")) || pub.Verification != "passed" {
 		return true
 	}
-	c, err := s.LoadCase(ctx, c.ID)
+	c, events, err := s.LoadCaseWithEvents(ctx, c.ID)
 	if err != nil {
 		return true
 	}
@@ -89,6 +94,10 @@ func (s *Service) peerNeedsReview(ctx context.Context, c *caseflow.Case, p PeerW
 	if proof := pub.Recovery; proof.Candidate != "" {
 		if pub.ReviewRun == "" || pub.Verifier != p.From || pub.Verifier == p.To {
 			return true
+		}
+		if pub.PR == 0 {
+			latest, why := s.acceptedTransfer(ctx, c, events, p)
+			return why != "" || latest != proof
 		}
 		conn, _, ok := s.findPRConnectorForRepo(ctx, c.WorkspaceID, p.Repo)
 		if !ok || conn.Name() != pub.Connector || conn.Target() != pub.Repository || conn.Zone() != c.Zone || !peerTipMatches(ctx, conn, r) {
@@ -193,6 +202,18 @@ func peerTipMatches(ctx context.Context, conn port.ExternalConnector, r delivery
 }
 
 func (s *Service) recoveredPeerIncluded(ctx context.Context, c *caseflow.Case, conn port.ExternalConnector, p PeerWork, r delivery.Release, outgoing string) bool {
+	if p.Publication.PR == 0 {
+		proof := p.Publication.Recovery
+		if proof.TransferDecision == "" || proof.Candidate != r.Deployment.CandidateSHA || outgoing == proof.Candidate || !isHexCommitSHA(outgoing) || s.peerNeedsReview(ctx, c, p) {
+			return false
+		}
+		git, ok := s.cells.(peerTreeReader)
+		if !ok {
+			return false
+		}
+		yes, err := git.IsAncestor(ctx, p.Repo, proof.Candidate, outgoing)
+		return err == nil && yes
+	}
 	pr, err := livePeerPR(ctx, conn, p.Publication.PR)
 	if err != nil {
 		return false
@@ -248,6 +269,9 @@ func (g *peerGroup) recoverMergedPeer(ctx context.Context, p *PeerWork, child *c
 		conn, _, ok := s.findPRConnectorForRepo(ctx, current.WorkspaceID, p.Repo)
 		if e != nil || !ok || conn.Zone() != current.Zone || conn.Name() != pub.Connector || conn.Target() != pub.Repository {
 			return PeerRecovery{}, peerMismatch
+		}
+		if pub.PR == 0 {
+			return s.acceptedTransfer(ctx, current, events, *p)
 		}
 		pr, e := livePeerPR(ctx, conn, pub.PR)
 		if e != nil {
@@ -308,7 +332,11 @@ func (g *peerGroup) recoverMergedPeer(ctx context.Context, p *PeerWork, child *c
 		source := port.Cell{ID: p.ID, RepoBacked: true, RepoID: p.Repo, BaseSHA: p.Revision, HeadSHA: proof.Candidate, Zone: current.Zone}
 		pub.ReviewRun = ""
 		var invalid error
-		err = s.runIsolatedChange(ctx, peerReviewCase(current, *p), source, qa, "peer_verify", func() error {
+		review := peerReviewCase(current, *p)
+		if proof.TransferDecision != "" {
+			review.Details = fmt.Sprintf("원본 요청 전 범위와 기대 결과 %s를 후보에서 독립 검증하세요. 부분 이관·미검증은 실패입니다. 승인 근거 %s", p.Expected, current.Decisions[proof.TransferDecision].TriedAndEvidence[0]) + current.ApprovedDefects
+		}
+		err = s.runIsolatedChange(ctx, review, source, qa, "peer_verify", func() error {
 			invalid = check()
 			return invalid
 		}, &pub.ReviewRun)

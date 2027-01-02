@@ -235,6 +235,9 @@ func (s *Server) buildCompanionWorkloads(
 				itemID = run.RunID
 			}
 		} else {
+			if p := progressByCase[itemID]; p != nil && p.State == "blocked" {
+				continue
+			}
 			if c := caseByID[itemID]; c != nil {
 				if c.Aborted || s.svc.GetCaseArchive(c.ID, z, c.Zone).Archived {
 					continue
@@ -365,6 +368,10 @@ func (s *Server) buildCompanionWorkloads(
 					ID:     c.ID,
 					Title:  c.Goal,
 					Status: WorkloadItemStatus(c.State),
+				}
+				if progress != nil && progress.State == "blocked" {
+					uItem.QueuePosition = 0
+					uItem.Status = WorkloadItemStatus("blocked")
 				}
 				applyCaseTodoProgress(&uItem, c)
 				acc.upcomingCases = append(acc.upcomingCases, uItem)

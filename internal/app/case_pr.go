@@ -340,6 +340,9 @@ func (s *Service) publishCasePR(
 		if e != nil {
 			return port.CreatedPR{}, e
 		}
+		if latest.ExecutionGeneration != c.ExecutionGeneration || latest.Interrupted || latest.Aborted {
+			return port.CreatedPR{}, errResumeChanged
+		}
 		if latest.ApprovedDefects != c.ApprovedDefects {
 			return port.CreatedPR{}, fmt.Errorf("푸시 전 승인 범위 변경. 재검증이 필요합니다")
 		}
@@ -435,6 +438,15 @@ func (s *Service) publishCasePR(
 			expected.head = committedCell.HeadSHA
 			if e = expected.compare(live); e != nil {
 				return port.CreatedPR{}, e
+			}
+		}
+		if s.store != nil {
+			latest, evs, e := s.LoadCaseWithEvents(ctx, c.ID)
+			if e != nil {
+				return port.CreatedPR{}, e
+			}
+			if latest.ExecutionGeneration != c.ExecutionGeneration || latest.Interrupted || latest.Aborted || operatorHold(latest, evs) != "" || hasUnresolvedBlockingDecision(latest) {
+				return port.CreatedPR{}, errResumeChanged
 			}
 		}
 		created, err = prCreator.CreatePullRequest(ctx, port.CreatePRRequest{

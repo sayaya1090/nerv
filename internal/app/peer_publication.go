@@ -286,7 +286,7 @@ func (g *peerGroup) publishPeer(ctx context.Context, child *caseflow.Case, seat 
 
 func pendingPeerEdit(peers []PeerWork) string {
 	for _, peer := range peers {
-		if peer.Publication != nil && peer.SHA != "" && (peer.Publication.PR == 0 || peer.Publication.Verification != "passed") {
+		if peer.Publication != nil && peer.SHA != "" && (peer.Publication.PR == 0 && peer.Publication.Recovery.TransferDecision == "" || peer.Publication.Verification != "passed") {
 			return peerBlocker(peer)
 		}
 	}
@@ -314,7 +314,17 @@ func (g *peerGroup) resumePeerPublication(ctx context.Context, p *PeerWork) erro
 	if err != nil {
 		return err
 	}
-	if p.Publication.PR > 0 {
+	current, err := s.LoadCase(ctx, g.c.ID)
+	if err != nil {
+		return err
+	}
+	transfer := p.Publication.Recovery.TransferDecision != ""
+	for id, d := range current.Decisions {
+		if strings.HasPrefix(id, transferPrefix) && d.RefID == p.ID {
+			transfer = true
+		}
+	}
+	if p.Publication.PR > 0 || transfer {
 		if handled, err := g.recoverMergedPeer(ctx, p, child); handled {
 			return err
 		}

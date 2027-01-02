@@ -654,12 +654,30 @@ func (s *Service) blockVerification(ctx context.Context, c *caseflow.Case, event
 		if err = s.appendGlobalIfSeq(ctx, r.Zone, snap.seqByZone[r.Zone], ledger.Event{Type: ledger.ReleaseTestUpdated, Zone: r.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "verification"}, Data: data}); err != nil {
 			return err
 		}
-		return s.verificationInbox(ctx, c, events, note)
+		return s.verificationInboxLocked(ctx, c, events, note)
 	}
 	return nil
 }
 
 func (s *Service) verificationInbox(ctx context.Context, c *caseflow.Case, events []ledger.Event, note string) error {
+	s.releaseMu.Lock()
+	defer s.releaseMu.Unlock()
+	return s.verificationInboxLocked(ctx, c, events, note)
+}
+
+func (s *Service) verificationInboxLocked(ctx context.Context, c *caseflow.Case, events []ledger.Event, note string) error {
+	// Candidate drift itself requires a notice until the owner is replaced.
+	releases, err := s.ListReleases(ctx, c.Zone)
+	if err != nil {
+		return err
+	}
+	target := c.VerificationTarget
+	r := releases[target.ReleaseID]
+	if r.WorkspaceID != c.WorkspaceID || !slices.ContainsFunc(r.TestSchedule, func(m delivery.TestMilestone) bool {
+		return m.MilestoneID == target.MilestoneID && m.VerificationCaseID == c.ID && (m.VerificationRecovery == note || m.VerificationHold != nil || m.Status == delivery.MilestoneBlocked)
+	}) {
+		return nil
+	}
 	id := "dec_verification_" + sha256Hex([]byte(c.ID + note))[:24]
 	if _, ok := c.Decisions[id]; ok {
 		return nil

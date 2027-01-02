@@ -199,4 +199,34 @@ func TestCase1551CompletionAndPublication(t *testing.T) {
 	s.WithJudges(map[zone.Zone]port.JudgmentProvider{c.Zone: &judge.processingJudge})
 	check(9)
 	check(10)
+
+	// The second caller arrives while the first judge owns this fingerprint.
+	s.WithJudges(map[zone.Zone]port.JudgmentProvider{c.Zone: judge})
+	judge.policy = "concurrent"
+	entered, release := make(chan struct{}), make(chan struct{})
+	judge.onJudge = func() { judge.onJudge = nil; close(entered); <-release }
+	results := make(chan error, 2)
+	run := func() {
+		_, reason, err := assess()
+		if err == nil && reason != "" {
+			err = fmt.Errorf("unexpected block: %s", reason)
+		}
+		results <- err
+	}
+	go run()
+	select {
+	case <-entered:
+	case err := <-results:
+		t.Fatalf("judge not invoked: %v", err)
+	}
+	go run()
+	close(release)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if judge.calls != 11 {
+		t.Fatalf("concurrent judge calls: %d", judge.calls-10)
+	}
 }

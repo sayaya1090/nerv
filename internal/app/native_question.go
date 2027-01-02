@@ -94,7 +94,7 @@ func (s *Service) nativeCaseQuestion(c *caseflow.Case, seat, session, step, run 
 		data, _ := json.Marshal(card)
 		move, _ := json.Marshal(hillMovedPayload{From: caseflow.CellRunning, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.Coordinating, AssignedSeat: seat, AssignedSession: session, Reason: "native question"})
 		actor := ledger.Actor{Kind: "coordinator", ID: "nerv"}
-		if err := s.appendCaseIfSeq(context.Background(), c.ID, events[len(events)-1].Seq, ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: data}, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: move}); err != nil {
+		if err := s.appendTurnIfCurrent(context.Background(), c, events[len(events)-1].Seq, ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: data}, ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: move}); err != nil {
 			s.liveQuestions.Delete(id)
 			return nil, err
 		}

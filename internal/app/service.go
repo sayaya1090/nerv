@@ -106,6 +106,7 @@ type Service struct {
 	capabilities *capability.Registry
 	featureNode  string
 
+	completionLocks  sync.Map // fingerprint -> in-flight assessment barrier
 	casePRPublishing sync.Map // case ID -> active PR writer
 	seatMemoryMu     sync.Mutex
 	peerRuntimeState

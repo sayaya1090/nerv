@@ -262,6 +262,24 @@ func (s *Server) handleBackMergeAction(w http.ResponseWriter, r *http.Request, o
 	writeNoStoreJSON(w, http.StatusOK, gate)
 }
 
+func (s *Server) handlePeerTransfer(w http.ResponseWriter, r *http.Request) {
+	if s.authenticate(r) != privSecureManager {
+		writeJSONError(w, 403, "manager privilege required")
+		return
+	}
+	var req app.PeerTransferRequest
+	if !decodeRequiredJSONBody(w, r, &req) {
+		return
+	}
+	d, err := s.svc.RequestPeerTransfer(r.Context(), r.PathValue("caseID"), req)
+	if err != nil {
+		writeJSONError(w, 409, "peer transfer evidence mismatch")
+		return
+	}
+	s.broadcastSSE(zone.Secure)
+	writeNoStoreJSON(w, 200, d)
+}
+
 func (s *Server) handleRecoverCheckpoints(w http.ResponseWriter, r *http.Request) {
 	if s.authenticate(r) != privSecureManager {
 		writeJSONError(w, 403, "manager privilege required")

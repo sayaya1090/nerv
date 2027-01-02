@@ -90,6 +90,18 @@ func pendingCheckpointsFromEvents(evs []ledger.Event) ([]caseCheckpoint, int64, 
 	var seq int64
 	for _, ev := range evs {
 		seq = ev.Seq
+		// A successful transfer retires only the matching earlier checkpoint.
+		// The original event remains available to revalidate the receipt.
+		if ev.Type == ledger.PeerWorkUpdated && ev.Actor.Kind == "coordinator" && ev.Actor.ID == "nerv" {
+			var p PeerWork
+			if json.Unmarshal(ev.Data, &p) == nil && p.Publication != nil && p.Publication.PR == 0 && p.Publication.Verification == "passed" && p.Publication.ReviewRun != "" && p.Publication.Verifier == p.From && p.From != p.To && strings.HasPrefix(p.Publication.Recovery.TransferDecision, transferPrefix) {
+				cp := transferCheckpoint(p)
+				key := ckptKey{cp.Step, cp.Seat, cp.Session, cp.Repo, cp.Branch}
+				if latest[key].cp == cp {
+					delete(latest, key)
+				}
+			}
+		}
 		if ev.Type != ledger.CellCheckpoint {
 			continue
 		}

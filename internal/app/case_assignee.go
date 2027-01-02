@@ -39,13 +39,14 @@ type ReassignCaseRequest struct {
 
 // ReassignCaseResult summarizes the persisted assignee state after ReassignCase.
 type ReassignCaseResult struct {
-	CaseID             string
-	AssignedSeat       string
-	AssignedSession    string
-	PreviousSeat       string
-	State              caseflow.HillState
-	Changed            bool
-	ActiveRunPreserved bool
+	ExecutionGeneration int64 `json:"-"`
+	CaseID              string
+	AssignedSeat        string
+	AssignedSession     string
+	PreviousSeat        string
+	State               caseflow.HillState
+	Changed             bool
+	ActiveRunPreserved  bool
 }
 
 func (s *Service) HasPendingReleaseRemerge(caseID string) bool {
@@ -167,13 +168,14 @@ func (s *Service) ReassignCase(ctx context.Context, req ReassignCaseRequest) (Re
 		activePreserved := s.hasActiveRunForCase(c.ID)
 		if seatID == curSeat && nextSess == curSess {
 			return ReassignCaseResult{
-				CaseID:             c.ID,
-				AssignedSeat:       curSeat,
-				AssignedSession:    curSess,
-				PreviousSeat:       curSeat,
-				State:              c.State,
-				Changed:            false,
-				ActiveRunPreserved: activePreserved,
+				CaseID:              c.ID,
+				ExecutionGeneration: c.ExecutionGeneration,
+				AssignedSeat:        curSeat,
+				AssignedSession:     curSess,
+				PreviousSeat:        curSeat,
+				State:               c.State,
+				Changed:             false,
+				ActiveRunPreserved:  activePreserved,
 			}, nil
 		}
 
@@ -200,13 +202,14 @@ func (s *Service) ReassignCase(ctx context.Context, req ReassignCaseRequest) (Re
 		})
 		if appErr == nil {
 			return ReassignCaseResult{
-				CaseID:             c.ID,
-				AssignedSeat:       seatID,
-				AssignedSession:    nextSess,
-				PreviousSeat:       curSeat,
-				State:              c.State,
-				Changed:            true,
-				ActiveRunPreserved: activePreserved,
+				CaseID:              c.ID,
+				ExecutionGeneration: lastSeq + 1,
+				AssignedSeat:        seatID,
+				AssignedSession:     nextSess,
+				PreviousSeat:        curSeat,
+				State:               c.State,
+				Changed:             true,
+				ActiveRunPreserved:  activePreserved,
 			}, nil
 		}
 		if errors.Is(appErr, port.ErrLedgerSeqConflict) && attempt < 4 {

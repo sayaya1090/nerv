@@ -449,18 +449,7 @@ func (s *Server) buildInboxPayload(
 	caseSessionsByCase := make(map[string]string)
 	caseSeats := make(map[string]string)
 	caseGoals := make(map[string]string)
-	defaultsByWorkspace := map[string][]string{}
-	if z == zone.Secure {
-		for _, rel := range allRels {
-			if rel.Zone == z && (workspaceID == "" || rel.WorkspaceID == workspaceID) && rel.State.CanUpdateMilestones() && !s.svc.GetReleaseArchive(rel.ReleaseID, z, rel.Zone).Archived {
-				defaultsByWorkspace[rel.WorkspaceID] = append(defaultsByWorkspace[rel.WorkspaceID], rel.ReleaseID)
-			}
-		}
-		for _, ids := range defaultsByWorkspace {
-			slices.Sort(ids)
-		}
-	}
-	proposalDraftsByDec := make(map[string]app.CaseProposalOverride)
+	proposalDraftsByDec := make(map[string]*app.ProposalDraft)
 	ciByDec := make(map[string]*delivery.ReleaseCIReport)
 	gitopsByDec := make(map[string]*delivery.ReleaseGitOpsReport)
 	canaryByDec := make(map[string]*delivery.ReleaseCanaryReport)
@@ -499,27 +488,10 @@ func (s *Server) buildInboxPayload(
 		if dc, ok := s.buildInboxDecisionContext(ctx, z, workspaceID, it, caseCache[it.CaseID], allRels, caseCache); ok {
 			contextsByDec[it.DecisionID] = dc
 		}
-		if it.Kind == caseflow.KindCasePropose && !it.Resolved {
-			if cObj := caseCache[it.CaseID]; cObj != nil && (workspaceID == "" || cObj.WorkspaceID == workspaceID) && (z == zone.Secure || cObj.Zone == z) {
-				seatHint := strings.TrimSpace(cObj.AssignedSeat)
-				if seatHint == "" && it.CaseProposal != nil {
-					seatHint = strings.TrimSpace(it.CaseProposal.SuggestedSeat)
-				}
-				ids := defaultsByWorkspace[cObj.WorkspaceID]
-				if cObj.Zone != zone.Secure {
-					ids = nil
-				}
-				defaults := app.ResolveCaseProposalDefaults(cObj.TargetReleaseID, cObj.AutoMergeOnVerify, ids, nil)
-				proposalDraftsByDec[it.DecisionID] = app.CaseProposalOverride{
-					Goal:              strings.TrimSpace(cObj.Goal),
-					Details:           cObj.Details,
-					AssignedSeat:      seatHint,
-					MaxMinutes:        cObj.Appetite.MaxMinutes,
-					WorkspaceID:       strings.TrimSpace(cObj.WorkspaceID),
-					TargetBranch:      strings.TrimSpace(cObj.TargetBranch),
-					TargetReleaseID:   defaults.TargetReleaseID,
-					AutoMergeOnVerify: defaults.AutoMergeOnVerify,
-					ProjectID:         strings.TrimSpace(cObj.ProjectID),
+		if app.IsEditableProposal(it) {
+			if c := caseCache[it.CaseID]; c != nil && (workspaceID == "" || c.WorkspaceID == workspaceID) && (z == zone.Secure || c.Zone == z) {
+				if draft, err := s.svc.ProposalDraftFor(ctx, c, it, "", ""); err == nil {
+					proposalDraftsByDec[it.DecisionID] = draft
 				}
 			}
 		}
@@ -739,6 +711,43 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	currSnap := webInboxSnapshot(currentInbox)
+	proposalOverride := req.ProposalOverride
+	if proposalOverride == nil {
+		proposalOverride = (&app.CaseProposalOverride{
+			Goal:         req.Goal,
+			Details:      req.Details,
+			AssignedSeat: req.AssignedSeat,
+			MaxMinutes:   req.MaxMinutes,
+			WorkspaceID:  req.WorkspaceID,
+			TargetBranch: req.TargetBranch,
+		}).Normalized()
+	} else {
+		proposalOverride = proposalOverride.Normalized()
+	}
+
+	approving := req.Option == "approve_defect" || req.Option == "admit_case"
+	if approving {
+		if req.SeatID != "" || req.SessionID != "" || req.Directive != "" {
+			proposalDenied(w)
+			return
+		}
+		if c, err := s.svc.LoadCase(r.Context(), req.CaseID); err == nil {
+			if prior, ok := c.Decisions[req.DecisionID]; ok && prior.Resolved && (prior.Defect != nil || prior.Kind == caseflow.KindCasePropose) {
+				if !s.workspaceDecisionAllowed(r, prior) {
+					proposalDenied(w)
+					return
+				}
+				if err := s.svc.CheckProposalRetry(r.Context(), c.ID, prior.DecisionID, req.Option, proposalOverride); err != nil {
+					if !proposalError(w, err) {
+						proposalDenied(w)
+					}
+					return
+				}
+				writeNoStoreJSON(w, 200, map[string]any{"resolved": true, "decision_id": prior.DecisionID, "next_snapshot_token": currSnap, "snapshot_token": currSnap})
+				return
+			}
+		}
+	}
 	if req.SnapshotToken != currSnap {
 		writeNoStoreJSON(w, http.StatusConflict, map[string]any{
 			"error":          "inbox queue shifted since snapshot; refresh before resolving",
@@ -757,25 +766,16 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "decision is no longer in the inbox")
 		return
 	}
-	proposalOverride := req.ProposalOverride
-	if proposalOverride == nil {
-		proposalOverride = (&app.CaseProposalOverride{
-			Goal:         req.Goal,
-			Details:      req.Details,
-			AssignedSeat: req.AssignedSeat,
-			MaxMinutes:   req.MaxMinutes,
-			WorkspaceID:  req.WorkspaceID,
-			TargetBranch: req.TargetBranch,
-		}).Normalized()
-	} else {
-		proposalOverride = proposalOverride.Normalized()
-	}
 	if wsHeader := strings.TrimSpace(r.Header.Get("X-Nerv-Workspace")); wsHeader != "" {
 		optAllowed := slices.ContainsFunc(card.Options, func(o caseflow.DecisionOption) bool { return o.OptionID == req.Option }) ||
 			slices.Contains(card.SystemActions, req.Option) ||
 			(req.Option == "answer_text" && card.NativeQuestion != nil)
 		wsOverrideBlocked := proposalOverride != nil && proposalOverride.WorkspaceID != "" && proposalOverride.WorkspaceID != wsHeader
 		if !s.workspaceDecisionAllowed(r, *card) || req.Directive != "" || req.SeatID != "" || req.SessionID != "" || !optAllowed || wsOverrideBlocked {
+			if approving {
+				proposalDenied(w)
+				return
+			}
 			writeJSONError(w, 403, "decision unavailable")
 			return
 		}
@@ -833,8 +833,19 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		err = s.svc.ResolveDecisionVerifiedWithOverride(r.Context(), req.CaseID, req.DecisionID, req.Option, req.EvidenceToken, s.webActorID(r), proposalOverride)
 	}
 	if err != nil {
+		if proposalError(w, err) {
+			return
+		}
 		if errors.Is(err, app.ErrIssueAlreadyAssigned) {
 			writeJSONError(w, http.StatusConflict, err.Error())
+			return
+		}
+		if approving {
+			if errors.Is(err, port.ErrLedgerSeqConflict) {
+				writeNoStoreJSON(w, 409, map[string]any{"code": "proposal_target_changed", "error": "reload proposal"})
+				return
+			}
+			proposalError(w, &app.ProposalError{Code: "proposal_invalid", Message: err.Error(), Field: "proposal_override"})
 			return
 		}
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -872,6 +883,21 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		}
 		if resp["repair_accepted"] != true {
 			resp["action_error"] = "담당자 변경 후 실행 요청을 접수하지 못했습니다. 진행 중인 실행과 보류 상태를 확인하고 기존 케이스에서 재개하세요."
+		}
+	} else if shouldDispatch && card.IsDefectRecheck(req.Option) {
+		c, events, err := s.svc.LoadCaseWithEvents(r.Context(), req.CaseID)
+		if err != nil || c == nil || !s.svc.HasInvestigationEngine() || s.bgCtx == nil || s.bgCtx.Err() != nil {
+			resp["action_error"] = "재검증 실행 환경 또는 케이스를 확인할 수 없습니다"
+		} else if seq, reason := s.svc.DefectRecheckDispatch(r.Context(), c, events, req.DecisionID); reason != "" {
+			resp["action_error"] = reason
+		} else if s.svc.DependencyRemaining(r.Context(), c) > 0 {
+			resp["dependency_wait"] = true
+		} else {
+			id, queued, _, ok := s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: c.AssignedSeat, SessionID: c.AssignedSession, Dispatch: app.CaseDispatch{Source: "dependencies", DependencySeq: seq}})
+			resp["auto_investigating"], resp["queued"], resp["request_id"] = ok, queued, id
+			if !ok {
+				resp["action_error"] = "재검증 실행 또는 대기열 등록을 확인하지 못했습니다. 기존 실행과 대기열을 확인하세요."
+			}
 		}
 	} else if shouldDispatch {
 		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {

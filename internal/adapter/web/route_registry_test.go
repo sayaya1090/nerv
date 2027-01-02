@@ -133,6 +133,7 @@ func TestRouteSpecDeclarativeWorkspacePolicy(t *testing.T) {
 	}{
 		{"GET /api/menus", WorkspaceRoleViewer, ZoneScopeZoneParam, true},
 		{"GET /api/inbox", WorkspaceRoleViewer, ZoneScopeZoneParam, true},
+		{"GET /api/inbox/proposal-defaults", WorkspaceRoleAdmin, ZoneScopeZoneParam, true},
 		{"GET /api/workspace/config", WorkspaceRoleAdmin, ZoneScopeSecureOnly, true},
 		{"PUT /api/workspaces", WorkspaceRoleAdmin, ZoneScopeSecureOnly, true},
 		{"POST /api/workspace/sync-issues", WorkspaceRoleOperator, ZoneScopeZoneParam, true},

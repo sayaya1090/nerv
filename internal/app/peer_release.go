@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -41,6 +42,20 @@ func (s *Service) worktreeRelease(ctx context.Context, c *caseflow.Case, repo st
 		inherited, err := s.caseRelease(ctx, parent)
 		if err != nil {
 			return delivery.Release{}, err
+		}
+		if target := parent.VerificationTarget; target != nil && repo != "" {
+			releases, e := s.ListReleases(ctx, parent.Zone)
+			if e != nil {
+				return delivery.Release{}, e
+			}
+			current, ok := releases[target.ReleaseID]
+			if !ok || current.Zone != parent.Zone || current.WorkspaceID != parent.WorkspaceID || !current.State.CanDeploy() ||
+				!slices.ContainsFunc(current.TestSchedule, func(m delivery.TestMilestone) bool {
+					return checkVerificationBinding(current, m, parent.ID, target) == nil
+				}) {
+				return delivery.Release{}, ErrVerificationMilestoneScopeDenied
+			}
+			inherited = current
 		}
 		if id, _, _, repair := ParseReleaseFailureExternalRef(parent.ExternalRef); repair && (inherited.ReleaseID != id || inherited.EffectiveReleaseBranch() == "") {
 			return delivery.Release{}, fmt.Errorf("릴리즈 수정 케이스 %s: %s 대상 브랜치 연결을 확인한 뒤 재할당하세요", parent.ID, id)

@@ -21,6 +21,11 @@ type retryUpdate struct {
 	Pending        *verificationSave    `json:"pending,omitempty"`
 }
 
+func holdAnswer(answer string) bool {
+	answer = strings.TrimRight(strings.TrimSpace(answer), ".! ")
+	return strings.HasSuffix(answer, "보류") || strings.HasSuffix(answer, "보류합니다") || strings.EqualFold(answer, "hold") || strings.EqualFold(answer, "defer")
+}
+
 // Decisions are ordered by ledger sequence, not by map iteration or model output.
 // Native questions use opaque answer_N IDs, so inspect only the selected answer.
 func operatorHold(c *caseflow.Case, events []ledger.Event) string {
@@ -66,6 +71,12 @@ func operatorHold(c *caseflow.Case, events []ledger.Event) string {
 			if !strings.HasPrefix(p.Action, "answer_") {
 				continue
 			}
+			if p.ExecutionAction == "hold" {
+				return "결재 보류"
+			}
+			if p.ExecutionAction == "continue" {
+				return ""
+			}
 			answer := p.CorrectionNote
 			for _, o := range d.Options {
 				if o.OptionID == p.Action && p.Action != "answer_text" {
@@ -73,8 +84,7 @@ func operatorHold(c *caseflow.Case, events []ledger.Event) string {
 					break
 				}
 			}
-			answer = strings.TrimRight(strings.TrimSpace(answer), ".! ")
-			if strings.HasSuffix(answer, "보류") || strings.HasSuffix(answer, "보류합니다") || strings.EqualFold(answer, "hold") || strings.EqualFold(answer, "defer") {
+			if holdAnswer(answer) {
 				return answer
 			}
 			// Answering a previously deferred question explicitly resolves that hold.

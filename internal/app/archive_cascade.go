@@ -443,14 +443,14 @@ func (s *Service) cascadeArchiveForRelease(ctx context.Context, rel delivery.Rel
 		if rel.Zone == zone.Open && c.Zone != zone.Open {
 			return fmt.Errorf("case %s is outside release zone", cid)
 		}
-		if err := s.validateCaseArchive(c, archived); err != nil {
+		if err := s.validateCaseArchive(ctx, c, archived); err != nil {
 			return fmt.Errorf("case %s: %w", cid, err)
 		}
 	}
 	for index, cid := range ids {
 		c, err := s.LoadCase(ctx, cid)
 		if err == nil && c != nil {
-			err = s.validateCaseArchive(c, archived)
+			err = s.validateCaseArchive(ctx, c, archived)
 			if err == nil {
 				_, err = s.persistCaseArchive(c, archived)
 				if err == nil {

@@ -13,6 +13,14 @@ import (
 	"github.com/sayaya1090/nerv/internal/core/ledger"
 )
 
+// Legacy journal entries and non-repository observations may have no HEAD.
+// Never infer an observed revision from the requested candidate.
+func (p PeerWork) verificationInputMismatch(candidate string) bool {
+	return p.CandidateSHA != "" && p.CandidateSHA != candidate ||
+		p.Revision != "" && p.Revision != candidate ||
+		p.Node == "" && p.Repo != "" && p.Status != "queued" && p.Revision == ""
+}
+
 // Plan the entire group before reserving a resume. Never dispatch a subset
 // while another child still owns the turn or a ledger read is incomplete.
 type verificationPeers struct {
@@ -81,7 +89,7 @@ func (s *Service) verificationPeers(ctx context.Context, c *caseflow.Case, event
 			output = last
 		}
 		unsafe := []string{}
-		if c.VerificationTarget.CandidateSHA != r.Deployment.CandidateSHA || p.Revision != "" && p.Revision != r.Deployment.CandidateSHA {
+		if c.VerificationTarget.CandidateSHA != r.Deployment.CandidateSHA || p.verificationInputMismatch(r.Deployment.CandidateSHA) {
 			unsafe = append(unsafe, "후보 SHA 불일치")
 		}
 		if p.Publication != nil || p.SHA != "" || p.Kind != "verify" && p.Kind != "consult" {
