@@ -335,7 +335,7 @@ func TestReleaseAssignmentCAS(t *testing.T) {
 	const id = "CASE-CAS"
 	assignmentCase(t, s, id, "")
 	c, evs, _ := s.LoadCaseWithEvents(ctx, id)
-	a := assignmentChange{c, evs[len(evs)-1].Seq, "REL-A", true}
+	a := assignmentChange{c, evs[len(evs)-1].Seq, "REL-A", true, nil}
 	retryReleaseEvent(t, s, assignmentRelease("REL-A", "v1.0.1", id))
 	if err := s.writeAssignment(ctx, 0, a); !errors.Is(err, port.ErrLedgerSeqConflict) {
 		t.Fatal(err)

@@ -126,9 +126,9 @@ test('CASE-NERV-583: defaults to earliest active release and enables auto-merge 
   assert.match(createSrc, /appendSelectOption\(targetReleaseSelect, rid, label, rid\.equals\(firstActiveReleaseId\)\);/);
   assert.match(createSrc, /BehaviorSubject<Boolean> autoMerge\$ = BehaviorSubject\.behavior\(!firstActiveReleaseId\.isEmpty\(\)\);/);
 
-  // 3. InboxDecisionCard / InboxProposalEditor defaults to first active release + auto-merge ON and submits defaults on approve
-  assert.match(inboxSrc, /base\.defaultRelease = !base\.origRelease\.trim\(\)\.isEmpty\(\)\s*\?\s*base\.origRelease\.trim\(\)\s*:\s*firstActiveRelId;/s);
-  assert.match(inboxSrc, /base\.defaultAutoMerge = !base\.defaultRelease\.isEmpty\(\)\s*&&\s*\(base\.origRelease\.trim\(\)\.isEmpty\(\) \|\| base\.origAutoMerge\);/s);
+  // 3. InboxDecisionCard / InboxProposalEditor uses server proposal_drafts defaults (or firstActiveRelId fallback) + auto-merge ON and submits defaults on approve
+  assert.match(inboxSrc, /base\.defaultRelease = !base\.origRelease(?:\.trim\(\))?\.isEmpty\(\)\s*\?\s*base\.origRelease(?:\.trim\(\))?\s*:\s*firstActiveRelId;/s);
+  assert.match(inboxSrc, /base\.defaultAutoMerge = !base\.defaultRelease\.isEmpty\(\)\s*&&\s*\(base\.origRelease(?:\.trim\(\))?\.isEmpty\(\) \|\| base\.origAutoMerge\);/s);
   assert.match(inboxSrc, /String rel = \(host\.draftProposalReleases\.containsKey\(cardKey\)\s*\?\s*host\.draftProposalReleases\.get\(cardKey\)\s*:\s*base\.defaultRelease\)\.trim\(\);/s);
 });
 

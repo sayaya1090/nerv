@@ -483,13 +483,14 @@
       const body = await res.json().catch(() => ({}));
       const err = new Error(body.error || t("shell.error.server","서버 응답 오류 ({status})",{status:res.status}));
       err.status = res.status;
+      err.body = body;
       if (res.status === 429) err.retryAfter = Number(res.headers?.get?.("Retry-After")) || 0;
       err.reason_code = body.reason_code || "";
-      if (body.code === "release_issue_unlinked" || body.code === "release_issue_unavailable") {
+      if (typeof body.code === "string" && body.code) {
         err.code = body.code;
-        if (body.code === "release_issue_unlinked" && Array.isArray(body.issue_ids)) {
-          err.issue_ids = body.issue_ids.filter(id => typeof id === "string");
-        }
+      }
+      if (body.code === "release_issue_unlinked" && Array.isArray(body.issue_ids)) {
+        err.issue_ids = body.issue_ids.filter(id => typeof id === "string");
       }
       err.confirm = body.confirm;
       err.workflow = body.workflow;

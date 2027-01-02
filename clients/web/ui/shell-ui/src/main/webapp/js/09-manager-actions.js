@@ -122,7 +122,31 @@
       if (current === epoch) submitting = false;
     }
   }
+  async function loadProposalDefaults(decisionId, workspaceIdParam, projectIdParam, caseIdParam, onDone) {
+    const current = epoch;
+    const params = new URLSearchParams();
+    if (zone) params.set("zone", zone);
+    if (String(decisionId || "").trim()) params.set("decision_id", String(decisionId).trim());
+    if (String(workspaceIdParam || "").trim()) params.set("workspace_id", String(workspaceIdParam).trim());
+    if (String(projectIdParam || "").trim()) params.set("project_id", String(projectIdParam).trim());
+    if (String(caseIdParam || "").trim()) params.set("case_id", String(caseIdParam).trim());
+    try {
+      const data = await request("/api/inbox/proposal-defaults?" + params.toString(), { skipEtag: true });
+      if (current === epoch && typeof onDone === "function") onDone(JSON.stringify(data || {}));
+    } catch (err) {
+      if (current === epoch && typeof onDone === "function") {
+        onDone(JSON.stringify({
+          error: err?.message || String(err),
+          code: err?.code || "",
+          status: err?.status || 0
+        }));
+      }
+    }
+  }
   async function resolveCaseProposal(caseId,decisionId,option,snapshot,overrideJson) {
+    return resolveCaseProposalWithResult(caseId,decisionId,option,snapshot,overrideJson,null);
+  }
+  async function resolveCaseProposalWithResult(caseId,decisionId,option,snapshot,overrideJson,onDone) {
     let parsedOverride;
     if (overrideJson && typeof overrideJson === "string") {
       try {
@@ -132,7 +156,83 @@
     } else if (overrideJson && typeof overrideJson === "object" && Object.keys(overrideJson).length > 0) {
       parsedOverride = overrideJson;
     }
-    return resolveDirective(caseId,decisionId,option,snapshot,"","","","",parsedOverride);
+    if (typeof onDone !== "function") {
+      return resolveDirective(caseId,decisionId,option,snapshot,"","","","",parsedOverride);
+    }
+    if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") {
+      onDone(JSON.stringify({ ok: false, code: "busy_or_forbidden", error: t("shell.error.busyOrForbidden", "현재 요청을 처리 중이거나 승인 권한이 없습니다.") }));
+      return;
+    }
+    const current = epoch, opt = String(option || "");
+    submitting = true;
+    try {
+      if (!String(snapshot || "").trim()) {
+        invalidateInboxRead();
+        await refresh({skipDock: true});
+        const msg = inboxConflictNotice(opt);
+        if (current === epoch) {
+          showNotice(msg, true, true);
+          onDone(JSON.stringify({ ok: false, status: 409, code: "snapshot_required", error: msg }));
+        }
+        return;
+      }
+      const res = await request("/api/decisions/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        preserveDirty: true,
+        body: JSON.stringify({
+          case_id: caseId,
+          decision_id: decisionId,
+          option: opt,
+          proposal_override: parsedOverride || undefined,
+          snapshot_token: snapshot
+        })
+      });
+      if (current === epoch) {
+        invalidateInboxRead();
+        await refresh({skipDock: true});
+        if (current === epoch) {
+          const createdCaseId = String(res?.created_case_id || res?.target_case_id || "").trim();
+          if (createdCaseId) {
+            showToast(t("shell.done.proposal_approved_case", "제안을 승인해 케이스({id})에 반영했습니다.", {id: createdCaseId}), {
+              level: "success",
+              timeout: 7000,
+              action: t("shell.open_case", "케이스 열기"),
+              onAction: () => go("/cases/" + encodeURIComponent(createdCaseId))
+            });
+          } else {
+            showToast(t("shell.done.proposal_approved", "제안을 승인했습니다."), { level: "success" });
+          }
+          onDone(JSON.stringify({ ok: true, ...(res || {}) }));
+        }
+      }
+    } catch (err) {
+      if (current === epoch) {
+        const body = err?.body && typeof err.body === "object" ? err.body : {};
+        const code = String(err?.code || body.code || "");
+        const status = Number(err?.status || 0);
+        if (code === "proposal_already_resolved" || (status === 409 && !code)) {
+          invalidateInboxRead();
+          await refresh({skipDock: true});
+        }
+        if (current === epoch) {
+          onDone(JSON.stringify({
+            ok: false,
+            status,
+            code,
+            error: String(body.error || err?.message || t("shell.error.server", "서버 응답 오류 ({status})", {status})),
+            field: String(body.field || ""),
+            diffs: Array.isArray(body.diffs) ? body.diffs : [],
+            current_snapshot: String(body.current_snapshot || ""),
+            current_case: body.current_case || null,
+            target_candidates: Array.isArray(body.target_candidates) ? body.target_candidates : [],
+            snapshot_token: String(body.snapshot_token || err?.snapshot_token || "")
+          }));
+        }
+      }
+    } finally {
+      if (current === epoch) submitting = false;
+    }
   }
   async function resolveDirective(caseId,decisionId,option,snapshot,answer,seatId,sessionId,directive,proposalOverride) {
     if (submitting || pending || (!manager && workspaceRole !== "admin") || zone!=="secure") return;
