@@ -165,7 +165,7 @@ h1, #heading, md-outlined-card h2, .empty h2 {
 /* 로그인 식별 패널 — 신극장판 NERV 반쪽 잎사귀 엠블럼 & 전술 조준선 애니메이션 */
 .identity { background: var(--nerv-black) var(--nerv-hex); color: var(--nerv-orange); border: 1px solid var(--nerv-orange); border-right: 0; }
 .identity::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 10px; background: var(--nerv-hazard); background-size: 28.28px 28.28px; animation: nerv-hazard-scroll 2.8s linear infinite; }
-.mesh { background-image: linear-gradient(rgba(255,122,26,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,122,26,.07) 1px, transparent 1px); }
+.mesh { background-image: linear-gradient(var(--nerv-mesh-line) 1px, transparent 1px), linear-gradient(90deg, var(--nerv-mesh-line) 1px, transparent 1px); }
 @keyframes nerv-reticle-spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
@@ -175,8 +175,8 @@ h1, #heading, md-outlined-card h2, .empty h2 {
   to { transform: rotate(0deg); }
 }
 @keyframes nerv-emblem-pulse {
-  0%, 100% { filter: drop-shadow(0 0 12px rgba(240, 20, 30, 0.36)); }
-  50% { filter: drop-shadow(0 0 26px rgba(255, 36, 48, 0.72)) drop-shadow(0 0 8px rgba(255, 122, 26, 0.4)); }
+  0%, 100% { filter: drop-shadow(0 0 12px var(--nerv-emblem-glow-soft)); }
+  50% { filter: drop-shadow(0 0 26px var(--nerv-emblem-glow-strong)) drop-shadow(0 0 8px var(--nerv-emblem-glow-accent)); }
 }
 @keyframes nerv-axis-sweep {
   from { stroke-dashoffset: 234; opacity: 0.9; }
@@ -188,15 +188,11 @@ h1, #heading, md-outlined-card h2, .empty h2 {
 }
 .nerv-emblem .reticle-outer { transform-origin: 288px 242px; animation: nerv-reticle-spin 26s linear infinite; }
 .nerv-emblem .reticle-inner { transform-origin: 288px 242px; animation: nerv-reticle-spin-rev 17s linear infinite; }
-.nerv-emblem .emblem-core { fill: #f0141e; animation: nerv-emblem-pulse 3.4s ease-in-out infinite; }
+.nerv-emblem .emblem-core { fill: var(--nerv-emblem-core); animation: nerv-emblem-pulse 3.4s ease-in-out infinite; }
 .nerv-emblem .emblem-leaf { transform-origin: 310px 230px; animation: nerv-glyph-reveal 460ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .nerv-emblem .emblem-n { transform-origin: 126px 230px; animation: nerv-glyph-reveal 420ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .nerv-emblem .emblem-r { transform-origin: 273px 360px; animation: nerv-glyph-reveal 420ms 210ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .nerv-emblem .emblem-axis { stroke: var(--nerv-amber); animation: nerv-axis-sweep 2.6s linear infinite; }
-:root[color-theme="light"] .nerv-emblem .emblem-core { fill: #c8102e; }
-@media (prefers-color-scheme: light) {
-  :root:not([color-theme]) .nerv-emblem .emblem-core { fill: #c8102e; }
-}
 .login-options { background: var(--md-sys-color-surface-container-low); border: 1px solid var(--nerv-orange); }
 .entry { animation: nerv-boot-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 
@@ -769,7 +765,7 @@ nav md-list-item:hover .nav-icon {
   border-radius: var(--md-sys-shape-corner-small, 4px);
   background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--md-sys-color-shadow, #000) 24%, transparent);
+  box-shadow: var(--nerv-elev-3);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1102,19 +1098,19 @@ md-chip-set:not(:last-child),
   color: var(--md-sys-color-on-surface-variant);
 }
 .agent-quota-badge[data-tone="active"] {
-  border-color: color-mix(in srgb, var(--nerv-ok, #16a34a) 45%, transparent);
-  background: color-mix(in srgb, var(--nerv-ok, #16a34a) 12%, transparent);
-  color: var(--nerv-ok, #15803d);
+  border-color: var(--nerv-status-success-border);
+  background: var(--nerv-status-success-bg);
+  color: var(--nerv-status-success-fg);
 }
 .agent-quota-badge[data-tone="warn"] {
-  border-color: color-mix(in srgb, var(--nerv-warn, #d97706) 45%, transparent);
-  background: color-mix(in srgb, var(--nerv-warn, #d97706) 13%, transparent);
-  color: var(--nerv-warn, #b45309);
+  border-color: var(--nerv-status-warn-border);
+  background: var(--nerv-status-warn-bg);
+  color: var(--nerv-status-warn-fg);
 }
 .agent-quota-badge[data-tone="error"] {
-  border-color: color-mix(in srgb, var(--md-sys-color-error, #dc2626) 45%, transparent);
-  background: color-mix(in srgb, var(--md-sys-color-error, #dc2626) 12%, transparent);
-  color: var(--md-sys-color-error, #b91c1c);
+  border-color: var(--nerv-status-error-border);
+  background: var(--nerv-status-error-bg);
+  color: var(--nerv-status-error-fg);
 }
 .agent-quota-refresh-btn {
   display: inline-flex;
@@ -1179,21 +1175,21 @@ md-chip-set:not(:last-child),
   font-weight: 600;
   padding: 1px 5px;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--nerv-warn, #d97706) 14%, transparent);
-  color: var(--nerv-warn, #b45309);
+  background: var(--nerv-status-warn-bg);
+  color: var(--nerv-status-warn-fg);
 }
 .agent-quota-bottleneck-tag[data-tone="error"] {
-  background: color-mix(in srgb, var(--md-sys-color-error, #dc2626) 14%, transparent);
-  color: var(--md-sys-color-error, #b91c1c);
+  background: var(--nerv-status-error-bg);
+  color: var(--nerv-status-error-fg);
 }
 .agent-quota-pct {
   font-size: var(--md-sys-typescale-body-medium-size);
   font-weight: var(--md-sys-typescale-title-small-weight);
   font-variant-numeric: tabular-nums;
 }
-.agent-quota-pct[data-tone="active"] { color: var(--nerv-ok, #15803d); }
-.agent-quota-pct[data-tone="warn"] { color: var(--nerv-warn, #b45309); }
-.agent-quota-pct[data-tone="error"] { color: var(--md-sys-color-error, #b91c1c); }
+.agent-quota-pct[data-tone="active"] { color: var(--nerv-status-success-fg); }
+.agent-quota-pct[data-tone="warn"] { color: var(--nerv-status-warn-fg); }
+.agent-quota-pct[data-tone="error"] { color: var(--nerv-status-error-fg); }
 .agent-quota-bar {
   height: 6px;
   border-radius: 999px;
@@ -1204,11 +1200,11 @@ md-chip-set:not(:last-child),
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: var(--nerv-ok, #16a34a);
+  background: var(--nerv-status-success-accent);
   transition: width 180ms ease;
 }
-.agent-quota-bar-fill[data-tone="warn"] { background: var(--nerv-warn, #d97706); }
-.agent-quota-bar-fill[data-tone="error"] { background: var(--md-sys-color-error, #dc2626); }
+.agent-quota-bar-fill[data-tone="warn"] { background: var(--nerv-status-warn-accent); }
+.agent-quota-bar-fill[data-tone="error"] { background: var(--nerv-status-error-accent); }
 .agent-quota-reset {
   display: flex;
   align-items: center;
@@ -1248,9 +1244,9 @@ md-chip-set:not(:last-child),
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
-.agent-quota-win-pct[data-tone="active"] { color: var(--nerv-ok, #15803d); }
-.agent-quota-win-pct[data-tone="warn"] { color: var(--nerv-warn, #b45309); }
-.agent-quota-win-pct[data-tone="error"] { color: var(--md-sys-color-error, #b91c1c); }
+.agent-quota-win-pct[data-tone="active"] { color: var(--nerv-status-success-fg); }
+.agent-quota-win-pct[data-tone="warn"] { color: var(--nerv-status-warn-fg); }
+.agent-quota-win-pct[data-tone="error"] { color: var(--nerv-status-error-fg); }
 .agent-quota-win-reset {
   font-variant-numeric: tabular-nums;
   font-size: var(--md-sys-typescale-label-small-size);
@@ -1265,8 +1261,8 @@ md-chip-set:not(:last-child),
   color: var(--md-sys-color-on-surface-variant);
   overflow-wrap: anywhere;
 }
-.agent-quota-feedback[data-tone="warn"] { color: var(--nerv-warn, #b45309); }
-.agent-quota-feedback[data-tone="error"] { color: var(--md-sys-color-error, #b91c1c); }
+.agent-quota-feedback[data-tone="warn"] { color: var(--nerv-status-warn-fg); }
+.agent-quota-feedback[data-tone="error"] { color: var(--nerv-status-error-fg); }
 .agent-quota-detail-section + .agent-quota-detail-section {
   margin-top: 0.65rem;
   padding-top: 0.55rem;
@@ -1292,7 +1288,7 @@ md-chip-set:not(:last-child),
   background: var(--md-sys-color-surface);
 }
 .agent-quota-detail-win[data-bottleneck="true"] {
-  border-color: color-mix(in srgb, var(--nerv-warn, #d97706) 50%, transparent);
+  border-color: var(--nerv-status-warn-border);
 }
 .agent-quota-detail-win-title {
   font-size: var(--md-sys-typescale-body-small-size);
@@ -1332,7 +1328,7 @@ md-chip-set:not(:last-child),
 }
 .inbox-inline-pr-item {
   font-size: var(--md-sys-typescale-body-small-size);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--nerv-font-mono);
 }
 
 .case-primary-cta-bar {
@@ -1344,8 +1340,8 @@ md-chip-set:not(:last-child),
   margin: 0.75rem 0;
   padding: 0.7rem 0.95rem;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary, #6750a4) 30%, transparent);
-  background: color-mix(in srgb, var(--md-sys-color-primary, #6750a4) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 8%, transparent);
 }
 .case-cta-actions {
   display: flex;

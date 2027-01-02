@@ -84,8 +84,8 @@
 .issue-triage-excerpt.is-clamped {
   max-height: calc(1.48em * 7 + 8px);
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, #000 82%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, var(--md-sys-color-scrim) 82%, transparent 100%);
+  mask-image: linear-gradient(180deg, var(--md-sys-color-scrim) 82%, transparent 100%);
 }
 .issue-triage-excerpt-toggle {
   appearance: none;

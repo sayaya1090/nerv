@@ -3366,7 +3366,7 @@
         th.setAttribute("scope", "col");
         th.style.textAlign = "left";
         th.style.padding = "8px 10px";
-        th.style.borderBottom = "1px solid var(--border, currentColor)";
+        th.style.borderBottom = "1px solid var(--md-sys-color-outline-variant)";
         headRow.append(th);
       }
       thead.append(headRow);
@@ -3377,7 +3377,7 @@
         for (const col of cols) {
           const td = createEl(doc, "td", "", row && typeof row === "object" ? (row[col.key] ?? "") : "");
           td.style.padding = "8px 10px";
-          td.style.borderBottom = "1px solid var(--border, rgba(128,128,128,0.2))";
+          td.style.borderBottom = "1px solid var(--md-sys-color-outline-variant)";
           tr.append(td);
         }
         tbody.append(tr);
@@ -3420,13 +3420,21 @@
         track.style.width = "100%";
         track.style.height = "8px";
         track.style.borderRadius = "4px";
-        track.style.background = "var(--surface-2, rgba(128,128,128,0.2))";
+        track.style.background = "var(--md-sys-color-surface-container-highest)";
         track.style.overflow = "hidden";
         const fill = createEl(doc, "div", "");
         fill.setAttribute("data-host-ui-bar-pct", String(pct));
         fill.style.width = pct + "%";
         fill.style.height = "100%";
-        fill.style.background = tone === "error" ? "var(--danger, #e5484d)" : (tone === "warn" ? "var(--warn, #f5a623)" : "var(--accent, #ff6b00)");
+        fill.style.background = tone === "error"
+          ? "var(--nerv-status-error-accent)"
+          : (tone === "warn"
+            ? "var(--nerv-status-warn-accent)"
+            : (tone === "done"
+              ? "var(--nerv-status-success-accent)"
+              : (tone === "neutral"
+                ? "var(--nerv-status-neutral-accent)"
+                : "var(--nerv-status-info-accent)")));
         track.append(fill);
         row.append(meta, track);
         list.append(row);
@@ -27411,7 +27419,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       banner = document.createElement("div");
       banner.id = "dock-other-ws-banner";
       banner.className = "dock-other-ws-banner";
-      banner.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--border-subtle,rgba(128,128,128,.2));font-size:12px;background:var(--surface-2,rgba(128,128,128,.08));";
+      banner.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--md-sys-color-outline-variant);font-size:12px;background:var(--md-sys-color-surface-container);";
       drawer.insertBefore(banner, list);
     }
     banner.replaceChildren();
@@ -27423,7 +27431,7 @@ Return JSON with title and milestones, a nonempty array of objects with descript
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn-chip";
-      btn.style.cssText = "cursor:pointer;padding:2px 8px;border-radius:999px;border:1px solid var(--accent,#3b82f6);background:transparent;color:inherit;font-size:12px;";
+      btn.style.cssText = "cursor:pointer;padding:2px 8px;border-radius:999px;border:1px solid var(--nerv-status-info-accent);background:transparent;color:inherit;font-size:12px;";
       const wsLabel = run.workspace_id || t("shell.allWorkspaces", "노드 전체");
       btn.textContent = `[${wsLabel}] ${run.seat_id} · ${run.case_id}`;
       btn.title = run.request_summary || run.case_id;

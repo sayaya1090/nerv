@@ -41,10 +41,10 @@ final class ReleasePlanBackmergeBanner {
         warnBox.id = "new-rel-backmerge-warning";
         warnBox.className = "rel-backmerge-warning form-span-full";
         warnBox.setAttribute("role", "alert");
-        warnBox.setAttribute("style", "padding:10px 12px;border:1px solid var(--md-sys-color-error, #ffb4ab);background:color-mix(in srgb, var(--md-sys-color-error, #ffb4ab) 10%, transparent);display:flex;flex-direction:column;gap:8px;");
+        warnBox.setAttribute("style", "padding:10px 12px;border:1px solid var(--nerv-status-error-border);background:var(--nerv-status-error-bg);display:flex;flex-direction:column;gap:8px;");
         HTMLElement warnTitle = add(warnBox, "strong",
                 Labels.t("releases.plan.backmergeWarnTitle", "직전 릴리즈 미병합 경고"));
-        warnTitle.setAttribute("style", "color:var(--md-sys-color-error, #ffb4ab);font-size:0.9rem;");
+        warnTitle.setAttribute("style", "color:var(--nerv-status-error-fg);font-size:0.9rem;");
         HTMLElement baseStatus = add(warnBox, "span",
                 Labels.t("releases.plan.currentBaseBranch", "현재 분기 기준 브랜치: {0}", selectedBaseBranch[0]));
         baseStatus.id = "new-rel-base-branch-status";

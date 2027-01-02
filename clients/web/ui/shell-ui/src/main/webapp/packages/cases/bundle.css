@@ -251,7 +251,7 @@
   background: var(--md-sys-color-surface-container-high);
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-medium, 12px);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
+  box-shadow: var(--nerv-elev-2);
 }
 .work-tools input[type=search], .work-tools select, .work-tools button, .work-tools a {
   box-sizing: border-box;
@@ -1458,11 +1458,11 @@ details[open] > .doc-reader-summary,
   border-radius: var(--md-sys-shape-corner-medium, 8px);
   background: var(--md-sys-color-surface-container-high, var(--md-sys-color-surface));
   color: var(--md-sys-color-on-surface);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--nerv-elev-4);
   overflow-y: auto;
 }
 :is(#user-dialog, #oidc-dialog)::backdrop {
-  background: rgba(0, 0, 0, 0.48);
+  background: var(--nerv-scrim-medium);
   backdrop-filter: blur(2px);
 }
 .nerv-dialog .dialog-head {
@@ -2434,8 +2434,8 @@ details.nerv-details-opening[open] > :not(summary) {
   color: var(--nerv-green, var(--md-sys-color-primary));
 }
 .case-sidebar-pill.is-warn {
-  background: color-mix(in srgb, var(--nerv-amber, #c68400) 16%, var(--md-sys-color-surface));
-  color: var(--nerv-amber, #c68400);
+  background: var(--nerv-status-warn-bg);
+  color: var(--nerv-status-warn-fg);
 }
 .case-sidebar-pill.is-error {
   background: color-mix(in srgb, var(--md-sys-color-error-container) 45%, var(--md-sys-color-surface));
@@ -2471,7 +2471,7 @@ details.nerv-details-opening[open] > :not(summary) {
   background: var(--md-sys-color-primary);
 }
 .case-budget-fill.is-warn {
-  background: var(--nerv-amber, #c68400);
+  background: var(--nerv-status-warn-accent);
 }
 .case-budget-fill.is-danger {
   background: var(--md-sys-color-error);
@@ -2518,9 +2518,9 @@ details.nerv-details-opening[open] > :not(summary) {
   gap: 10px;
   padding: 12px 14px;
   border-radius: var(--md-sys-shape-corner-small, 4px);
-  border: 1px solid color-mix(in srgb, var(--nerv-amber, #c68400) 70%, var(--md-sys-color-outline-variant));
-  border-inline-start: 3px solid var(--nerv-amber, #c68400);
-  background: color-mix(in srgb, var(--nerv-amber, #c68400) 8%, var(--md-sys-color-surface-container-low));
+  border: 1px solid var(--nerv-status-warn-border);
+  border-inline-start: 3px solid var(--nerv-status-warn-accent);
+  background: var(--nerv-status-warn-bg);
 }
 .case-inline-decision-head {
   display: flex;
@@ -3135,8 +3135,8 @@ details.nerv-details-opening[open] > :not(summary) {
 .issue-triage-excerpt.is-clamped {
   max-height: calc(1.48em * 7 + 8px);
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, #000 82%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, var(--md-sys-color-scrim) 82%, transparent 100%);
+  mask-image: linear-gradient(180deg, var(--md-sys-color-scrim) 82%, transparent 100%);
 }
 .issue-triage-excerpt-toggle {
   appearance: none;

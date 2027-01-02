@@ -383,13 +383,13 @@
   border-left: 4px solid var(--md-sys-color-primary);
 }
 .rel-pipe-gate-cta.tone-warn {
-  border-left-color: var(--nerv-warn, #d97706);
+  border-left-color: var(--nerv-status-warn-accent);
 }
 .rel-pipe-gate-cta.tone-active {
   border-left-color: var(--md-sys-color-primary);
 }
 .rel-pipe-gate-cta.tone-done {
-  border-left-color: var(--nerv-ok, #16a34a);
+  border-left-color: var(--nerv-status-success-accent);
 }
 .rel-pipe-gate-cta-info {
   display: flex;

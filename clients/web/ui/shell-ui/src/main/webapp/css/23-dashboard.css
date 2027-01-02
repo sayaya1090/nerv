@@ -1,26 +1,18 @@
 @layer components {
 .dash {
---dash-info-bg:#eef5fc;--dash-info-fg:#0b4f8a;--dash-info-label:#2c4c6b;--dash-info-border:#bfd8f2;--dash-info-accent:#1565c0;
---dash-warn-bg:#f9f6f0;--dash-warn-fg:#8a4b08;--dash-warn-label:#5c4628;--dash-warn-border:#e3d3b8;--dash-warn-accent:#a15c07;
---dash-error-bg:#faf2f2;--dash-error-fg:#9e2424;--dash-error-label:#633535;--dash-error-border:#e6c7c7;--dash-error-accent:#b83232;
---dash-success-bg:#f1f7f3;--dash-success-fg:#175c35;--dash-success-label:#2f5940;--dash-success-border:#bfd9c9;--dash-success-accent:#1d7a46;
---dash-neutral-bg:var(--md-sys-color-surface-container-low,#f4f6f5);--dash-neutral-fg:var(--md-sys-color-on-surface,#171d1a);--dash-neutral-label:var(--md-sys-color-on-surface-variant,#3f4944);--dash-neutral-border:var(--md-sys-color-outline-variant,#bfc9c3);--dash-neutral-accent:var(--md-sys-color-outline,#6f7975);
+--dash-info-bg:var(--nerv-status-info-bg);--dash-info-fg:var(--nerv-status-info-fg);--dash-info-label:var(--nerv-status-info-label);--dash-info-border:var(--nerv-status-info-border);--dash-info-accent:var(--nerv-status-info-accent);
+--dash-warn-bg:var(--nerv-status-warn-bg);--dash-warn-fg:var(--nerv-status-warn-fg);--dash-warn-label:var(--nerv-status-warn-label);--dash-warn-border:var(--nerv-status-warn-border);--dash-warn-accent:var(--nerv-status-warn-accent);
+--dash-error-bg:var(--nerv-status-error-bg);--dash-error-fg:var(--nerv-status-error-fg);--dash-error-label:var(--nerv-status-error-label);--dash-error-border:var(--nerv-status-error-border);--dash-error-accent:var(--nerv-status-error-accent);
+--dash-success-bg:var(--nerv-status-success-bg);--dash-success-fg:var(--nerv-status-success-fg);--dash-success-label:var(--nerv-status-success-label);--dash-success-border:var(--nerv-status-success-border);--dash-success-accent:var(--nerv-status-success-accent);
+--dash-neutral-bg:var(--nerv-status-neutral-bg);--dash-neutral-fg:var(--nerv-status-neutral-fg);--dash-neutral-label:var(--nerv-status-neutral-label);--dash-neutral-border:var(--nerv-status-neutral-border);--dash-neutral-accent:var(--nerv-status-neutral-accent);
 display:flex;flex-direction:column;gap:12px;width:100%;min-width:0;grid-column:1/-1;overflow-wrap:anywhere;padding-bottom:72px;
 }
 :root[color-theme="dark"] .dash {
---dash-info-bg:#152230;--dash-info-fg:#90caf9;--dash-info-label:#b6cde0;--dash-info-border:#294661;--dash-info-accent:#64b5f6;
---dash-warn-bg:#231f18;--dash-warn-fg:#f2c97d;--dash-warn-label:#d6c4a8;--dash-warn-border:#473b27;--dash-warn-accent:#dfa34e;
---dash-error-bg:#261a1b;--dash-error-fg:#ffb4ab;--dash-error-label:#dfc0be;--dash-error-border:#4e2f31;--dash-error-accent:#e58580;
---dash-success-bg:#16241c;--dash-success-fg:#8ee3a8;--dash-success-label:#b4d6be;--dash-success-border:#284634;--dash-success-accent:#52c77b;
---dash-neutral-bg:var(--md-sys-color-surface-container,#1b211e);--dash-neutral-fg:var(--md-sys-color-on-surface,#dee4df);--dash-neutral-label:var(--md-sys-color-on-surface-variant,#bfc9c3);--dash-neutral-border:var(--md-sys-color-outline-variant,#3f4944);--dash-neutral-accent:var(--md-sys-color-outline,#89938e);
+--dash-neutral-bg:var(--nerv-status-neutral-bg);
 }
 @media (prefers-color-scheme: dark) {
 :root:not([color-theme="light"]) .dash {
---dash-info-bg:#152230;--dash-info-fg:#90caf9;--dash-info-label:#b6cde0;--dash-info-border:#294661;--dash-info-accent:#64b5f6;
---dash-warn-bg:#231f18;--dash-warn-fg:#f2c97d;--dash-warn-label:#d6c4a8;--dash-warn-border:#473b27;--dash-warn-accent:#dfa34e;
---dash-error-bg:#261a1b;--dash-error-fg:#ffb4ab;--dash-error-label:#dfc0be;--dash-error-border:#4e2f31;--dash-error-accent:#e58580;
---dash-success-bg:#16241c;--dash-success-fg:#8ee3a8;--dash-success-label:#b4d6be;--dash-success-border:#284634;--dash-success-accent:#52c77b;
---dash-neutral-bg:var(--md-sys-color-surface-container,#1b211e);--dash-neutral-fg:var(--md-sys-color-on-surface,#dee4df);--dash-neutral-label:var(--md-sys-color-on-surface-variant,#bfc9c3);--dash-neutral-border:var(--md-sys-color-outline-variant,#3f4944);--dash-neutral-accent:var(--md-sys-color-outline,#89938e);
+--dash-neutral-bg:var(--nerv-status-neutral-bg);
 }
 }
 .dash-slot { min-width:0; width:100%; }
