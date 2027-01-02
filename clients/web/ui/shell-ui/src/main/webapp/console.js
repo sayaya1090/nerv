@@ -2183,13 +2183,14 @@
 
     // CASE-NERV-1288: Built-in split asset metadata map (no external URLs; same-origin /packages/* only)
     const BUILTIN_SPLIT_ASSETS = Object.freeze({
-      agents: { i18n_path: "/packages/agents/i18n.{lang}.json" },
+      dashboard: { css_path: "/packages/dashboard/bundle.css" },
+      agents: { css_path: "/packages/agents/bundle.css", i18n_path: "/packages/agents/i18n.{lang}.json" },
       cases: { css_path: "/packages/cases/bundle.css", i18n_path: "/packages/cases/i18n.{lang}.json" },
-      cost: { i18n_path: "/packages/cost/i18n.{lang}.json" },
+      cost: { css_path: "/packages/cost/bundle.css", i18n_path: "/packages/cost/i18n.{lang}.json" },
       hub: { i18n_path: "/packages/hub/i18n.{lang}.json" },
       inbox: { i18n_path: "/packages/inbox/i18n.{lang}.json" },
       releases: { css_path: "/packages/releases/bundle.css", i18n_path: "/packages/releases/i18n.{lang}.json" },
-      seats: { i18n_path: "/packages/seats/i18n.{lang}.json" },
+      seats: { css_path: "/packages/seats/bundle.css", i18n_path: "/packages/seats/i18n.{lang}.json" },
       projects: { css_path: "/packages/projects/bundle.css" },
       settings: { css_path: "/packages/settings/bundle.css", bundle_path: "/packages/settings/bundle.js", i18n_path: "/packages/settings/i18n.{lang}.json" },
       onboarding: { css_path: "/packages/onboarding/bundle.css", bundle_path: "/packages/onboarding/bundle.js" }
@@ -6111,6 +6112,11 @@
       const scope = "?zone=" + zone + wsQuery;
       if (opts.prChange) reqOpts.skipEtag = true;
       const isStaleRender = () => page !== version || renderEpoch !== epoch || isAborted();
+      // CASE-NERV-1596: Start loading the target screen's lazy CSS/JS bundle immediately and
+      // gate first progressive/final paint on it so direct entry and route switches never flash unstyled.
+      const featurePkgReady = typeof NervPackageLoader !== "undefined"
+        ? NervPackageLoader.ensureFeaturePackage(menu.id).catch(() => null)
+        : Promise.resolve();
       let progressiveDashboardDraw = null;
       let progressiveDashboardMounted = false;
       const onDashboardProgress = (menu.id === "dashboard" && !silent) ? (partialSnapshot) => {
@@ -6139,9 +6145,9 @@
           }
         };
         if (progressiveDashboardDraw) {
-          applyPartial(progressiveDashboardDraw);
+          featurePkgReady.then(() => applyPartial(progressiveDashboardDraw));
         } else {
-          screen("dashboard").then(dashDraw => {
+          Promise.all([screen("dashboard"), featurePkgReady]).then(([dashDraw]) => {
             progressiveDashboardDraw = dashDraw;
             applyPartial(dashDraw);
           }).catch(() => {});
@@ -6176,12 +6182,12 @@
           }
         };
         if (progressiveWorkDraw) {
-          applyWorkPartial(progressiveWorkDraw);
+          featurePkgReady.then(() => applyWorkPartial(progressiveWorkDraw));
         } else {
           const wrapFn = workFeatureMod?.wrapRenderer || (typeof workRenderer === "function" ? workRenderer : null);
           if (typeof wrapFn === "function") {
             progressiveWorkDraw = wrapFn(work, () => {});
-            applyWorkPartial(progressiveWorkDraw);
+            featurePkgReady.then(() => applyWorkPartial(progressiveWorkDraw));
           }
         }
       } : null;
@@ -6230,7 +6236,7 @@
         const [nativeDraw, settled] = await Promise.all([
           screen(menu.id).catch(() => null),
           progressiveRouteCtrl.settled,
-          typeof NervPackageLoader !== "undefined" ? NervPackageLoader.ensureFeaturePackage(menu.id) : Promise.resolve()
+          featurePkgReady
         ]);
         if (isStaleRender()) { clearRouteLeaveState(); return; }
         clearRouteLeaveState();
@@ -6310,7 +6316,7 @@
       const [nativeDraw, [body, workData]] = await Promise.all([
         screen(menu.id),
         loadBodyAndWork,
-        typeof NervPackageLoader !== "undefined" ? NervPackageLoader.ensureFeaturePackage(menu.id) : Promise.resolve()
+        featurePkgReady
       ]);
       const draw = (work && workFeatureMod?.wrapRenderer)
         ? workFeatureMod.wrapRenderer(work, nativeDraw)

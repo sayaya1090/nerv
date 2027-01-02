@@ -25,12 +25,28 @@ const checkOnly = process.argv.includes("--check");
 // CASE-NERV-1288: Feature-level lazy CSS & JS bundle split map.
 // Only self-contained feature assets are split out of initial console.js / console.css.
 const FEATURE_PACKAGES = {
+  dashboard: {
+    css: ["23-dashboard.css", "26-companions-workloads.css"],
+    js: []
+  },
   releases: {
-    css: ["30-releases.css"],
+    css: ["30-releases.css", "36-case-dependencies.css"],
     js: []
   },
   cases: {
-    css: ["23-work.css", "32-cases-detail-and-projects.css", "35-cases-and-issues.css", "37-case-project-settings.css"],
+    css: ["23-work.css", "32-cases-detail-and-projects.css", "35-cases-and-issues.css", "36-case-dependencies.css", "37-case-project-settings.css"],
+    js: []
+  },
+  seats: {
+    css: ["26-companions-workloads.css"],
+    js: []
+  },
+  agents: {
+    css: ["26-companions-workloads.css"],
+    js: []
+  },
+  cost: {
+    css: ["27-cost.css"],
     js: []
   },
   settings: {
