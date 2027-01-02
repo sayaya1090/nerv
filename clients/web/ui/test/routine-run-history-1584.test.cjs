@@ -200,14 +200,17 @@ test('CASE-NERV-1584: NervRunHistoryTimeline distinguishes loading, empty, and e
   assert.match(container.textContent, /실행 이력이 없습니다/);
 });
 
-test('CASE-NERV-1584: 16-work.js wires routine detail timeline, separates stale last_error while running, preserves existing links, and 23-work.css uses semantic tokens only', () => {
+test('CASE-NERV-1584: 16-work.js and CaseOutputRenderer.java both share NervRunHistoryTimeline, and 23-work.css uses semantic tokens only', () => {
   const workJs = fs.readFileSync(workJsPath, 'utf8');
   const workCss = fs.readFileSync(workCssPath, 'utf8');
+  const caseOutputJava = fs.readFileSync(path.join(uiRoot, 'cases-ui/src/main/java/dev/sayaya/nerv/cases/CaseOutputRenderer.java'), 'utf8');
 
   assert.match(workJs, /const isRoutineDetail = tab === "routines" && Boolean\(id\);/);
   assert.match(workJs, /data-stale-last-error|staleLastError/);
   assert.match(workJs, /NervRunHistoryTimeline\.render\(timelineHost/);
   assert.match(workJs, /link\(links, text\("routineRuns"\), "\/work\/runs\?routine_id="/, 'existing routineRuns link must be preserved');
+  assert.match(caseOutputJava, /get\("NervRunHistoryTimeline"\)/, 'CaseOutputRenderer must invoke shared NervRunHistoryTimeline');
+  assert.match(caseOutputJava, /get\("renderRequestBlock"\)/, 'CaseOutputRenderer must delegate renderRequestBlock to NervRunHistoryTimeline');
   assert.match(workCss, /\.nerv-run-card\s*\{/);
   assert.match(workCss, /var\(--nerv-status-info-accent\)/);
 });

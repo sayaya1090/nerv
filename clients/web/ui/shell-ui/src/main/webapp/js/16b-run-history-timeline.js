@@ -170,6 +170,36 @@
       return node;
     }
 
+    function renderRequestBlock(parent, reqSummary, reqPrompt, opts = {}) {
+      if (!parent) return null;
+      const doc = opts.doc || parent.ownerDocument || (typeof document !== "undefined" ? document : null);
+      if (!doc) return null;
+      const cleanSum = sanitizePublicText(reqSummary || "");
+      const cleanPrompt = sanitizePublicText(reqPrompt || "");
+      const lead = cleanSum || (cleanPrompt ? cleanPrompt.split("\n")[0] : "");
+      if (!lead) return null;
+
+      const reqBox = el(doc, parent, "div", "", "agent-request-block nerv-run-section");
+      reqBox.dataset.runSection = "request";
+      reqBox.dataset.sharedTimeline = "nerv-run-history";
+      const kickerLabel = opts.kickerLabel || t("work.run.section.request", "받은 요청");
+      el(doc, reqBox, "span", kickerLabel + (opts.kickerSuffix || ""), "agent-io-kicker");
+      el(doc, reqBox, "span", lead, "agent-request-summary nerv-run-request-summary");
+
+      const lines = cleanPrompt ? cleanPrompt.split("\n").length : 0;
+      if (cleanPrompt && (lines > 1 || cleanPrompt.length > lead.length + 12)) {
+        const promptDetails = el(doc, reqBox, "details", "", "agent-output-expand agent-request-expand nerv-run-prompt-details");
+        el(doc, promptDetails, "summary", opts.expandLabel || t("work.run.showFullPrompt", "전체 요청 보기"));
+        const fullBox = el(doc, promptDetails, "div", "", "agent-output-full");
+        if (typeof opts.renderBody === "function") {
+          opts.renderBody(fullBox, cleanPrompt);
+        } else {
+          el(doc, fullBox, "pre", cleanPrompt, "nerv-run-output-pre");
+        }
+      }
+      return reqBox;
+    }
+
     function renderRunCard(doc, rawRun, opts = {}) {
       const run = normalizeRun(rawRun);
       const isLatest = Boolean(opts.isLatest);
@@ -237,18 +267,9 @@
 
       const body = el(doc, details, "div", "", "nerv-run-card-body");
 
-      // 1. Received Request (isolated to this run_id)
+      // 1. Received Request (isolated to this run_id, shared with Case Detail via renderRequestBlock)
       if (run.requestSummary || run.requestPrompt) {
-        const reqBox = el(doc, body, "div", "", "agent-request-block nerv-run-section");
-        reqBox.dataset.runSection = "request";
-        el(doc, reqBox, "span", t("work.run.section.request", "받은 요청"), "agent-io-kicker");
-        const lead = run.requestSummary || run.requestPrompt.split("\n")[0];
-        el(doc, reqBox, "p", lead, "nerv-run-request-summary");
-        if (run.requestPrompt && run.requestPrompt !== lead) {
-          const promptDetails = el(doc, reqBox, "details", "", "nerv-run-prompt-details");
-          el(doc, promptDetails, "summary", t("work.run.showFullPrompt", "전체 요청 보기"));
-          el(doc, promptDetails, "pre", run.requestPrompt, "nerv-run-output-pre");
-        }
+        renderRequestBlock(body, run.requestSummary, run.requestPrompt, { doc });
       }
 
       // 2. Current Stage & Public Tool Activities
@@ -464,7 +485,7 @@
       });
     }
 
-    return { render, renderRunCard, sanitizePublicText, normalizeRun, formatTokens, isRunActive };
+    return { render, renderRunCard, renderRequestBlock, sanitizePublicText, normalizeRun, formatTokens, isRunActive };
   })();
   if (typeof window !== "undefined") {
     window.NervRunHistoryTimeline = NervRunHistoryTimeline;

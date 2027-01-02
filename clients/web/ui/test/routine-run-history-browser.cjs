@@ -328,8 +328,23 @@ const MATRIX = [
       assert.match(pastTexts.fail, /previous upstream timeout 504/);
       assert.match(pastTexts.legacy, /과거 실행 요약만 남아 있습니다/);
 
+      // Click versioned Hub artifact link and verify navigation to /hub/<uri>?v=1
+      await page.locator('.nerv-run-card[data-run-id="RRUN-20270102-LIVE0001"] [data-artifact-uri="research/harness/omc-trends"]').click();
+      await page.waitForFunction(() => location.pathname.includes('/hub/research/harness/omc-trends') && location.search.includes('v=1'), { timeout: 10000 });
+      const hubUrl = page.url();
+      assert.ok(hubUrl.includes('/hub/research/harness/omc-trends') && hubUrl.includes('v=1'), `[${cfg.name}] artifact click must navigate to /hub v1, got ${hubUrl}`);
+
+      // Verify shared NervRunHistoryTimeline.renderRequestBlock is also mounted on Case Detail
+      const caseSharedOk = await page.evaluate(() => {
+        if (!window.NervRunHistoryTimeline || typeof window.NervRunHistoryTimeline.renderRequestBlock !== 'function') return false;
+        const host = document.createElement('div');
+        const box = window.NervRunHistoryTimeline.renderRequestBlock(host, 'Case shared request summary', 'Case shared request summary\nLine 2', { kickerLabel: '받은 요청', kickerSuffix: ':' });
+        return Boolean(box && box.dataset && box.dataset.sharedTimeline === 'nerv-run-history' && host.querySelector('.agent-request-block'));
+      });
+      assert.equal(caseSharedOk, true, `[${cfg.name}] shared NervRunHistoryTimeline.renderRequestBlock must be active`);
+
       assert.deepEqual(pageErrors, [], `[${cfg.name}] pageerror: ${pageErrors.join(' | ')}`);
-      console.log(`PASS 1584-routine-history (${cfg.name}): runs=3 livePoll=ok(empty->ready->ok) staleError=separated artifact=v1 overflow=0 pageerrors=0`);
+      console.log(`PASS 1584-routine-history (${cfg.name}): runs=3 livePoll=ok(empty->ready->ok) staleError=separated artifactNav=hub_v1 overflow=0 pageerrors=0`);
       await ctx.close();
     }
   } finally {

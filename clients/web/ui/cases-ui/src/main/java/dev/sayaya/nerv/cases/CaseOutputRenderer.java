@@ -135,6 +135,21 @@ final class CaseOutputRenderer {
         }
         if (cleanSum.isEmpty()) return;
 
+        // CASE-NERV-1584: Delegate to shared NervRunHistoryTimeline.renderRequestBlock so Case Detail
+        // and Routine Detail share the same sanitized request renderer and DOM structure.
+        Object shared = Js.asPropertyMap(DomGlobal.window).get("NervRunHistoryTimeline");
+        if (shared != null) {
+            Object fnObj = Js.asPropertyMap(shared).get("renderRequestBlock");
+            if (fnObj != null) {
+                jsinterop.base.JsPropertyMap<Object> opts = jsinterop.base.JsPropertyMap.of();
+                opts.set("kickerLabel", Labels.t("cases.s167", "받은 요청"));
+                opts.set("kickerSuffix", ":");
+                opts.set("expandLabel", Labels.t("cases.s168", "전달된 요청 전문 펼치기"));
+                ((elemental2.core.Function) fnObj).call(shared, itemEl, cleanSum, cleanPrompt, opts);
+                return;
+            }
+        }
+
         HTMLElement reqBox = add(itemEl, "div", "");
         reqBox.className = "agent-request-block";
         add(reqBox, "span", Labels.t("cases.s167", "받은 요청") + ":").className = "agent-io-kicker";
@@ -403,6 +418,13 @@ final class CaseOutputRenderer {
             if (isUpKey) {
                 programmaticScrollActive = false;
                 lastUserUpIntentAt = nowMs();
+                if (followLive && ("PageUp".equals(key) || "Home".equals(key))
+                        && findActiveLiveElement() != null
+                        && DomGlobal.window.scrollY > FOLLOW_USER_UP_PAUSE_THRESHOLD_PX) {
+                    followLive = false;
+                    followManuallyDisabled = false;
+                    syncFollowButton();
+                }
             } else if (isDownKey) {
                 programmaticScrollActive = false;
             }
@@ -470,7 +492,7 @@ final class CaseOutputRenderer {
                 followManuallyDisabled = false;
                 syncFollowButton();
             }
-        } else if (!followManuallyDisabled) {
+        } else if (!followManuallyDisabled && !recentUpIntent) {
             boolean liveBottomInView = distanceBelowViewport <= FOLLOW_RESUME_THRESHOLD_PX
                     && rect.bottom >= FOLLOW_TOP_VISIBLE_MARGIN_PX;
             if (liveBottomInView) {

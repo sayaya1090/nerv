@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/sayaya1090/nerv/internal/adapter/declass"
 	"github.com/sayaya1090/nerv/internal/adapter/store/jsonl"
 	"github.com/sayaya1090/nerv/internal/core/archetype"
+	"github.com/sayaya1090/nerv/internal/core/workspace"
 	"github.com/sayaya1090/nerv/internal/core/zone"
 	"github.com/sayaya1090/nerv/internal/port"
 )
@@ -179,19 +181,141 @@ func TestRoutineRun1584_PerRunIsolationLiveOutputPersistenceAndRedaction(t *test
 	}
 }
 
-func TestManagedInquiry1584_ForwardsOutputCallbackToResearch(t *testing.T) {
+func TestManagedInquiry1584_OpenManagedCodexLiveOutputFailResumeAndArtifact(t *testing.T) {
 	t.Parallel()
-	var received []string
-	ctx := port.WithOutputCallback(context.Background(), func(chunk string) {
-		received = append(received, chunk)
+
+	tmp := t.TempDir()
+	st, err := jsonl.New(filepath.Join(tmp, "ledger"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	openEP := zone.EndpointProfile{
+		Name:           "open-managed-ep",
+		Zone:           zone.Open,
+		AuthMode:       zone.AuthModeManagedCodex,
+		FallbackModel:  "gpt-5-codex",
+		AllowedDomains: []string{"chatgpt.com", "example.com"},
+		Harnesses:      []string{"codex"},
+		Capabilities:   []string{"web_egress"},
+	}
+	openSeat := archetype.Seat{
+		SeatID:            "harness-researcher",
+		Zone:              zone.Open,
+		ArchetypeID:       archetype.ExternalResearch,
+		Delegate:          "codex",
+		EndpointProfile:   "open-managed-ep",
+		Model:             "gpt-5-codex",
+		AllowedNamespaces: []string{"research/"},
+	}
+	svc := NewService(st, declass.New()).
+		WithDeploymentTier("hybrid-zones").
+		WithExecutionEngine(nil, nil, map[string]port.DelegateAdapter{"codex": &managedTestRuntime{available: true}}).
+		WithEndpoints([]zone.EndpointProfile{openEP})
+	svc.artifacts = st
+	ctx := context.Background()
+	if err := svc.ProvisionSeat(ctx, openSeat, openEP); err != nil {
+		t.Fatal(err)
+	}
+	svc.WithWorkspaces(map[string]workspace.Workspace{"ws-open": {ID: "ws-open", Seats: []string{openSeat.SeatID}}})
+
+	// Verify open managed Codex Research path receives port.OutputCallbackFrom(ctx), streams tool + output,
+	// handles failure -> resume, and publishes versioned Hub artifact while preserving ephemeral isolation.
+	callCount := 0
+	var liveSawManagedOutput bool
+	mc := &managedCodex1584Stub{
+		onResearch: func(rctx context.Context, b port.ManagedBinding, ep zone.EndpointProfile, prompt string) (port.RunOutput, error) {
+			callCount++
+			cb := port.OutputCallbackFrom(rctx)
+			if cb == nil {
+				t.Errorf("managed Codex Research must receive OutputCallbackFrom(ctx)")
+			} else {
+				cb("[tool] read_public\n")
+				cb("open managed codex live stream chunk\n")
+				cb("[thinking] private managed reasoning\n")
+			}
+			if callCount == 1 {
+				return port.RunOutput{}, errors.New("managed transient failure")
+			}
+			if rc, ok := routineRunContextFrom(rctx); ok {
+				if liveRec, found := svc.GetRoutineRun(zone.Open, rc.RunID); found {
+					if liveRec.Status == RoutineStatusRunning &&
+						strings.Contains(liveRec.LatestOutput, "open managed codex live stream chunk") &&
+						!strings.Contains(liveRec.LatestOutput, "private managed reasoning") {
+						liveSawManagedOutput = true
+					}
+				}
+				if pub := port.CasePeerTools(rctx); pub == nil {
+					t.Errorf("managed Codex Research must receive restricted publish PeerTools")
+				} else {
+					if _, err := pub(rctx, "nerv_github_issue_update", json.RawMessage(`{}`)); err == nil {
+						t.Errorf("managed Codex Research must block non-publish MCP tool")
+					}
+					if _, err := pub(rctx, "nerv_hub_publish_artifact", json.RawMessage(`{"name":"research/harness/omc-trends","content":"# OMC Trends v1"}`)); err != nil {
+						t.Errorf("managed Codex Research publish failed: %v", err)
+					}
+				}
+			}
+			return port.RunOutput{
+				Text:       "open managed codex final answer: published research/harness/omc-trends v1",
+				TokensUsed: 5432,
+			}, nil
+		},
+	}
+	svc.WithManagedCodex(mc)
+
+	rt, err := svc.UpsertCompanionRoutine(ctx, CompanionRoutine{
+		ID:          "rt-open-managed-1584",
+		Title:       "개방 구역 동향 조사",
+		SeatID:      openSeat.SeatID,
+		WorkspaceID: "ws-open",
+		Zone:        zone.Open,
+		Schedule:    "24h",
+		Prompt:      "공개 동향 조사 후 산출물 발행",
+		ArtifactURI: "research/harness/omc-trends",
+		Enabled:     true,
 	})
-	cb := port.OutputCallbackFrom(ctx)
-	if cb == nil {
-		t.Fatalf("expected OutputCallbackFrom to return registered callback")
+	if err != nil {
+		t.Fatal(err)
 	}
-	cb("[tool] read_public\n")
-	cb("streaming summary\n")
-	if len(received) != 2 || received[0] != "[tool] read_public\n" || received[1] != "streaming summary\n" {
-		t.Fatalf("unexpected callback chunks: %+v", received)
+
+	// Run 1: fails -> backoff
+	if _, err := svc.TriggerRoutineNow(ctx, rt.ID); err == nil {
+		t.Fatalf("expected managed Codex run 1 to fail")
 	}
+	// Mark ResumePending and resume -> Run 2 succeeds with live output + artifact v1
+	svc.Scheduler().mu.Lock()
+	if liveRt := svc.Scheduler().routines[rt.ID]; liveRt != nil {
+		liveRt.ResumePending = true
+	}
+	svc.Scheduler().mu.Unlock()
+
+	resumed, err := svc.TriggerRoutineNow(ctx, rt.ID)
+	if err != nil {
+		t.Fatalf("expected managed Codex resumed run 2 to succeed, got %v", err)
+	}
+	if !liveSawManagedOutput {
+		t.Fatalf("expected live output from open managed Codex Research path during execution")
+	}
+	rec, found := svc.GetRoutineRun(zone.Open, resumed.LastRunID)
+	if !found {
+		t.Fatalf("resumed managed Codex run not found")
+	}
+	if rec.Attempt != "resume" || rec.PreviousRunID == "" {
+		t.Fatalf("expected attempt=resume with previous_run_id, got %+v", rec)
+	}
+	if rec.Error != "" || len(rec.Artifacts) != 1 || rec.Artifacts[0].URI != "research/harness/omc-trends" || rec.Artifacts[0].Version != 1 {
+		t.Fatalf("unexpected resumed managed Codex run record: %+v", rec)
+	}
+}
+
+type managedCodex1584Stub struct {
+	onResearch func(ctx context.Context, b port.ManagedBinding, ep zone.EndpointProfile, prompt string) (port.RunOutput, error)
+}
+
+func (m *managedCodex1584Stub) Control(context.Context, port.ManagedBinding, string, zone.EndpointProfile) (port.ManagedStatus, error) {
+	return port.ManagedStatus{Status: "approved"}, nil
+}
+
+func (m *managedCodex1584Stub) Research(ctx context.Context, b port.ManagedBinding, ep zone.EndpointProfile, prompt string, check func() error) (port.RunOutput, error) {
+	return m.onResearch(ctx, b, ep, prompt)
 }
