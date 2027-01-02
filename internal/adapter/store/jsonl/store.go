@@ -289,7 +289,7 @@ func (s *Store) AppendPeerVerification(ctx context.Context, caseSeq, globalSeq i
 // A plan edit in another process cannot slip between checking the membership
 // snapshot and writing the case event.
 func (s *Store) AppendCaseAtReleaseSeq(ctx context.Context, id string, caseSeq, globalSeq int64, ev ledger.Event) error {
-	if ev.CaseID != id || (ev.Type != ledger.CaseReleaseOptionsUpdated && ev.Type != ledger.CasePRLinked) {
+	if ev.CaseID != id || (ev.Type != ledger.CaseReleaseOptionsUpdated && ev.Type != ledger.CasePRLinked && !(ev.Type == ledger.CaseScopeExpanded && ev.Actor.Kind == "manager")) {
 		return errors.New("invalid assignment event")
 	}
 	path, err := s.casePath(id)
