@@ -113,7 +113,7 @@ func (s *Service) holdCompletion(ctx context.Context, c *caseflow.Case, minutes 
 		data, _ := json.Marshal(card)
 		move, _ := json.Marshal(hillMovedPayload{From: fresh.State, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.Coordinating, SpentMinutes: minutes, AssignedSeat: t.seat, AssignedSession: t.session, Reason: a.Reason})
 		actor := ledger.Actor{Kind: "coordinator", ID: "nerv"}
-		e = s.appendCaseIfSeq(ctx, c.ID, seq,
+		e = s.appendTurnIfCurrent(ctx, fresh, seq,
 			ledger.Event{Type: ledger.CaseRetryUpdated, CaseID: c.ID, Zone: c.Zone, Actor: ledger.Actor{Kind: "coordinator", ID: "completion"}, Data: audit},
 			ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: data},
 			ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: move})

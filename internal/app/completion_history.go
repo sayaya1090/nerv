@@ -563,7 +563,7 @@ func (s *Service) requestAssessmentRetry(ctx context.Context, c *caseflow.Case, 
 	data, _ := json.Marshal(card)
 	move, _ := json.Marshal(hillMovedPayload{From: c.State, To: caseflow.BlockedOnDecision, ResumeTarget: caseflow.Coordinating, SpentMinutes: minutes, AssignedSeat: t.seat, AssignedSession: t.session, Reason: card.Headline})
 	actor := ledger.Actor{Kind: "coordinator", ID: "nerv"}
-	return s.appendCaseIfSeq(ctx, c.ID, seq,
+	return s.appendTurnIfCurrent(ctx, c, seq,
 		ledger.Event{Type: ledger.DecisionRequested, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: data},
 		ledger.Event{Type: ledger.HillMoved, CaseID: c.ID, Zone: c.Zone, Actor: actor, Data: move})
 }

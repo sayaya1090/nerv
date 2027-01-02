@@ -62,6 +62,7 @@ type PeerWork struct {
 	EvidenceMissing   bool                  `json:"evidence_missing,omitempty"`
 	EvidenceWarning   string                `json:"evidence_warning,omitempty"`
 	Observed          *PeerObservedEvidence `json:"observed,omitempty"`
+	CandidateSHA      string                `json:"candidate_sha,omitempty"`
 	Revision          string                `json:"revision,omitempty"`
 	SHA               string                `json:"commit,omitempty"`
 	Repo              string                `json:"repo,omitempty"`
@@ -138,7 +139,7 @@ func (g *peerGroup) checkParent(ctx context.Context) error {
 	if parent.Aborted || parent.State == caseflow.Closed || g.svc.GetCaseArchive(parent.ID, parent.Zone, parent.Zone).Archived {
 		return errors.New("handoff parent is closed or archived")
 	}
-	return nil
+	return g.svc.checkConsultationTarget(ctx, parent, false)
 }
 
 func (g *peerGroup) record(ctx context.Context, p PeerWork, prior string) (PeerWork, bool, error) {
@@ -298,6 +299,9 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		}
 		return peers, nil
 	case "request_work":
+		if err := g.svc.checkConsultationTarget(ctx, g.c, false); err != nil {
+			return nil, err
+		}
 		var a struct {
 			Key, Node, Seat, Request, Expected, Kind string
 			TodoID                                   string `json:"todo_id"`
@@ -382,6 +386,9 @@ func (g *peerGroup) tool(ctx context.Context, method string, args json.RawMessag
 		a.Key = normalizePeerWorkKey(a.Key, a.Node, a.Seat, a.Request)
 		baseID := fmt.Sprintf("peer-%x", sha256.Sum256([]byte(strings.Join([]string{g.c.ID, g.step, g.owner.SeatID, g.session, a.Key}, "\x00"))))[:37]
 		p := PeerWork{ChildCase: "CASE-" + baseID, ID: baseID, Step: g.step, From: g.owner.SeatID, FromSession: g.session, To: st.SeatID, Repo: st.RepoID, Kind: a.Kind, EvidenceRequired: a.EvidenceRequired, Request: g.svc.redactObservabilityText(a.Request), Expected: g.svc.redactObservabilityText(a.Expected), Status: "queued"}
+		if target := g.c.VerificationTarget; target != nil {
+			p.CandidateSHA = target.CandidateSHA
+		}
 		if a.Node != "" {
 			var deadline time.Time
 			if g.usesAsyncRemote() {
@@ -739,14 +746,14 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				case <-time.After(150 * time.Millisecond):
 				}
 			}
-		} else if p.Kind == "verify" && st.Zone == zone.Secure {
+		} else if st.Zone == zone.Secure && (p.Kind == "verify" || p.Kind == "consult" && g.c.VerificationTarget != nil && st.RepoID != "") {
 			// A shared checkout can move while another case is running. Keep the
 			// read-only hash guard, but run release reviews on a detached snapshot.
 			scope, e := s.worktreeRelease(ctx, c, st.RepoID)
 			if e != nil {
 				return e
 			}
-			if scope.EffectiveReleaseBranch() != "" {
+			if scope.EffectiveReleaseBranch() != "" || g.c.VerificationTarget != nil && st.RepoID != "" {
 				branch = scope.EffectiveReleaseBranch()
 				reviewRelease = scope.ReleaseID
 				sha := scope.Deployment.CandidateSHA
@@ -791,6 +798,12 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 				p.Revision = raw
 			}
 		}
+		if target := g.c.VerificationTarget; target != nil {
+			if p.verificationInputMismatch(target.CandidateSHA) {
+				return errors.New("동료 검증 입력과 릴리즈 후보 SHA 불일치")
+			}
+			p.CandidateSHA = target.CandidateSHA
+		}
 		if recovering {
 			if previousRevision != "" && previousRevision != p.Revision {
 				return errors.New("재개 전 동료 검증 기준 변경")
@@ -822,10 +835,13 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			return err
 		}
 		basePrompt := BuildPeerHandoffPrompt(c.ID, g.c.ID, p)
+		if p.CandidateSHA != "" {
+			basePrompt += fmt.Sprintf("\n검증 후보 SHA %s · 실제 입력 HEAD %s", p.CandidateSHA, firstNonEmptyStr(p.Revision, "확인되지 않음"))
+		}
 		if recovering {
 			basePrompt += "\n후보 " + g.c.VerificationTarget.CandidateSHA + "의 읽기 전용 검증입니다. 기존 세션의 근거와 완료 항목을 보존하고 미완료 항목만 확인하세요."
 		}
-		if wc.RepoBacked && (writable || p.Kind == "verify") {
+		if wc.RepoBacked && (writable || p.Kind == "verify" || reviewRelease != "") {
 			basePrompt += fmt.Sprintf("\n\nNERV 관리 작업트리 기준: %s @ %s. Git 메타데이터는 하네스가 관리합니다. 직접 checkout, merge, reset하지 말고 기준이 다르면 경로와 SHA를 보고하세요.", branch, p.Revision)
 		}
 		_, syncBack := s.StageExistingHarnessSession(ctx, st, p.ToSession, wc.Path)
@@ -986,10 +1002,13 @@ func (g *peerGroup) runPeer(st archetype.Seat, p PeerWork) peerResult {
 			syncBack()
 		}
 		p.Result = strings.TrimSpace(out.Text)
-		if p.Kind == "verify" && wc.RepoBacked {
+		if reviewRelease != "" && wc.RepoBacked {
 			current, e := s.worktreeRelease(ctx, c, st.RepoID)
 			if e != nil || current.ReleaseID != reviewRelease || current.EffectiveReleaseBranch() != branch || current.Deployment.CandidateSHA != p.Revision {
 				return errors.New("읽기 전용 검증 중 릴리즈 대상 또는 후보 변경")
+			}
+			if err := s.checkPeerCheckout(ctx, wc, current, p.Revision, p.Revision); err != nil {
+				return err
 			}
 		}
 		if out.NeedsUserInput {
@@ -1242,6 +1261,14 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 	}
 	var delivery *PeerWork
 	claimDelivery := func(p *PeerWork) (string, error) {
+		if target := c.VerificationTarget; target != nil {
+			if err := s.checkConsultationTarget(life, c, false); err != nil {
+				return "", err
+			}
+			if !p.Failed && p.verificationInputMismatch(target.CandidateSHA) {
+				return "", errors.New("동료 검증 입력과 릴리즈 후보 SHA 불일치")
+			}
+		}
 		p.Status = "delivering"
 		_, ok, err := g.record(life, *p, "returned")
 		if err != nil {

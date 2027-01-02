@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/sayaya1090/nerv/internal/core/archetype"
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
@@ -91,6 +91,44 @@ func checkVerificationBinding(rel delivery.Release, m delivery.TestMilestone, ca
 		return fmt.Errorf("%w: 계획 변경 또는 재검증으로 %s의 검증 연결이 유효하지 않습니다. 현재 릴리즈에서 %s 검증을 다시 실행하세요.", ErrVerificationMilestoneScopeDenied, caseID, m.MilestoneID)
 	}
 	return nil
+}
+
+func (s *Service) appendTurnIfCurrent(ctx context.Context, c *caseflow.Case, seq int64, events ...ledger.Event) error {
+	unlock, err := s.guardVerificationWrite(ctx, c)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.appendCaseIfSeq(ctx, c.ID, seq, events...)
+}
+
+// Serialize late session writes with bindVerificationCaseToMilestone.
+// Keep historical observations on the original case, never on its successor.
+func (s *Service) guardVerificationWrite(ctx context.Context, c *caseflow.Case) (func(), error) {
+	seen := map[string]bool{}
+	for isPeerChild(c) {
+		if seen[c.ID] {
+			return nil, ErrVerificationMilestoneScopeDenied
+		}
+		seen[c.ID] = true
+		parent, err := s.LoadCase(ctx, c.ParentCase)
+		if err != nil {
+			return nil, err
+		}
+		if parent.Zone != c.Zone || parent.WorkspaceID != c.WorkspaceID || parent.ID == c.ID {
+			return nil, ErrVerificationMilestoneScopeDenied
+		}
+		c = parent
+	}
+	if c.VerificationTarget == nil {
+		return func() {}, nil
+	}
+	s.releaseMu.Lock()
+	if err := s.checkConsultationTarget(ctx, c, false); err != nil {
+		s.releaseMu.Unlock()
+		return nil, err
+	}
+	return s.releaseMu.Unlock, nil
 }
 
 func (s *Service) checkConsultationTarget(ctx context.Context, c *caseflow.Case, requireResult bool) error {
@@ -178,7 +216,7 @@ func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestone
 		}
 		return rel, ms.VerificationCaseID, nil
 	}
-	if (operatorCompleted(ms) || ms.VerificationRecovery != "") && !force {
+	if operatorCompleted(ms) && !force {
 		return rel, ms.VerificationCaseID, nil
 	}
 	if strings.TrimSpace(ms.Workflow) != "" || strings.TrimSpace(ms.Script) != "" {
@@ -188,44 +226,69 @@ func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestone
 		return delivery.Release{}, "", err
 	}
 
-	if ms.VerificationCaseID != "" && ms.Status == delivery.MilestoneRunning {
+	if ms.VerificationCaseID != "" && (ms.Status == delivery.MilestoneRunning || ms.Status == delivery.MilestoneFailed) {
 		current, events, err := s.LoadCaseWithEvents(ctx, ms.VerificationCaseID)
 		if err != nil {
 			return delivery.Release{}, "", err
 		}
-		if !force {
-			if verificationStopped(current, events) {
-				return rel, current.ID, nil
-			}
-			if archived, err := s.verificationArchived(rel, current.ID); err != nil || archived {
-				return rel, current.ID, err
-			}
-			a, err := latestVerificationAttempt(events)
-			if err != nil {
-				return rel, current.ID, err
-			}
-			if a.Node != "" {
-				if err := s.recoverVerification(ctx, rel, ms); err != nil {
+		if current.Zone != rel.Zone || current.WorkspaceID != rel.WorkspaceID || current.VerificationTarget == nil {
+			return rel, "", ErrVerificationMilestoneScopeDenied
+		}
+		target := current.VerificationTarget
+		if target.ReleaseID != rel.ReleaseID || target.MilestoneID != ms.MilestoneID || target.StageID != ms.StageID {
+			return rel, "", ErrVerificationMilestoneScopeDenied
+		}
+		if target.CandidateSHA != rel.Deployment.CandidateSHA {
+			// A previous candidate's pause must never capture this request.
+			force = true
+		} else if ms.Status == delivery.MilestoneFailed {
+			// A recovery notice is stored as failed even while the original
+			// session is waiting for permission or has resumed.
+			if !force {
+				if ms.VerificationRecovery != "" || hasUnresolvedBlockingDecision(current) || operatorHold(current, events) != "" || verificationPeersPending(events) {
+					return rel, current.ID, nil
+				}
+				if busy, err := s.verificationBusy(current.ID); err != nil || busy {
 					return rel, current.ID, err
 				}
-				releases, err := s.ListReleases(ctx, rel.Zone)
-				return releases[releaseID], current.ID, err
+				a, err := latestVerificationAttempt(events)
+				if err != nil {
+					return rel, current.ID, err
+				}
+				if owned, err := a.owned(); err != nil || owned {
+					return rel, current.ID, err
+				}
 			}
-		}
-		if current.Aborted || current.State == caseflow.Closed || current.State == caseflow.Verified || unfinishedTodoReason(s.ListCaseSteps(current.ID, current.Zone, current.Zone)) != "" {
+		} else {
 			if !force {
+				if verificationStopped(current, events) {
+					return rel, current.ID, nil
+				}
+				if archived, err := s.verificationArchived(rel, current.ID); err != nil || archived {
+					return rel, current.ID, err
+				}
+				a, err := latestVerificationAttempt(events)
+				if err != nil {
+					return rel, current.ID, err
+				}
+				if a.Node != "" {
+					if err := s.recoverVerification(ctx, rel, ms); err != nil {
+						return rel, current.ID, err
+					}
+					releases, err := s.ListReleases(ctx, rel.Zone)
+					return releases[releaseID], current.ID, err
+				}
+			}
+			if !force && (current.Aborted || current.State == caseflow.Closed || current.State == caseflow.Verified || unfinishedTodoReason(s.ListCaseSteps(current.ID, current.Zone, current.Zone)) != "") {
 				return rel, current.ID, nil
 			}
-		}
-		if operatorHold(current, events) != "" || hasUnresolvedBlockingDecision(current) {
-			return rel, current.ID, nil
-		}
-		if save := pendingVerification(events); save != nil && !force && current.VerificationTarget != nil {
-			busy, err := s.verificationBusy(current.ID)
-			if err != nil || busy {
-				return rel, current.ID, err
+			if operatorHold(current, events) != "" || hasUnresolvedBlockingDecision(current) {
+				return rel, current.ID, nil
 			}
-			if current.VerificationTarget.CandidateSHA == rel.Deployment.CandidateSHA {
+			if save := pendingVerification(events); save != nil && !force {
+				if busy, err := s.verificationBusy(current.ID); err != nil || busy {
+					return rel, current.ID, err
+				}
 				saved, err := s.savePendingVerification(ctx, current, save)
 				if err != nil {
 					return rel, current.ID, err
@@ -234,9 +297,9 @@ func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestone
 					releases, err := s.ListReleases(ctx, rel.Zone)
 					return releases[releaseID], current.ID, err
 				}
+				// A stale submission requires a fresh verification, not the old session.
+				force = true
 			}
-			// A stale submission requires a fresh verification, not the old session.
-			force = true
 		}
 	}
 	candSHA := strings.TrimSpace(rel.Deployment.CandidateSHA)
@@ -276,7 +339,7 @@ func (s *Service) runAgentVerification(ctx context.Context, releaseID, milestone
 	prompt := buildReleaseVerificationPromptWithPeers(rel, ms, remotePeers)
 	// Isolate verification cases into a dedicated session ID so single-seat workspaces
 	// never collide with the operator's active Agent Dock "default" session.
-	verifySession := normalizePeerWorkKey("verify-"+ms.MilestoneID, rel.ReleaseID, chosenSeat, candSHA+"-"+time.Now().UTC().Format("150405.000"))
+	verifySession := "verify-" + rand.Text()
 
 	vc, err := s.OpenCaseWithOptions(ctx, OpenCaseOptions{
 		AutoGenerateID:  true,

@@ -758,7 +758,7 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 	if err := s.checkZoneAllowedByTier(c.Zone); err != nil {
 		return CaseArchiveMeta{}, err
 	}
-	if err := s.validateCaseArchive(c, archived); err != nil {
+	if err := s.validateCaseArchive(ctx, c, archived); err != nil {
 		return CaseArchiveMeta{}, err
 	}
 	meta, err := s.persistCaseArchive(c, archived)
@@ -779,8 +779,19 @@ func (s *Service) SetCaseArchived(ctx context.Context, caseID string, archived b
 	return meta, err
 }
 
-func (s *Service) validateCaseArchive(c *caseflow.Case, archived bool) error {
+func (s *Service) validateCaseArchive(ctx context.Context, c *caseflow.Case, archived bool) error {
 	if archived {
+		for id := range c.Decisions {
+			if !strings.HasPrefix(id, transferPrefix) {
+				continue
+			}
+			// The release tip may have advanced since completion.
+			events, err := s.store.ReadCase(ctx, c.ID, 0)
+			if err != nil || s.pendingPeerReview(ctx, c, events) != "" {
+				return errTransfer
+			}
+			break
+		}
 		hasRun := slices.ContainsFunc(s.ListActiveRuns(zone.Secure), func(run ActiveRunInfo) bool { return run.CaseID == c.ID })
 		if !CanArchiveCase(c, hasRun) {
 			return errors.New("archive requires a non-running finalized, interrupted, verification, coordinating, or at-risk case")

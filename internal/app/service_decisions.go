@@ -380,6 +380,9 @@ func (s *Service) HasLiveQuestion(decisionID string) bool {
 
 func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Case, caseID, decisionID, option, evVerification, tokenSHA string, override *CaseProposalOverride, nativeText ...string) error {
 	decItem := c.Decisions[decisionID]
+	if strings.HasPrefix(decisionID, transferPrefix) && option == acceptTransfer && (!strings.HasPrefix(evVerification, "one_time_token") || tokenSHA == "") {
+		return errTransfer
+	}
 	if decItem.Defect != nil {
 		return s.resolveDefect(ctx, caseID, decisionID, option, evVerification, tokenSHA)
 	}

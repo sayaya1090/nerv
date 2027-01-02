@@ -204,7 +204,7 @@ func (agentAutoRunner) Run(ctx context.Context, s *Service, r *delivery.Release,
 		}
 		return nextMilestone, s.recoverVerification(ctx, *r, *m)
 	}
-	_, id, err := s.runAgentVerification(ctx, r.ReleaseID, m.MilestoneID, opts.Force || opts.Retry, "", opts.rerunScope)
+	_, id, err := s.runAgentVerification(ctx, r.ReleaseID, m.MilestoneID, opts.Force, "", opts.rerunScope)
 	if opts.verificationCaseID != nil {
 		*opts.verificationCaseID = id
 	}

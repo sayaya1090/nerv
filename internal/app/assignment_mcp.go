@@ -377,7 +377,7 @@ func (g *peerGroup) submitResult(ctx context.Context, args json.RawMessage) (any
 		if err != nil {
 			return nil, err
 		}
-		err = g.svc.appendCaseIfSeq(ctx, g.c.ID, evs[len(evs)-1].Seq, ledger.Event{Type: ledger.AssignmentResultSubmitted, CaseID: g.c.ID, Zone: g.c.Zone, Actor: ledger.Actor{Kind: "seat", ID: g.owner.SeatID}, Data: raw})
+		err = g.svc.appendTurnIfCurrent(ctx, fresh, evs[len(evs)-1].Seq, ledger.Event{Type: ledger.AssignmentResultSubmitted, CaseID: g.c.ID, Zone: g.c.Zone, Actor: ledger.Actor{Kind: "seat", ID: g.owner.SeatID}, Data: raw})
 		if errors.Is(err, port.ErrLedgerSeqConflict) && ctx.Err() == nil {
 			continue
 		}

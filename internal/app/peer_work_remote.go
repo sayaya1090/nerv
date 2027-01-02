@@ -410,7 +410,12 @@ func (s *Service) resumeCaseAfterRemoteReply(c *caseflow.Case, pw PeerWork) bool
 	if c == nil {
 		return false
 	}
-	if c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
+	// Keep the remote observation on its original case without reviving a replaced owner.
+	err := s.checkConsultationTarget(context.Background(), c, false)
+	if err != nil && !errors.Is(err, ErrVerificationMilestoneScopeDenied) {
+		return false
+	}
+	if err != nil || c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
 		s.clearPendingRemoteResume(c.ID)
 		_ = s.clearRemoteResumePendingInLedger(context.Background(), c.ID)
 		return false
