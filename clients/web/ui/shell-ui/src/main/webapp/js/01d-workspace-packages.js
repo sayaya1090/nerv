@@ -48,6 +48,7 @@
       const nextKey = JSON.stringify([
         zone,
         ws,
+        typeof lang === "string" ? lang : "",
         catalog.revision,
         catalog.features.map(f => [
           f.id,
