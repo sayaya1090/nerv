@@ -246,6 +246,7 @@ final class CaseOutputRenderer {
                 } else {
                     followLive = true;
                     followManuallyDisabled = false;
+                    lastUserUpIntentAt = 0;
                     syncFollowButton();
                     HTMLElement activeLive = findActiveLiveElement();
                     if (activeLive != null) {
@@ -420,8 +421,20 @@ final class CaseOutputRenderer {
             if (isUpKey) {
                 programmaticScrollActive = false;
                 lastUserUpIntentAt = nowMs();
+                if (followLive) {
+                    HTMLElement activeLive = findActiveLiveElement();
+                    if (activeLive != null) {
+                        DOMRect liveRect = activeLive.getBoundingClientRect();
+                        if (DomGlobal.window.scrollY > 0 || (liveRect != null && liveRect.top < 0)) {
+                            followLive = false;
+                            followManuallyDisabled = false;
+                            syncFollowButton();
+                        }
+                    }
+                }
             } else if (isDownKey) {
                 programmaticScrollActive = false;
+                lastUserUpIntentAt = 0;
             }
         };
 
@@ -488,7 +501,8 @@ final class CaseOutputRenderer {
                 syncFollowButton();
             }
         } else if (!followManuallyDisabled) {
-            boolean liveBottomInView = distanceBelowViewport <= FOLLOW_RESUME_THRESHOLD_PX
+            boolean liveBottomInView = !recentUpIntent
+                    && distanceBelowViewport <= FOLLOW_RESUME_THRESHOLD_PX
                     && rect.bottom >= FOLLOW_TOP_VISIBLE_MARGIN_PX;
             if (liveBottomInView) {
                 followLive = true;
