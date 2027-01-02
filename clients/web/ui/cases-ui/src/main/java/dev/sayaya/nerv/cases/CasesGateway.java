@@ -39,6 +39,7 @@ public interface CasesGateway {
     void resolveQuick(String caseId, String decisionId, String option, String snapshot, String answer);
     void runCase(String caseId, String targetBranch, String sessionId, Host.JsonCallback onResult);
     void setCaseTurnActive(boolean active);
+    void reassignCase(String caseId, String seatId, String sessionId, String expectedAssignedSeat, Host.JsonCallback onResult);
     void solveCase(String caseId, String seatId, String sessionId, String targetBranch, String prompt, boolean resetFresh, Host.JsonCallback onResult);
     String sortCompanionIds(String zone, String workspaceId, String seatIdsJson);
     void steerCase(String caseId, String bodyJson, Host.JsonCallback onDone);

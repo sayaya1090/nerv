@@ -878,6 +878,12 @@ public class Cases implements EntryPoint {
 
         HTMLElement solveGrid = add(advDetails, "div", "");
         solveGrid.className = "form-grid case-solve-adv-grid";
+
+        HTMLElement seatAssignWrap = add(solveGrid, "div", "");
+        seatAssignWrap.className = "form-span-full";
+        HTMLElement seatAssignRow = add(seatAssignWrap, "div", "");
+        seatAssignRow.className = "case-seat-assign-row";
+
         HTMLElement solveSeatField;
         if (!compatibleSeats.isEmpty()) {
             solveSeatField = (HTMLElement) DomGlobal.document.createElement("md-outlined-select");
@@ -890,12 +896,74 @@ public class Cases implements EntryPoint {
                 String del = str(st, "delegate").trim();
                 appendSelectOption(solveSeatField, sid, del.isEmpty() || del.equalsIgnoreCase(seatDisplayName(st)) ? seatDisplayName(st) : (seatDisplayName(st) + " (" + del + ")"), sid.equals(defaultSeat));
             }
-            solveGrid.appendChild(solveSeatField);
+            seatAssignRow.appendChild(solveSeatField);
         } else {
-            solveSeatField = textField(solveGrid, Labels.t("cases.s189", "배속 컴패니언"), defaultSeat, Icons.USERS);
+            solveSeatField = textField(seatAssignRow, Labels.t("cases.s189", "배속 컴패니언"), defaultSeat, Icons.USERS);
             solveSeatField.id = "solve-seat";
             setFieldValue(solveSeatField, defaultSeat);
         }
+
+        String caseStateNow = str(row, "state");
+        boolean isFinalizedCase = bool(row, "aborted") || "closed".equals(caseStateNow) || "verified".equals(caseStateNow);
+        boolean isSpecializedCase = !str(row, "parent_case").isEmpty()
+                || obj(row, "repair") != null
+                || obj(row, "back_merge") != null
+                || obj(row, "verification_target") != null;
+        boolean canReassignHere = Cases.currentGateway.canOperate() && !isFinalizedCase && !isSpecializedCase;
+        final String[] savedSeatRef = new String[]{ assignedSeat.trim() };
+        final boolean[] reassignBusy = new boolean[]{ false };
+
+        HTMLElement reassignBtn = (HTMLElement) DomGlobal.document.createElement("md-filled-tonal-button");
+        reassignBtn.id = "reassign-seat-btn";
+        reassignBtn.setAttribute("type", "button");
+        reassignBtn.textContent = Labels.t("cases.reassignApplyBtn", "재배정 적용");
+        seatAssignRow.appendChild(reassignBtn);
+
+        HTMLElement reassignStatus = add(seatAssignWrap, "p", "");
+        reassignStatus.id = "reassign-seat-status";
+        reassignStatus.className = "case-seat-assign-status";
+        reassignStatus.setAttribute("role", "status");
+        reassignStatus.setAttribute("aria-live", "polite");
+
+        Runnable syncReassignUi = () -> {
+            String picked = fieldValue(solveSeatField).trim();
+            if (!canReassignHere) {
+                reassignBtn.setAttribute("disabled", "");
+                reassignStatus.setAttribute("data-reassign-state", "locked");
+                if (!Cases.currentGateway.canOperate()) {
+                    reassignStatus.textContent = Labels.t("cases.reassignLockedPermission", "담당자를 변경할 권한이 없습니다.");
+                } else if (isFinalizedCase) {
+                    reassignStatus.textContent = Labels.t("cases.reassignLockedFinalized", "종료·검증 완료·중단된 케이스는 담당자를 변경할 수 없습니다.");
+                } else {
+                    reassignStatus.textContent = Labels.t("cases.reassignLockedSpecial", "특수 실행 경로 케이스는 담당자를 변경할 수 없습니다.");
+                }
+                return;
+            }
+            if (reassignBusy[0]) {
+                reassignBtn.setAttribute("disabled", "");
+                reassignStatus.setAttribute("data-reassign-state", "pending");
+                reassignStatus.textContent = Labels.t("cases.reassignPending", "담당자 재배정을 적용 중입니다…");
+                return;
+            }
+            if (picked.isEmpty() || picked.equals(savedSeatRef[0])) {
+                reassignBtn.setAttribute("disabled", "");
+                if (!"success".equals(reassignStatus.getAttribute("data-reassign-state"))) {
+                    reassignStatus.setAttribute("data-reassign-state", "saved");
+                    reassignStatus.textContent = savedSeatRef[0].isEmpty()
+                            ? ""
+                            : Labels.t("cases.reassignSaved", "현재 담당자: {seat}").replace("{seat}", seatDisplayName(payload, savedSeatRef[0]));
+                }
+                return;
+            }
+            reassignBtn.removeAttribute("disabled");
+            reassignStatus.setAttribute("data-reassign-state", "dirty");
+            String fromLabel = savedSeatRef[0].isEmpty() ? Labels.t("cases.unassigned", "미지정") : seatDisplayName(payload, savedSeatRef[0]);
+            String toLabel = seatDisplayName(payload, picked);
+            reassignStatus.textContent = Labels.t("cases.reassignDirty", "미저장 변경: {from} → {to} (‘재배정 적용’으로 확정)")
+                    .replace("{from}", fromLabel)
+                    .replace("{to}", toLabel);
+        };
+        syncReassignUi.run();
 
         SessionPicker solveSessPicker = buildSessionPicker(
                 solveGrid,
@@ -924,6 +992,60 @@ public class Cases implements EntryPoint {
                 solveBranchInput.setAttribute("placeholder", nextBranch);
                 advSummary.textContent = Labels.t("cases.solveAdvOptions", "고급 실행 옵션") + " (" + curSeat + (nextBranch.isEmpty() ? "" : " / " + nextBranch) + ")";
             }
+            if ("success".equals(reassignStatus.getAttribute("data-reassign-state"))) {
+                reassignStatus.setAttribute("data-reassign-state", "saved");
+            }
+            syncReassignUi.run();
+        });
+        solveSeatField.addEventListener("input", evt -> syncReassignUi.run());
+
+        reassignBtn.addEventListener("click", evt -> {
+            if (!canReassignHere || reassignBusy[0]) return;
+            String targetSeat = fieldValue(solveSeatField).trim();
+            if (targetSeat.isEmpty() || targetSeat.equals(savedSeatRef[0])) return;
+            reassignBusy[0] = true;
+            syncReassignUi.run();
+            String pickedSess = solveSessPicker.currentSession();
+            if (pickedSess != null && pickedSess.equals(str(row, "assigned_session")) && !targetSeat.equals(savedSeatRef[0])) {
+                pickedSess = "";
+            }
+            Cases.currentGateway.reassignCase(caseId, targetSeat, pickedSess == null ? "" : pickedSess, savedSeatRef[0], jsonStr -> {
+                reassignBusy[0] = false;
+                JSONObject resObj = null;
+                try {
+                    JSONValue parsed = JSONParser.parseStrict(jsonStr == null || jsonStr.isEmpty() ? "{}" : jsonStr);
+                    if (parsed != null) resObj = parsed.isObject();
+                } catch (Exception ignored) {
+                    resObj = null;
+                }
+                if (resObj != null && bool(resObj, "ok")) {
+                    String nextSeat = str(resObj, "assigned_seat").trim();
+                    if (nextSeat.isEmpty()) nextSeat = targetSeat;
+                    savedSeatRef[0] = nextSeat;
+                    String seatLabel = seatDisplayName(payload, nextSeat);
+                    reassignStatus.setAttribute("data-reassign-state", "success");
+                    if (bool(resObj, "active_run_preserved")) {
+                        reassignStatus.textContent = Labels.t("cases.reassignSuccessRunning", "담당자를 {seat}(으)로 변경했습니다. 진행 중인 작업은 유지됩니다.")
+                                .replace("{seat}", seatLabel);
+                    } else if (bool(resObj, "queued")) {
+                        String qPos = str(resObj, "queue_position");
+                        if (qPos.isEmpty()) qPos = "1";
+                        reassignStatus.textContent = Labels.t("cases.reassignSuccessQueued", "담당자를 {seat}(으)로 재배정했습니다 (대기 순번 #{pos}).")
+                                .replace("{seat}", seatLabel)
+                                .replace("{pos}", qPos);
+                    } else {
+                        reassignStatus.textContent = Labels.t("cases.reassignSuccess", "담당자를 {seat}(으)로 변경했습니다.")
+                                .replace("{seat}", seatLabel);
+                    }
+                    reassignBtn.setAttribute("disabled", "");
+                } else {
+                    String errMsg = resObj != null ? str(resObj, "error").trim() : "";
+                    if (errMsg.isEmpty()) errMsg = Labels.t("cases.reassignFailed", "담당자 재배정에 실패했습니다.");
+                    reassignStatus.setAttribute("data-reassign-state", "error");
+                    reassignStatus.textContent = errMsg;
+                    reassignBtn.removeAttribute("disabled");
+                }
+            });
         });
 
         Runnable triggerSolve = () -> {

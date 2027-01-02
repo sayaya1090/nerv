@@ -568,6 +568,18 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		if sess := strings.TrimSpace(p.AssignedSession); sess != "" {
 			c.AssignedSession = sess
 		}
+	case ledger.CaseAssigned:
+		if c == nil {
+			return nil, nil
+		}
+		var p caseAssignedPayload
+		if err := json.Unmarshal(ev.Data, &p); err != nil {
+			return nil, err
+		}
+		if seat := strings.TrimSpace(p.AssignedSeat); seat != "" {
+			c.AssignedSeat = seat
+			c.AssignedSession = strings.TrimSpace(p.AssignedSession)
+		}
 	case ledger.CaseReleaseOptionsUpdated:
 		if c == nil {
 			return nil, nil

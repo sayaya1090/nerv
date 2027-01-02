@@ -89,13 +89,14 @@ func (s *Service) escalateSolveFailure(ctx context.Context, c *caseflow.Case, se
 		dec.NativeQuestion = &caseflow.NativeQuestionRef{NextTurn: true, Incomplete: true, StepID: "case_solve", SessionID: sessID}
 	}
 	decBytes, _ := json.Marshal(dec)
+	keepSeat, keepSess := s.preserveReassignedOwner(ctx, c.ID, seat.SeatID, sessID)
 	mvBytes, _ := json.Marshal(hillMovedPayload{
 		From:            caseflow.CellRunning,
 		To:              caseflow.BlockedOnDecision,
 		ResumeTarget:    caseflow.Coordinating,
 		SpentMinutes:    spentMin,
-		AssignedSeat:    seat.SeatID,
-		AssignedSession: sessID,
+		AssignedSeat:    keepSeat,
+		AssignedSession: keepSess,
 		Reason:          "autonomous solve escalated to decision inbox",
 	})
 	events := []ledger.Event{
