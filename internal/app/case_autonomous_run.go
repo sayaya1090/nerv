@@ -241,6 +241,10 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 		return s.pauseForCaseTime(ctx, c, seat.SeatID, sessID, 0)
 	}
 	if prep.resetSteps {
+		// Reject stale direct requests before resetting the new owner's steps.
+		if err := s.bindConsultReader(ctx, c, req, seat, sessID); err != nil {
+			return AutonomousSolveResult{}, err
+		}
 		reseeded := ExtractAgentTodoSteps(c.Details)
 		if reseeded == nil {
 			reseeded = []CaseStep{}
