@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,32 @@ func TestRoutineDiagnosticMasking(t *testing.T) {
 		if d.Stage != tc.stage || d.Code != tc.code || d.Detail != tc.detail || d.Action == "" || strings.Contains(d.Error(), "private") {
 			t.Errorf("unexpected diagnostic %v", d)
 		}
+	}
+}
+
+func TestRoutineDiagnosticFailureRecord(t *testing.T) {
+	d := diagnoseRoutine(sqliteFailure)
+	d.RunID, d.RetryCount = "run", 2
+	live := RoutineRunRecord{
+		RunID: d.RunID, PreviousRunID: "prior", Trigger: RoutineTriggerScheduled,
+		Status: RoutineStatusPaused, Stage: "paused", Diagnostic: d, Error: d.Error(),
+		RequestPrompt: "prompt-private", RequestSummary: "summary-private",
+		Activities:   []RoutineRunActivity{{Kind: "tool", Label: "label-private", Detail: "detail-private"}},
+		LatestOutput: "stream-private", FinalAnswer: "answer-private",
+		Artifacts: []RoutineRunArtifactRef{{URI: "uri-private", Version: 1, Title: "title-private"}},
+	}
+	got := routineFailureRecord(live)
+	raw, err := json.Marshal(got)
+	if err != nil || strings.Contains(string(raw), "private") {
+		t.Fatal("unsafe failure record")
+	}
+	if got.RunID != "run" || got.PreviousRunID != "prior" || got.Trigger != RoutineTriggerScheduled ||
+		got.Status != RoutineStatusPaused || got.Stage != "paused" || got.Error != d.Error() ||
+		got.Diagnostic == nil || got.Diagnostic.Code != "sqlite_open_failed" || got.Diagnostic.RetryCount != 2 {
+		t.Fatal("missing failure metadata")
+	}
+	if live.Activities[0].Label != "label-private" || live.Artifacts[0].Title != "title-private" {
+		t.Fatal("changed shared live history")
 	}
 }
 
@@ -141,6 +168,22 @@ func TestRoutineDiagnosticPauseResumeAndPublish(t *testing.T) {
 		if err != nil || len(issues) != 1 || issues[routineIssueID(c)].Body != c.Details {
 			t.Fatal("missing or stale local issue")
 		}
+		for name, obj := range map[string]any{"run": run, "inquiries": turns, "case": c, "issues": issues} {
+			data, marshalErr := json.Marshal(obj)
+			if marshalErr != nil || strings.Contains(string(data), "private") {
+				t.Errorf("unsafe %s", name)
+			}
+		}
+		if run.RequestPrompt != "" || run.RequestSummary != "" || len(run.Activities) != 0 || run.LatestOutput != "" || run.FinalAnswer != "" {
+			t.Error("failure retained execution content")
+		}
+		stored, readErr := os.ReadFile(svc.Scheduler().routineRunsPath())
+		var history []RoutineRunRecord
+		if readErr != nil || json.Unmarshal(stored, &history) != nil || len(history) != i+1 ||
+			history[i].RunID != run.RunID || history[i].Diagnostic == nil || history[i].Diagnostic.Code != code ||
+			strings.Contains(string(stored), "private") {
+			t.Error("unsafe persisted history")
+		}
 		raw, err := json.Marshal([]any{run, turns, c, issues})
 		if err != nil || strings.Contains(string(raw), "private") {
 			t.Fatal("unsafe diagnostic")
@@ -163,6 +206,12 @@ func TestRoutineDiagnosticPauseResumeAndPublish(t *testing.T) {
 			rt = due()
 		}
 		content, rec, err := st.ReadContent(ctx, zone.Open, trendsURI)
+		success, ok := svc.GetRoutineRun(zone.Open, rt.LastRunID)
+		if !ok || success.Diagnostic != nil || !strings.Contains(success.RequestPrompt, "prompt-private") ||
+			success.FinalAnswer != "published" || len(success.Artifacts) != 1 ||
+			(version == 1 && success.Trigger != RoutineTriggerManual) || (version == 2 && success.Trigger != RoutineTriggerScheduled) {
+			t.Fatal("missing successful run history")
+		}
 		if err != nil || rec.Version != version || rec.SourceRoutineRunID != rt.LastRunID || string(content) != fmt.Sprintf("fixture report %d", version) || rt.LastStatus != "ok" || rt.AutoPaused || rt.ConsecutiveErrors != 0 || rt.LastArtifactVersion != version {
 			t.Fatalf("v%d recovery %+v %v", version, rt, err)
 		}
