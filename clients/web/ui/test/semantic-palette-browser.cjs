@@ -100,6 +100,8 @@ const MATRIX = [
       page.on('pageerror', (e) => pageErrors.push(String(e)));
 
       const overflows = [];
+      const alignFailures = [];
+      let totalAlignedBlocks = 0;
       let minContrast = Infinity;
 
       await page.goto(`${baseUrl}/dashboard?ws=nerv`, { waitUntil: 'domcontentloaded', timeout: 25000 });
@@ -122,7 +124,8 @@ const MATRIX = [
 
         const check = await page.evaluate(() => {
           const docEl = document.documentElement;
-          const overflow = Math.max(0, Math.round(docEl.scrollWidth - window.innerWidth));
+          const vw = window.innerWidth;
+          const overflow = Math.max(0, Math.round(docEl.scrollWidth - vw));
           const probe = document.createElement('div');
           probe.style.position = 'fixed';
           probe.style.visibility = 'hidden';
@@ -156,13 +159,124 @@ const MATRIX = [
             }
           }
 
+          // Layout alignment checks: toolbar, rail/view bounds, and major content blocks
+          const alignErrors = [];
+          const isVisibleRect = (el) => {
+            if (!el) return null;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return null;
+            const r = el.getBoundingClientRect();
+            if (r.width < 1 || r.height < 1) return null;
+            return r;
+          };
+
+          const tb = document.querySelector('header.toolbar');
+          const tbRect = isVisibleRect(tb);
+          if (!tbRect) {
+            alignErrors.push('toolbar missing/hidden');
+          } else {
+            if (tbRect.left < -2 || tbRect.right > vw + 2) {
+              alignErrors.push(`toolbar bounds [${Math.round(tbRect.left)},${Math.round(tbRect.right)}] exceed vw=${vw}`);
+            }
+            const tbItems = [...tb.querySelectorAll(':scope > *, .toolbar-controls > *')];
+            for (const item of tbItems) {
+              const r = isVisibleRect(item);
+              if (!r) continue;
+              if (r.top < tbRect.top - 4 || r.bottom > tbRect.bottom + 4) {
+                alignErrors.push(`toolbar item ${item.id || item.className} vertical misalignment`);
+              }
+              if (r.right > vw + 2) {
+                alignErrors.push(`toolbar item ${item.id || item.className} clips right edge (${Math.round(r.right)}>${vw})`);
+              }
+            }
+          }
+
+          const viewEl = document.getElementById('nerv-view');
+          const viewRect = isVisibleRect(viewEl);
+          if (!viewRect || viewRect.width < 260) {
+            alignErrors.push(`#nerv-view invalid rect (${viewRect ? Math.round(viewRect.width) : 0}px)`);
+          } else {
+            if (tbRect && viewRect.top < tbRect.bottom - 2) {
+              alignErrors.push(`#nerv-view overlaps toolbar (top=${Math.round(viewRect.top)} < tb.bottom=${Math.round(tbRect.bottom)})`);
+            }
+            if (viewRect.right > vw + 2) {
+              alignErrors.push(`#nerv-view exceeds vw (${Math.round(viewRect.right)}>${vw})`);
+            }
+            if (vw >= 1080) {
+              const railRect = isVisibleRect(document.getElementById('rail'));
+              if (railRect && railRect.width > 10 && viewRect.left < railRect.right - 2) {
+                alignErrors.push(`#nerv-view overlaps #rail (${Math.round(viewRect.left)}<${Math.round(railRect.right)})`);
+              }
+            }
+          }
+
+          const rawBlocks = viewEl
+            ? [...viewEl.querySelectorAll('.dash-box, .flow-panel, md-outlined-card, :scope > section, :scope > article')]
+            : [];
+          // Filter to outermost visible blocks (skip nested blocks inside another matched block)
+          const blockSet = new Set(rawBlocks);
+          const blocks = [];
+          for (const el of rawBlocks) {
+            let p = el.parentElement;
+            let nested = false;
+            while (p && p !== viewEl) {
+              if (blockSet.has(p)) { nested = true; break; }
+              p = p.parentElement;
+            }
+            if (nested) continue;
+            const r = isVisibleRect(el);
+            if (r) blocks.push({ el, r });
+          }
+
+          if (blocks.length === 0 && viewRect && viewRect.height < 40) {
+            alignErrors.push('no visible content blocks');
+          }
+
+          const byParent = new Map();
+          for (const b of blocks) {
+            if (viewRect && (b.r.left < viewRect.left - 6 || b.r.right > viewRect.right + 6 || b.r.right > vw + 2)) {
+              alignErrors.push(`block ${b.el.className || b.el.tagName} out of view bounds [${Math.round(b.r.left)},${Math.round(b.r.right)}]`);
+            }
+            const key = b.el.parentElement;
+            if (!byParent.has(key)) byParent.set(key, []);
+            byParent.get(key).push(b);
+          }
+
+          // Sibling overlap check within each container
+          for (const sibs of byParent.values()) {
+            for (let i = 0; i < sibs.length; i++) {
+              for (let j = i + 1; j < sibs.length; j++) {
+                const a = sibs[i].r;
+                const b = sibs[j].r;
+                const ovW = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+                const ovH = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+                if (ovW > 4 && ovH > 4) {
+                  alignErrors.push(`sibling overlap (${Math.round(ovW)}x${Math.round(ovH)}px)`);
+                }
+              }
+            }
+          }
+
+          // Mobile single-column left-edge alignment check
+          if (vw <= 480 && blocks.length >= 2) {
+            const lefts = blocks.map(b => Math.round(b.r.left));
+            const spread = Math.max(...lefts) - Math.min(...lefts);
+            if (spread > 24) {
+              alignErrors.push(`mobile left-edge alignment spread ${spread}px > 24px`);
+            }
+          }
+
           probe.remove();
-          return { overflow, palette, dashMatch };
+          return { overflow, palette, dashMatch, alignErrors, blockCount: blocks.length };
         });
 
         if (check.overflow > 1) {
           overflows.push(`${route}=${check.overflow}px`);
         }
+        if (check.alignErrors.length > 0) {
+          alignFailures.push(`${route}: ${check.alignErrors.join('; ')}`);
+        }
+        totalAlignedBlocks += check.blockCount;
         if (!check.dashMatch) {
           throw new Error(`[${cfg.name}] ${route}: --dash-* accents diverged from --nerv-status-*`);
         }
@@ -187,11 +301,14 @@ const MATRIX = [
       if (overflows.length > 0) {
         throw new Error(`[${cfg.name}] horizontal overflow detected: ${overflows.join(', ')}`);
       }
+      if (alignFailures.length > 0) {
+        throw new Error(`[${cfg.name}] layout alignment failure: ${alignFailures.join(' | ')}`);
+      }
       if (pageErrors.length > 0) {
         throw new Error(`[${cfg.name}] pageerror detected: ${pageErrors.join(' | ')}`);
       }
 
-      console.log(`PASS 1578-matrix (${cfg.name}): screens=${SCREENS.length}/7 overflow=0 5-tones=distinct minContrast=${minContrast.toFixed(2)}:1 pageerrors=0`);
+      console.log(`PASS 1578-matrix (${cfg.name}): screens=${SCREENS.length}/7 aligned=${SCREENS.length}/7(toolbar=ok,rail=ok,blocks=${totalAlignedBlocks},overlaps=0) overflow=0 5-tones=distinct minContrast=${minContrast.toFixed(2)}:1 pageerrors=0`);
       await ctx.close();
     }
   } finally {
