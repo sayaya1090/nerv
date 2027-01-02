@@ -116,6 +116,8 @@ type peerResult struct {
 	err  error
 }
 type peerGroup struct {
+	stepGeneration       uint64
+	boundStep            bool
 	svc                  *Service
 	c                    *caseflow.Case
 	owner                archetype.Seat
@@ -1162,6 +1164,12 @@ func (s *Service) withCasePeers(ctx context.Context, c *caseflow.Case, seat arch
 		}
 	}()
 	g := &peerGroup{svc: s, c: c, owner: seat, session: session, step: step, runID: runID, cell: cell, request: prompt, ctx: life, results: make(chan peerResult)}
+	for _, st := range s.ListCaseSteps(c.ID, c.Zone, c.Zone) {
+		if st.StepID == step {
+			g.stepGeneration, g.boundStep = st.OwnerGeneration, true
+			break
+		}
+	}
 	defer func() { g.mu.Lock(); g.closed = true; g.mu.Unlock(); cancel(); g.wg.Wait() }()
 	events, err := s.store.ReadCase(life, c.ID, 0)
 	if err != nil {

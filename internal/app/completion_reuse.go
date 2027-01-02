@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 
 	"github.com/sayaya1090/nerv/internal/core/caseflow"
 	"github.com/sayaya1090/nerv/internal/core/ledger"
@@ -86,7 +87,7 @@ func (s *Service) assessmentFingerprint(ctx context.Context, provider port.Judgm
 		wf.PostMerge = &p
 	}
 	instruction, input := completionInput(c.Goal, request, report, assessmentCriteria(steps), changed, wf)
-	raw, err := json.Marshal([]any{"completion-v1", instruction, input, assessmentCriteria(plan), c.ID, c.Zone, c.WorkspaceID, c.ProjectID, c.TargetReleaseID, c.TargetBranch, c.VerificationTarget, c.Repair, approvalScope(c), c.ProtectedPathsAllowed(), t.seat, t.session, t.step, t.cell.RepoID, t.cell.BaseSHA, wf.branch, r.ReleaseID, r.TargetRepoID, r.Policy, r.Deployment.Connector, r.Deployment.CandidateSHA, r.Deployment.Candidates, r.State, r.PRForbidden(), fmt.Sprintf("%T", judge), policy})
+	raw, err := json.Marshal([]any{"completion-v2", runtime.GOOS, runtime.GOARCH, runtime.Version(), h.Current, last.ID, c.AssignedSeat, c.AssignedSession, instruction, input, assessmentCriteria(plan), c.ID, c.Zone, c.WorkspaceID, c.ProjectID, c.TargetReleaseID, c.TargetBranch, c.VerificationTarget, c.Repair, approvalScope(c), c.ProtectedPathsAllowed(), t.seat, t.session, t.step, t.cell.RepoID, t.cell.BaseSHA, wf.branch, r.ReleaseID, r.TargetRepoID, r.Policy, r.Deployment.Connector, r.Deployment.CandidateSHA, r.Deployment.Candidates, r.State, r.PRForbidden(), fmt.Sprintf("%T", judge), policy})
 	if err != nil {
 		return ""
 	}

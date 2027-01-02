@@ -170,6 +170,7 @@ func (s *Server) enqueueOrDispatchSolve(c *caseflow.Case, req app.AutonomousSolv
 		}); rErr == nil {
 			c.AssignedSeat = reassigned.AssignedSeat
 			c.AssignedSession = reassigned.AssignedSession
+			c.ExecutionGeneration = reassigned.ExecutionGeneration
 		} else if !errors.Is(rErr, app.ErrCaseFinalized) {
 			log.Printf("persist case assignee on dispatch %s -> %s: %v", c.ID, seatKey, rErr)
 		}
@@ -439,7 +440,12 @@ func (s *Server) ResumeConsultations(ctx context.Context) {
 	if s.svc == nil || !s.svc.HasInvestigationEngine() {
 		return
 	}
-	s.svc.VisitDependencyResumes(ctx, func(c *caseflow.Case, seq int64) {
+	seen := map[string]int64{}
+	resumeDependency := func(c *caseflow.Case, seq int64) {
+		if seen[c.ID] == seq {
+			return
+		}
+		seen[c.ID] = seq
 		for _, r := range s.svc.ListActiveRuns(c.Zone) {
 			if r.CaseID == c.ID {
 				return
@@ -455,15 +461,16 @@ func (s *Server) ResumeConsultations(ctx context.Context) {
 		}
 		priority := s.svc.DefectPriority(ctx, c, seq)
 		s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: seat, SessionID: session, Dispatch: app.CaseDispatch{Source: "dependencies", Priority: priority, DependencySeq: seq}})
-	})
-	if err := s.svc.VisitConsultResumes(ctx, func(c *caseflow.Case, seq int64) {
+	}
+	s.svc.VisitDependencyResumes(ctx, resumeDependency)
+	if err := s.svc.VisitPendingResumes(ctx, func(c *caseflow.Case, seq int64) {
 		for _, r := range s.svc.ListActiveRuns(c.Zone) {
 			if r.CaseID == c.ID {
 				return
 			}
 		}
 		s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: c.AssignedSeat, SessionID: c.AssignedSession, Dispatch: app.CaseDispatch{Source: "consult_resume", ResumeSeq: seq}})
-	}); err != nil && ctx.Err() == nil {
+	}, resumeDependency); err != nil && ctx.Err() == nil {
 		log.Printf("consultation recovery: %v", err)
 	}
 }

@@ -23,12 +23,14 @@ type consultResume struct {
 }
 
 type CaseProgress struct {
-	State   string `json:"state"`
-	Owner   string `json:"owner,omitempty"`
-	Target  string `json:"target,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-	Next    string `json:"next,omitempty"`
-	History bool   `json:"history,omitempty"`
+	Stage          caseflow.HillState `json:"stage,omitempty"`
+	ExecutionState string             `json:"execution_state,omitempty"`
+	State          string             `json:"state"`
+	Owner          string             `json:"owner,omitempty"`
+	Target         string             `json:"target,omitempty"`
+	Reason         string             `json:"reason,omitempty"`
+	Next           string             `json:"next,omitempty"`
+	History        bool               `json:"history,omitempty"`
 }
 
 type CaseDispatch struct {
@@ -194,6 +196,12 @@ func (s *Service) consultationProgress(ctx context.Context, c *caseflow.Case, ev
 
 // Do not infer authorization from legacy coordinating states.
 func (s *Service) VisitConsultResumes(ctx context.Context, visit func(*caseflow.Case, int64)) error {
+	return s.VisitPendingResumes(ctx, visit, nil)
+}
+
+// VisitPendingResumes also finds rechecks without a dependency graph entry.
+// Reuse the existing scan so a restart cannot lose an accepted inbox decision.
+func (s *Service) VisitPendingResumes(ctx context.Context, visit, recheck func(*caseflow.Case, int64)) error {
 	ids, err := s.store.ListCases(ctx)
 	if err != nil {
 		return err
@@ -203,7 +211,28 @@ func (s *Service) VisitConsultResumes(ctx context.Context, visit func(*caseflow.
 			return ctx.Err()
 		}
 		c, err := s.LoadCase(ctx, id)
-		if err != nil || c.State != caseflow.Coordinating {
+		if err != nil {
+			continue
+		}
+		if recheck != nil && (c.State == caseflow.Investigating || c.State == caseflow.Coordinating) && s.checkZoneAllowedByTier(c.Zone) == nil {
+			for _, card := range c.Decisions {
+				if !card.Resolved || !card.IsDefectRecheck(card.SelectedOption) {
+					continue
+				}
+				current, evs, e := s.LoadCaseWithEvents(ctx, id)
+				if e != nil {
+					break
+				}
+				wait := defectWait(evs, dependencyWait(evs))
+				if wait.Request != "" && current.Decisions[wait.Request].IsDefectRecheck("retry_after_fix") {
+					if seq, reason := s.DefectRecheckDispatch(ctx, current, evs, wait.Request); reason == "" && s.DependencyRemaining(ctx, current) == 0 {
+						recheck(current, seq)
+					}
+				}
+				break
+			}
+		}
+		if c.State != caseflow.Coordinating {
 			continue
 		}
 		c, events, err := s.LoadCaseWithEvents(ctx, id)
@@ -299,6 +328,9 @@ func (s *Service) ClaimDispatch(ctx context.Context, c *caseflow.Case, d CaseDis
 	if err != nil {
 		return err
 	}
+	if fresh.ExecutionGeneration != c.ExecutionGeneration || d.Source != "manual" && (fresh.Interrupted || operatorHold(fresh, events) != "") {
+		return errResumeChanged
+	}
 	if len(events) == 0 || fresh.Zone != c.Zone || fresh.WorkspaceID != c.WorkspaceID || fresh.AssignedSeat != c.AssignedSeat || fresh.AssignedSession != c.AssignedSession || fresh.State != c.State || fresh.Aborted != c.Aborted || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived {
 		return errResumeChanged
 	}
@@ -363,9 +395,13 @@ func (s *Service) startConsultDispatch(ctx context.Context, c *caseflow.Case, d 
 	return errResumeChanged
 }
 
-func (s *Service) CaseProgress(ctx context.Context, c *caseflow.Case, events []ledger.Event) CaseProgress {
+func (s *Service) CaseProgress(ctx context.Context, c *caseflow.Case, events []ledger.Event) (p CaseProgress) {
+	defer func() { p.Stage = c.State; p.ExecutionState = p.State }()
 	if c.Aborted || c.State == caseflow.Closed || c.State == caseflow.Verified {
 		return CaseProgress{}
+	}
+	if c.Interrupted {
+		return CaseProgress{State: "blocked", Owner: "operator", Reason: "작업 중단", Next: "케이스에서 명시적으로 재개"}
 	}
 	if c.ParentCase != "" && c.State == caseflow.AtRisk {
 		if parent, pe, err := s.LoadCaseWithEvents(ctx, c.ParentCase); err == nil && parent.Zone == c.Zone && parent.WorkspaceID == c.WorkspaceID {

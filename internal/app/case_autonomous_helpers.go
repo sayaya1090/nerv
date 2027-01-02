@@ -95,6 +95,9 @@ func (s *Service) prepareAutonomousSolveContext(ctx context.Context, req Autonom
 	if err := s.WaitForDependencies(ctx, c); err != nil {
 		return nil, err
 	}
+	if c.Interrupted && !req.OperatorResume && req.Dispatch.Request != "" {
+		return nil, errOperatorHold
+	}
 	if req.Dispatch.ResumeSeq != 0 && (c.Interrupted || c.Aborted || c.State != caseflow.Coordinating || c.AssignedSeat != req.SeatID || c.AssignedSession != req.SessionID || hasUnresolvedBlockingDecision(c) || s.GetCaseArchive(c.ID, c.Zone, c.Zone).Archived) {
 		return nil, errResumeChanged
 	}

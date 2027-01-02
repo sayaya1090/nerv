@@ -306,6 +306,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		}
 		c.State = p.To
 		c.Interrupted = p.To == caseflow.Coordinating && (p.Interrupted || ev.Actor == (ledger.Actor{Kind: "manager", ID: "steer"}) || p.Reason == stalledRunRecoveryReason)
+		if c.Interrupted || p.To == caseflow.Closed {
+			c.ExecutionGeneration = ev.Seq
+		}
 		if p.To != caseflow.Closed {
 			c.Aborted = false
 		}
@@ -475,6 +478,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 		}
 	case ledger.CaseDispatch:
 		var d CaseDispatch
+		if c != nil && json.Unmarshal(ev.Data, &d) == nil && d.Phase == "dispatch" {
+			c.ExecutionGeneration = ev.Seq
+		}
 		if c != nil && json.Unmarshal(ev.Data, &d) == nil && d.Phase == "dependency_wait" && d.DefectSource == c.ID && c.ID != "" {
 			clear(passedTasks)
 			c.GatesPassed = 0
@@ -600,6 +606,9 @@ func applyCaseLedgerEvent(caseID string, c *caseflow.Case, passedTasks map[strin
 			return nil, err
 		}
 		if seat := strings.TrimSpace(p.AssignedSeat); seat != "" {
+			if seat != c.AssignedSeat || strings.TrimSpace(p.AssignedSession) != c.AssignedSession {
+				c.ExecutionGeneration = ev.Seq
+			}
 			c.AssignedSeat = seat
 			c.AssignedSession = strings.TrimSpace(p.AssignedSession)
 		}

@@ -221,6 +221,7 @@ func (o *CaseProposalOverride) Normalized() *CaseProposalOverride {
 }
 
 type decisionResolvedPayload struct {
+	ExecutionAction string `json:"execution_action,omitempty"`
 	*ProposalAudit
 	DecisionID           string                `json:"decision_id"`
 	Action               string                `json:"action"`

@@ -57,9 +57,14 @@ func (s *Service) solveCaseBySteps(
 			return s.pauseForCaseTime(ctx, c, lastSeatID, lastSessID, totalMinutes)
 		}
 		saveProgress := func() ([]CaseStep, error) {
-			return s.editCaseSteps(c.ID, c.Zone, func(current []CaseStep) []CaseStep {
+			matched := false
+			updated, err := s.editCaseSteps(c.ID, c.Zone, func(current []CaseStep) []CaseStep {
 				for j := range current {
 					if current[j].StepID == workingSteps[i].StepID {
+						if current[j].OwnerGeneration != workingSteps[i].OwnerGeneration {
+							return current
+						}
+						matched = true
 						if current[j].Completion == workingSteps[i].Completion && current[j].Title == workingSteps[i].Title && current[j].AssignedSeat == workingSteps[i].AssignedSeat {
 							current[j].verifiedNow = workingSteps[i].verifiedNow
 						}
@@ -72,6 +77,18 @@ func (s *Service) solveCaseBySteps(
 				}
 				return current
 			})
+			if err == nil && !matched {
+				return nil, errResumeChanged
+			}
+			if err == nil {
+				for _, st := range updated {
+					if st.StepID == workingSteps[i].StepID {
+						workingSteps[i].OwnerGeneration = st.OwnerGeneration
+						break
+					}
+				}
+			}
+			return updated, err
 		}
 		stepSeatID := firstNonEmptyStr(workingSteps[i].AssignedSeat, leadSeat.SeatID)
 		stepSeat, ok := seats[stepSeatID]
@@ -319,7 +336,7 @@ func (s *Service) solveCaseBySteps(
 					// A streamed done marker cannot turn a failed execution into success.
 					// Legacy rows can retain only the session. Resolve the same
 					// lead fallback as dispatch, never the current worker by default.
-					sameOwner := firstNonEmptyStr(step.AssignedSeat, leadSeat.SeatID) == stepSeatID && step.AssignedSession == stepSessID
+					sameOwner := step.OwnerGeneration == workingSteps[i].OwnerGeneration && firstNonEmptyStr(step.AssignedSeat, leadSeat.SeatID) == stepSeatID && step.AssignedSession == stepSessID
 					stillAssigned = sameOwner && (step.Status == "in_progress" || execErr != nil)
 					workingSteps[i].Todos = step.Todos
 					break
@@ -373,7 +390,7 @@ func (s *Service) solveCaseBySteps(
 			if fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID); err != nil {
 				release()
 				return AutonomousSolveResult{}, err
-			} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
+			} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" || fresh.ExecutionGeneration != c.ExecutionGeneration {
 				return s.finalizeHaltedTurn(ctx, turnHaltRequest{
 					Reason:        turnHaltCaseBlockedOrAborted,
 					Case:          c,
@@ -388,7 +405,10 @@ func (s *Service) solveCaseBySteps(
 					BeforeReturn:  release,
 				})
 			}
-			if !stillAssigned {
+			if interrupted && execErr == nil {
+				execErr = context.Canceled
+			}
+			if !stillAssigned && execErr == nil {
 				stepReassigned = true
 				break
 			}

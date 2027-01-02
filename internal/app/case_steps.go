@@ -48,6 +48,7 @@ func (s CaseStepStatus) IsTerminal() bool {
 // agent's Todo tool calls / checklist output (`magi` todos.changed/todowrite, `agy` update_steps, `claude` TodoWrite,
 // `codex` update_plan/todo_list, `opencode` todowrite, or Markdown task lists) or updated directly via API.
 type CaseStep struct {
+	OwnerGeneration  uint64 `json:"owner_generation,omitempty"`
 	verifiedNow      bool   // set only by the solver after recording the runner result
 	Phase            string `json:"phase,omitempty"`
 	VerificationKind string `json:"verification_kind,omitempty"`
@@ -611,6 +612,10 @@ func (s *Service) writeCaseSteps(cleanID string, caseZone zone.Zone, change func
 		var prior []CaseStep
 		for _, old := range prev {
 			if old.StepID == normalized[i].StepID {
+				st.OwnerGeneration = old.OwnerGeneration
+				if old.AssignedSeat != st.AssignedSeat || old.AssignedSession != st.AssignedSession {
+					st.OwnerGeneration++
+				}
 				newOwner = newOwner && old.AssignedSeat != st.AssignedSeat
 				if old.Status == CaseStepDone && old.Completion == st.Completion && old.AssignedSeat == st.AssignedSeat && old.Title == st.Title {
 					needsProof = false

@@ -272,12 +272,30 @@ func TestDefectRecheckDurableClaim(t *testing.T) {
 	if reason != "" || seq == 0 {
 		t.Fatalf("%s, state=%s seat=%s wait=%d", reason, current.State, current.AssignedSeat, dependencyWait(events))
 	}
+	recovered := 0
+	recoverPending := func() {
+		if err := s.VisitPendingResumes(ctx, func(*caseflow.Case, int64) { t.Fatal("unexpected consultation") }, func(found *caseflow.Case, n int64) {
+			if found.ID == c.ID && n == seq {
+				recovered++
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recoverPending()
+	if recovered != 1 {
+		t.Fatal("missing durable recheck")
+	}
 	d := CaseDispatch{Source: "dependencies", Request: "run-1", Seat: current.AssignedSeat, DependencySeq: seq}
 	if err := s.ClaimDispatch(ctx, current, d); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ClaimDispatch(ctx, current, d); err == nil {
 		t.Fatal("duplicate claim")
+	}
+	recoverPending()
+	if recovered != 1 {
+		t.Fatal("consumed recheck repeated")
 	}
 	if err := s.ResolveDecision(ctx, c.ID, recheck, "retry_after_fix"); err == nil {
 		t.Fatal("duplicate resolution")

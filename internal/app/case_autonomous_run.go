@@ -628,7 +628,7 @@ func (s *Service) SolveCaseAutonomously(ctx context.Context, req AutonomousSolve
 
 		if fresh, events, err := s.LoadCaseWithEvents(ctx, c.ID); err != nil {
 			return AutonomousSolveResult{}, err
-		} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" {
+		} else if fresh.Aborted || hasUnresolvedBlockingDecision(fresh) || operatorHold(fresh, events) != "" || fresh.ExecutionGeneration != c.ExecutionGeneration {
 			return s.finalizeHaltedTurn(ctx, turnHaltRequest{
 				Reason:        turnHaltCaseBlockedOrAborted,
 				Case:          c,

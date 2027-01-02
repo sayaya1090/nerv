@@ -419,43 +419,44 @@ type SeatCandidate struct {
 }
 
 type Case struct {
-	ApprovedDefects    string                  `json:"-"` // Replayed subset of Details for isolated peer review.
-	SeatRecommendation *SeatRecommendation     `json:"seat_recommendation,omitempty"`
-	Repair             *RepairAssignment       `json:"repair,omitempty"`
-	CreatedAt          string                  `json:"created_at,omitempty"`
-	BackMerge          *BackMergeProgress      `json:"back_merge,omitempty"`
-	ProjectID          string                  `json:"project_id,omitempty"`
-	WorkspaceID        string                  `json:"workspace_id,omitempty"`
-	HandoffResult      *HandoffResult          `json:"handoff_result,omitempty"`
-	VerificationTarget *VerificationTarget     `json:"verification_target,omitempty"`
-	RemoteHandoff      *RemoteHandoffRef       `json:"remote_handoff,omitempty"`
-	ParentCase         string                  `json:"parent_case,omitempty"`
-	ID                 string                  `json:"case_id"`
-	Goal               string                  `json:"goal"`
-	Details            string                  `json:"details,omitempty"`
-	AssignedSeat       string                  `json:"assigned_seat,omitempty"`
-	AssignedSession    string                  `json:"assigned_session,omitempty"`
-	TargetBranch       string                  `json:"target_branch,omitempty"`
-	TargetReleaseID    string                  `json:"target_release_id,omitempty"`
-	AutoMergeOnVerify  bool                    `json:"auto_merge_on_verify,omitempty"`
-	SourceRoutineID    string                  `json:"source_routine_id,omitempty"`
-	SourceRoutineRunID string                  `json:"source_routine_run_id,omitempty"`
-	SourceRoutineTitle string                  `json:"source_routine_title,omitempty"`
-	ExternalRef        string                  `json:"external_ref,omitempty"`
-	ExternalURL        string                  `json:"external_url,omitempty"`
-	ExternalPRRefs     []string                `json:"external_pr_refs,omitempty"`
-	ExternalPRURLs     map[string]string       `json:"external_pr_urls,omitempty"`
-	PullRequests       []CasePullRequest       `json:"pull_requests,omitempty"`
-	Zone               zone.Zone               `json:"zone"`
-	State              HillState               `json:"state"`
-	Interrupted        bool                    `json:"interrupted,omitempty"`
-	Aborted            bool                    `json:"aborted,omitempty"`
-	ResumeTarget       HillState               `json:"resume_target,omitempty"`
-	EvidenceSecured    bool                    `json:"evidence_secured"`
-	Appetite           Appetite                `json:"appetite"`
-	GatesPassed        int                     `json:"gates_passed"`
-	GatesTotal         int                     `json:"gates_total"`
-	Decisions          map[string]DecisionItem `json:"decisions"`
+	ApprovedDefects     string                  `json:"-"` // Replayed subset of Details for isolated peer review.
+	SeatRecommendation  *SeatRecommendation     `json:"seat_recommendation,omitempty"`
+	Repair              *RepairAssignment       `json:"repair,omitempty"`
+	CreatedAt           string                  `json:"created_at,omitempty"`
+	BackMerge           *BackMergeProgress      `json:"back_merge,omitempty"`
+	ProjectID           string                  `json:"project_id,omitempty"`
+	WorkspaceID         string                  `json:"workspace_id,omitempty"`
+	HandoffResult       *HandoffResult          `json:"handoff_result,omitempty"`
+	VerificationTarget  *VerificationTarget     `json:"verification_target,omitempty"`
+	RemoteHandoff       *RemoteHandoffRef       `json:"remote_handoff,omitempty"`
+	ParentCase          string                  `json:"parent_case,omitempty"`
+	ID                  string                  `json:"case_id"`
+	Goal                string                  `json:"goal"`
+	Details             string                  `json:"details,omitempty"`
+	AssignedSeat        string                  `json:"assigned_seat,omitempty"`
+	AssignedSession     string                  `json:"assigned_session,omitempty"`
+	TargetBranch        string                  `json:"target_branch,omitempty"`
+	TargetReleaseID     string                  `json:"target_release_id,omitempty"`
+	AutoMergeOnVerify   bool                    `json:"auto_merge_on_verify,omitempty"`
+	SourceRoutineID     string                  `json:"source_routine_id,omitempty"`
+	SourceRoutineRunID  string                  `json:"source_routine_run_id,omitempty"`
+	SourceRoutineTitle  string                  `json:"source_routine_title,omitempty"`
+	ExternalRef         string                  `json:"external_ref,omitempty"`
+	ExternalURL         string                  `json:"external_url,omitempty"`
+	ExternalPRRefs      []string                `json:"external_pr_refs,omitempty"`
+	ExternalPRURLs      map[string]string       `json:"external_pr_urls,omitempty"`
+	PullRequests        []CasePullRequest       `json:"pull_requests,omitempty"`
+	Zone                zone.Zone               `json:"zone"`
+	State               HillState               `json:"state"`
+	ExecutionGeneration int64                   `json:"execution_generation,omitempty"`
+	Interrupted         bool                    `json:"interrupted,omitempty"`
+	Aborted             bool                    `json:"aborted,omitempty"`
+	ResumeTarget        HillState               `json:"resume_target,omitempty"`
+	EvidenceSecured     bool                    `json:"evidence_secured"`
+	Appetite            Appetite                `json:"appetite"`
+	GatesPassed         int                     `json:"gates_passed"`
+	GatesTotal          int                     `json:"gates_total"`
+	Decisions           map[string]DecisionItem `json:"decisions"`
 }
 
 // New creates a Case in Triage state.

@@ -107,7 +107,7 @@ func TestCaseStepOwnerExecution(t *testing.T) {
 
 func TestCaseStepOwnerReassignment(t *testing.T) {
 	for _, tc := range []struct{ name, seat, session string }{
-		{"seat", "Release QA", "sess-1"}, {"session", "UI/UX", "sess-2"},
+		{"seat", "Release QA", "sess-1"}, {"session", "UI/UX", "sess-2"}, {"return", "UI/UX", "sess-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const id = "CASE-REASSIGN"
@@ -129,6 +129,12 @@ func TestCaseStepOwnerReassignment(t *testing.T) {
 					t.Fatalf("calls=%d steps=%+v", calls, steps)
 				}
 				if calls == 1 {
+					if tc.name == "return" {
+						steps[0].AssignedSeat = "Release QA"
+						if _, err := s.SaveCaseSteps(id, zone.Secure, steps); err != nil {
+							return err
+						}
+					}
 					steps[0].AssignedSeat, steps[0].AssignedSession = tc.seat, tc.session
 					_, err := s.SaveCaseSteps(id, zone.Secure, steps)
 					return err
