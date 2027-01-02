@@ -57,10 +57,12 @@ const MATRIX = [
 
 async function enterDemo(page) {
   const demoBtn = page.getByText(/관리자로 체험|Try as Admin/i).first();
-  if (await demoBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+  const dashboard = page.locator('#nerv-view[data-screen="dashboard"]');
+  await demoBtn.or(dashboard).first().waitFor({ state: 'visible', timeout: 10000 });
+  if (await demoBtn.isVisible()) {
     await demoBtn.click();
   }
-  await page.waitForSelector('header, nav, main', { timeout: 10000 });
+  await dashboard.waitFor({ state: 'visible', timeout: 10000 });
 }
 
 async function runScenario(browser, baseUrl, cfg) {
