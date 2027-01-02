@@ -30,6 +30,10 @@ type BackMergeCheckError struct {
 	message string
 }
 
+func (e *BackMergeCheckError) BackMergeDiagnostic() (string, string, string) {
+	return e.Code, e.Field, e.message
+}
+
 func (e *BackMergeCheckError) Error() string { return e.message }
 
 func (g *GitHubConnector) CheckBackMergePolicy(ctx context.Context, p delivery.BackMergePolicy) error {

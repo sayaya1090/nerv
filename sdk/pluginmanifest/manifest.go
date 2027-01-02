@@ -11,6 +11,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -198,6 +199,17 @@ func ValidateUIMode(m Manifest) error {
 	return nil
 }
 
+// SourceConfigurationRead is limited to the source provider selected by the host.
+const SourceConfigurationRead = "source.configuration.read"
+
+func (p Pin) SourceProvider() string {
+	provider, ok := strings.CutPrefix(p.Projection, SourceConfigurationRead+":")
+	if !ok || len(provider) > 63 || !identifier.MatchString(provider) {
+		return ""
+	}
+	return provider
+}
+
 func validAccess(m Manifest) bool {
 	// A read projection is mandatory. No ambient permissions or implied writes.
 	if !slices.Contains(m.Extensions, "api.read") || !slices.Contains(m.Permissions, "workspace.read") {
@@ -205,7 +217,7 @@ func validAccess(m Manifest) bool {
 	}
 	allowed := []string{"api.read", "ui.iframe", "ui.host_data", "ui.design_system", "ui.guide", "api.command"}
 	permissions := []string{"workspace.read", "case.read", "plugin.data.write"}
-	if slices.Contains(m.Permissions, CouplingRead) || slices.Contains(m.Permissions, AnalysisRead) {
+	if slices.Contains(m.Permissions, CouplingRead) || slices.Contains(m.Permissions, AnalysisRead) || slices.Contains(m.Permissions, SourceConfigurationRead) {
 		return m.Installation == "workspace" && m.DataVersion == 1 && len(m.Permissions) == 2 &&
 			subset(m.Extensions, []string{"api.read", "ui.iframe", "ui.design_system", "ui.host_data", "ui.guide"})
 	}
@@ -243,7 +255,11 @@ func Verify(raw, signature []byte, artifact io.Reader, pin Pin, wantVersion stri
 	if !ed25519.Verify(pin.PublicKey, raw, signature) {
 		return Manifest{}, ErrSignature
 	}
-	if (pin.Projection != "" && pin.Projection != CouplingRead && pin.Projection != AnalysisRead) || slices.Contains(m.Permissions, AnalysisRead) != (pin.Projection == AnalysisRead) || slices.Contains(m.Permissions, CouplingRead) != (pin.Projection == CouplingRead) {
+	source := pin.SourceProvider() != ""
+	if (pin.Projection != "" && pin.Projection != CouplingRead && pin.Projection != AnalysisRead && !source) ||
+		slices.Contains(m.Permissions, AnalysisRead) != (pin.Projection == AnalysisRead) ||
+		slices.Contains(m.Permissions, SourceConfigurationRead) != source ||
+		slices.Contains(m.Permissions, CouplingRead) != (pin.Projection == CouplingRead) {
 		return Manifest{}, ErrSource
 	}
 	if m.Version != wantVersion {

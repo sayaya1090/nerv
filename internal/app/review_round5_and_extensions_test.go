@@ -151,11 +151,11 @@ func TestReviewRound5_AllSixFindingsAndAuditFixes(t *testing.T) {
 		}})
 	}))
 	defer ciSrv.Close()
-	ghA, _ := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghA, _ := connector.NewExternalConnector(config.IntegrationProfile{
 		Name: "gh-a", Provider: "github", Repo: "acme/service-a", Zone: zone.Secure,
 		APIBaseURL: ciSrv.URL, SyncMode: "envelope_only", RequiredWorkflows: []string{"ci.yml"},
 	}, true)
-	ghB, _ := connector.NewGitHubConnector(config.IntegrationProfile{
+	ghB, _ := connector.NewExternalConnector(config.IntegrationProfile{
 		Name: "gh-b", Provider: "github", Repo: "acme/service-b", Zone: zone.Secure,
 		APIBaseURL: ciSrv.URL, SyncMode: "envelope_only", RequiredWorkflows: []string{"ci.yml"},
 	}, true)
@@ -594,7 +594,7 @@ func TestReviewRound6_CanaryCompletenessAmbiguitySchedulerToggleAndConcurrency(t
 	}
 
 	// 6. Same-zone connector selection & outbound read policy for CI, GitOps, and Canary:
-	openGH, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	openGH, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:     "gh-open-only",
 		Provider: "github",
 		Zone:     zone.Open,
@@ -654,7 +654,7 @@ func TestReviewRound6_CanaryCompletenessAmbiguitySchedulerToggleAndConcurrency(t
 	}
 
 	// Secure connectors targeting public hosts without allow_outbound_push (or under vpc-private) MUST be blocked on read!
-	secPublicGH, err := connector.NewGitHubConnector(config.IntegrationProfile{
+	secPublicGH, err := connector.NewExternalConnector(config.IntegrationProfile{
 		Name:              "gh-sec-pub",
 		Provider:          "github",
 		Zone:              zone.Secure,

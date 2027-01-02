@@ -18,8 +18,13 @@ import (
 	"github.com/sayaya1090/nerv/internal/port"
 )
 
+func init() {
+	optionalProviders["github"] = func(profile config.IntegrationProfile, loopback bool) (port.ExternalConnector, error) {
+		return NewGitHubConnector(profile, loopback)
+	}
+}
+
 const (
-	maxConnectorResponseBytes = 2 << 20 // 2 MiB
 	maxGitHubETagCacheEntries = 256
 	defaultGitHubRateBackoff  = 60 * time.Second
 	maxGitHubRateBackoff      = 1 * time.Hour
@@ -39,10 +44,12 @@ type GitHubConnector struct {
 
 	cacheMu         sync.Mutex
 	etagCache       map[string]ghETagEntry
-	failureLogCache map[string]ghFailureLogEntry
+	failureLogCache map[string]ciFailureLogEntry
 	throttle        githubRequestBlock
 	strikes         uint
 	reads           map[string]*githubRead
+	prCreates       map[[2]string]chan struct{}
+	prRecheckUntil  map[[2]string]time.Time
 	nowFn           func() time.Time
 	issuesSince     string
 	syncStateDir    string
@@ -154,6 +161,9 @@ type ghPull struct {
 		SHA string `json:"sha"`
 	} `json:"head"`
 	Base struct {
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
 		Ref string `json:"ref"`
 	} `json:"base"`
 }
@@ -242,6 +252,9 @@ func (g *GitHubConnector) FetchOpenItemsWithSkip(ctx context.Context, skipIssue 
 	return issues, prs, nil
 }
 
+// GitHub authenticates the payload, not the delivery headers.
+func (*GitHubConnector) WebhookBodyIdentifiesEvent() bool { return true }
+
 // VerifyWebhookSignature verifies `X-Nerv-Signature-256` or `X-Hub-Signature-256`
 // against `os.Getenv(webhook_secret_env)` (fail-closed) for generic inbound triggers.
 func (g *GitHubConnector) VerifyWebhookSignature(headers map[string]string, body []byte) error {
@@ -259,14 +272,21 @@ func (g *GitHubConnector) VerifyAndParseWebhook(headers map[string]string, body 
 	if err := VerifyHMACSHA256(secret, sig, body); err != nil {
 		return nil, nil, err
 	}
-
+	// A shared webhook secret does not authorize a different repository.
+	// Legacy issue and pull payloads can omit the repository entirely.
 	var scope struct {
-		Repository struct {
-			FullName string `json:"full_name"`
-		}
+		Repository json.RawMessage `json:"repository"`
 	}
-	if json.Unmarshal(body, &scope) == nil && scope.Repository.FullName != "" && !strings.EqualFold(scope.Repository.FullName, g.Target()) {
-		return nil, nil, port.ErrInvalidWebhookSignature
+	if err := json.Unmarshal(body, &scope); err != nil {
+		return nil, nil, err
+	}
+	if scope.Repository != nil {
+		var repo struct {
+			Name string `json:"full_name"`
+		}
+		if json.Unmarshal(scope.Repository, &repo) != nil || !strings.EqualFold(repo.Name, g.prof.Repo) {
+			return nil, nil, fmt.Errorf("%w: %w", port.ErrInvalidWebhookSignature, ErrWebhookRepository)
+		}
 	}
 	event := strings.ToLower(headerValueCaseInsensitive(headers, "X-GitHub-Event"))
 	switch event {
@@ -501,21 +521,6 @@ func (g *GitHubConnector) mapIssue(gi ghIssue) port.ExternalIssueEnvelope {
 		URL:         strings.TrimSpace(gi.HTMLURL),
 		Labels:      labels,
 	}
-}
-
-const maxSyncedCommentsPerIssue = 100
-const maxSyncedCommentBytes = 4096
-
-func cleanCommentBody(raw string) string {
-	s := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
-	if len(s) > maxSyncedCommentBytes {
-		cut := maxSyncedCommentBytes
-		for cut > 0 && (s[cut]&0xC0) == 0x80 {
-			cut--
-		}
-		s = strings.TrimSpace(s[:cut])
-	}
-	return s
 }
 
 func mapGitHubComment(gc ghIssueComment) (port.ExternalIssueComment, bool) {

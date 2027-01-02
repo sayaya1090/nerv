@@ -216,6 +216,9 @@ func probeRead(ctx context.Context, p registeredPackage, input *organalysis.Requ
 	} else if input != nil {
 		request["payload"] = input
 	}
+	if provider := p.external.sourceProvider; provider != "" {
+		request["payload"] = sourceConfigurationPayload(provider, []string{})
+	}
 	raw, _ := json.Marshal(request)
 	out, err := pluginruntime.Invoke(ctx, p.external.wasm, raw)
 	var reply guestResponse

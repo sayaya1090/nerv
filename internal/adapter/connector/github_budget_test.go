@@ -49,7 +49,7 @@ func TestGitHubBudgetPOST(t *testing.T) {
 				if r.Method == "POST" {
 					if posts.Add(1) > 1 {
 						w.WriteHeader(201)
-						fmt.Fprint(w, `{"number":7,"html_url":"https://github.com/org/repo/pull/7","head":{"ref":"fix"},"base":{"ref":"main"}}`)
+						fmt.Fprint(w, `{"number":7,"state":"open","html_url":"https://github.com/org/repo/pull/7","head":{"ref":"fix","repo":{"full_name":"org/repo"}},"base":{"ref":"main","repo":{"full_name":"org/repo"}}}`)
 						return
 					}
 					w.Header().Set("Retry-After", tc.retry)
@@ -157,7 +157,7 @@ func TestGitHubBudgetLostPOST(t *testing.T) {
 					fmt.Fprint(w, "[]")
 					return
 				}
-				fmt.Fprint(w, `[{"number":7,"state":"open","html_url":"https://github.com/org/repo/pull/7","head":{"ref":"fix","repo":{"full_name":"org/repo"}},"base":{"ref":"main"}}]`)
+				fmt.Fprint(w, `[{"number":7,"state":"open","html_url":"https://github.com/org/repo/pull/7","head":{"ref":"fix","repo":{"full_name":"org/repo"}},"base":{"ref":"main","repo":{"full_name":"org/repo"}}}]`)
 			})
 			for range 2 {
 				pr, e := g.CreatePullRequest(t.Context(), port.CreatePRRequest{HeadBranch: "fix", BaseBranch: "main", Title: "x"})

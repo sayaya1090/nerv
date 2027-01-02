@@ -277,3 +277,37 @@ func TestUIModeCombinations(t *testing.T) {
 		})
 	}
 }
+
+func TestSourceConfigurationPin(t *testing.T) {
+	m, err := Parse(example(t, "json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := Pin{ID: m.ID, Source: m.Source, KeyID: m.KeyID, PublicKey: pub}
+	m.Permissions = []string{"workspace.read", SourceConfigurationRead}
+	verify := func(projection string, want error) {
+		t.Helper()
+		pin.Projection = projection
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = Verify(raw, ed25519.Sign(key, raw), bytes.NewReader(example(t, "fixture")), pin, m.Version)
+		if err != want {
+			t.Fatalf("%q: %v, want %v", projection, err, want)
+		}
+	}
+	verify("", ErrSource)
+	verify(CouplingRead, ErrSource)
+	verify(SourceConfigurationRead, ErrSource)
+	verify(SourceConfigurationRead+":../other", ErrSource)
+	verify(SourceConfigurationRead+":github", nil)
+	m.Permissions = append(m.Permissions, "case.read")
+	verify(SourceConfigurationRead+":github", ErrInvalid)
+	m.Permissions = []string{"workspace.read"}
+	verify(SourceConfigurationRead+":github", ErrSource)
+}
