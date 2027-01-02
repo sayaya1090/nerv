@@ -101,6 +101,12 @@
       "derived_from": ["docs/agent-collaboration"]
     },
     {
+      "path": "docs/ORG_OBSERVATION.md",
+      "artifact_uri": "docs/org-observation",
+      "title": "조직 분석 관측 계약과 작업별 의존성",
+      "derived_from": ["docs/org-optimization"]
+    },
+    {
       "path": "docs/ORG_OPTIMIZATION.md",
       "artifact_uri": "docs/org-optimization",
       "title": "NERV 에이전트 구성 진단과 승인 기반 프로비저닝 설계안",
