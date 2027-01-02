@@ -1046,6 +1046,50 @@ md-icon-button.chat-retry-btn {
   flex-wrap: wrap;
 }
 
+/* CASE-NERV-1583: Saved Open Codex connection selector & workspace guidance */
+.open-codex-connections-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-low);
+}
+.open-codex-connections-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.open-codex-conn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--nerv-font-mono);
+  font-size: var(--md-sys-typescale-label-small-size);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.open-codex-conn-chip:hover {
+  border-color: var(--md-sys-color-primary);
+  background: var(--md-sys-color-surface-container-high);
+}
+.open-codex-conn-chip.is-selected {
+  border-color: var(--nerv-status-info-border);
+  background: var(--nerv-status-info-bg);
+  color: var(--nerv-status-info-fg);
+  font-weight: 700;
+}
+
 }
 @layer responsive {
 @media (max-width: 720px) {

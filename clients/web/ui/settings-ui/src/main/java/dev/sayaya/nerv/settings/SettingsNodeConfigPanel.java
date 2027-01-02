@@ -942,6 +942,30 @@ final class SettingsNodeConfigPanel {
         add(section, "p", Labels.t("settings.openCodexDesc",
                 "개인 계정으로 open 구역에서 로컬 조회와 루틴만 실행할 수 있습니다. 상업용 또는 호스팅 서비스에서는 이 인증 방식을 사용할 수 없습니다. 먼저 open_codex_managed 프로필을 저장하고 컴패니언에 할당한 뒤, 로그인(일회용 기기 코드) → 연결 테스트(인증·model/list 확인) → 승인 순서로 진행하세요. 인증은 전용 Codex 홈에 보관됩니다. 지원하지 않는 모델은 계정에서 사용 가능한 모델로 바꾸세요. API 키로 자동 전환하지 않습니다.")).className = "panel-sub";
 
+        HTMLElement wsGuidance = add(section, "p", defaultWorkspace.isEmpty()
+                ? Labels.t("settings.openCodexWsGuideNode", "보안 구역 노드 관리자는 모든 워크스페이스의 open_codex_managed 연결을 조회·관리할 수 있습니다. 아래에서 대상 워크스페이스를 지정하거나 저장된 연결을 선택하세요.")
+                : Labels.t("settings.openCodexWsGuideCurrent", "현재 워크스페이스: {0} (보안 구역 노드 관리자는 모든 워크스페이스의 저장된 연결을 조회·관리할 수 있습니다).", defaultWorkspace));
+        wsGuidance.id = "open-codex-ws-guidance";
+        wsGuidance.className = "panel-sub";
+
+        HTMLElement savedWrap = add(section, "div", "");
+        savedWrap.id = "open-codex-connections-wrap";
+        savedWrap.className = "open-codex-connections-wrap";
+        HTMLElement savedHead = add(savedWrap, "div", "");
+        savedHead.className = "open-codex-connections-head";
+        add(savedHead, "strong", Labels.t("settings.openCodexSavedTitle", "저장된 관리형 Codex 연결"));
+        HTMLElement refreshSavedBtn = textAction(savedHead, Labels.t("settings.openCodexRefreshBtn", "상태 새로고침"), () -> {});
+        refreshSavedBtn.id = "open-codex-refresh-btn";
+        HTMLElement savedHint = add(savedWrap, "p", Labels.t("settings.openCodexLoading", "저장된 연결 상태를 확인하고 있습니다…"));
+        savedHint.id = "open-codex-connections-hint";
+        savedHint.className = "panel-sub";
+        HTMLElement savedList = add(savedWrap, "div", "");
+        savedList.id = "open-codex-connections-list";
+        savedList.className = "open-codex-connections-list";
+        savedList.style.display = "flex";
+        savedList.style.flexWrap = "wrap";
+        savedList.style.setProperty("gap", "6px");
+
         HTMLElement grid = add(section, "div", "");
         grid.className = "form-grid settings-add-grid";
         HTMLElement wsInput = inputField(grid, "open-codex-workspace",
@@ -973,6 +997,10 @@ final class SettingsNodeConfigPanel {
 
         boolean[] testedReady = new boolean[]{false};
         boolean[] busy = new boolean[]{false};
+        boolean[] syncingFields = new boolean[]{false};
+        boolean[] userEdited = new boolean[]{false};
+        String[] selectedKey = new String[]{""};
+        List<JSONObject> savedConnections = new ArrayList<>();
         HTMLElement[] approveBtnRef = new HTMLElement[1];
         HTMLElement[] allBtns = new HTMLElement[4];
 
@@ -994,15 +1022,192 @@ final class SettingsNodeConfigPanel {
             }
         };
 
+        java.util.function.BiConsumer<String, Boolean> applyStatusDisplay = (rawStatus, fromHydration) -> {
+            String st = rawStatus == null ? "" : rawStatus.trim();
+            if (!"pending".equals(st)) {
+                clearEphemeralDevice.run();
+            }
+            testedReady[0] = "ready".equals(st);
+            switch (st) {
+                case "ready":
+                    statusBox.textContent = Labels.t("settings.openCodexStatusReady",
+                            "인증 및 model/list 확인 완료 (ready). 이제 승인을 진행할 수 있습니다.");
+                    statusBox.setAttribute("data-tone", "done");
+                    break;
+                case "approved":
+                    statusBox.textContent = Labels.t("settings.openCodexStatusApproved",
+                            "open 구역 관리형 Codex 인증을 승인했습니다 ({0}).", st);
+                    statusBox.setAttribute("data-tone", "done");
+                    break;
+                case "pending":
+                    statusBox.textContent = fromHydration
+                            ? Labels.t("settings.openCodexStatusPendingSaved",
+                                    "기기 로그인 대기 중 (pending). 일회용 기기 코드는 저장·재노출되지 않으므로 브라우저 인증 완료 후 연결 테스트를 실행하거나 새 로그인을 시작하세요.")
+                            : Labels.t("settings.openCodexStatusPending",
+                                    "기기 로그인 대기 중 ({0}). 아래 일회용 코드를 입력해 개인 계정 인증을 완료한 뒤 테스트를 실행하세요.", st);
+                    statusBox.setAttribute("data-tone", "active");
+                    break;
+                case "test_required":
+                    statusBox.textContent = Labels.t("settings.openCodexStatusTestRequired",
+                            "재테스트 필요 (test_required). 승인이 차단되어 있으며 인증·모델 테스트를 다시 통과해야 합니다.");
+                    statusBox.setAttribute("data-tone", "warn");
+                    break;
+                case "timeout":
+                    statusBox.textContent = Labels.t("settings.openCodexStatusTimeout",
+                            "인증 확인 시간이 초과되었습니다 (timeout). 승인은 차단되었으며, 로그인이 완료됐다면 '2. 인증·모델 테스트'로 상태를 다시 확인할 수 있습니다.");
+                    statusBox.setAttribute("data-tone", "warn");
+                    break;
+                case "expired":
+                    statusBox.textContent = Labels.t("settings.openCodexStatusExpired",
+                            "인증이 만료되었습니다 (expired). 승인이 차단되었으며 연결을 해제한 뒤 기기 로그인을 다시 진행하세요.");
+                    statusBox.setAttribute("data-tone", "error");
+                    break;
+                case "login_failed":
+                    statusBox.textContent = Labels.t("settings.openCodexStatusLoginFailed",
+                            "기기 로그인에 실패했습니다 (login_failed). 승인이 차단되었으며 계정 상태를 확인한 뒤 로그인을 다시 시작하세요.");
+                    statusBox.setAttribute("data-tone", "error");
+                    break;
+                case "error":
+                    statusBox.textContent = Labels.t("settings.openCodexStatusError",
+                            "연결 오류 상태입니다 (error). 승인이 차단되었으며 프로필·컴패니언 설정을 확인한 뒤 테스트하거나 다시 로그인하세요.");
+                    statusBox.setAttribute("data-tone", "error");
+                    break;
+                case "revoked":
+                    statusBox.textContent = Labels.t("settings.openCodexStatusRevoked",
+                            "open 구역 관리형 Codex 인증을 해제했습니다 ({0}).", st);
+                    statusBox.setAttribute("data-tone", "neutral");
+                    break;
+                case "disconnected":
+                default:
+                    statusBox.textContent = Labels.t("settings.openCodexStatusDisconnected",
+                            "미연결 상태입니다 (disconnected). 기기 로그인을 시작해 계정을 연결하세요.");
+                    statusBox.setAttribute("data-tone", "neutral");
+                    break;
+            }
+            syncButtons.run();
+        };
+
         Runnable invalidateTest = () -> {
+            if (syncingFields[0]) return;
+            userEdited[0] = true;
+            boolean wasReadyOrSelected = testedReady[0] || !selectedKey[0].isEmpty();
             testedReady[0] = false;
             clearEphemeralDevice.run();
+            if (wasReadyOrSelected) {
+                statusBox.textContent = Labels.t("settings.openCodexChangedBlocked",
+                        "연결 정보가 변경되어 승인이 차단되었습니다. 변경된 값으로 인증·모델 테스트를 다시 통과하세요.");
+                statusBox.setAttribute("data-tone", "warn");
+            }
             syncButtons.run();
         };
         for (HTMLElement field : new HTMLElement[]{wsInput, seatInput, profileInput, modelInput}) {
             field.addEventListener("input", evt -> invalidateTest.run());
             field.addEventListener("change", evt -> invalidateTest.run());
         }
+
+        Runnable[] renderSavedListRef = new Runnable[1];
+        java.util.function.Consumer<JSONObject> selectConnection = conn -> {
+            if (conn == null) return;
+            String cWs = str(conn, "workspace_id").trim();
+            String cSeat = str(conn, "seat_id").trim();
+            String cProf = str(conn, "profile").trim();
+            String cModel = str(conn, "model").trim();
+            String cStatus = str(conn, "status").trim();
+            selectedKey[0] = cWs + "|" + cSeat + "|" + cProf;
+            userEdited[0] = false;
+            syncingFields[0] = true;
+            setFieldValue(wsInput, cWs);
+            setFieldValue(seatInput, cSeat);
+            setFieldValue(profileInput, cProf);
+            setFieldValue(modelInput, cModel);
+            syncingFields[0] = false;
+            applyStatusDisplay.accept(cStatus, true);
+            if (renderSavedListRef[0] != null) renderSavedListRef[0].run();
+        };
+
+        renderSavedListRef[0] = () -> {
+            savedList.textContent = "";
+            if (savedConnections.isEmpty()) {
+                savedHint.textContent = Labels.t("settings.openCodexSavedEmpty",
+                        "저장된 관리형 Codex 연결이 없습니다. 아래 필드를 입력해 새 연결을 시작하세요.");
+                savedHint.removeAttribute("data-tone");
+                return;
+            }
+            if (savedConnections.size() > 1 && selectedKey[0].isEmpty()) {
+                savedHint.textContent = Labels.t("settings.openCodexMultiSelectPrompt",
+                        "저장된 연결이 {0}건 있습니다. 임의 자동 선택을 방지하기 위해 관리할 연결을 아래에서 직접 선택하세요.",
+                        String.valueOf(savedConnections.size()));
+                savedHint.setAttribute("data-tone", "warn");
+            } else {
+                savedHint.textContent = Labels.t("settings.openCodexSavedCount",
+                        "저장된 연결 {0}건 (항목을 클릭해 정확히 선택할 수 있습니다).",
+                        String.valueOf(savedConnections.size()));
+                savedHint.removeAttribute("data-tone");
+            }
+            for (JSONObject conn : savedConnections) {
+                String cWs = str(conn, "workspace_id").trim();
+                String cSeat = str(conn, "seat_id").trim();
+                String cProf = str(conn, "profile").trim();
+                String cModel = str(conn, "model").trim();
+                String cStatus = str(conn, "status").trim();
+                String k = cWs + "|" + cSeat + "|" + cProf;
+                String label = cWs + " / " + cSeat + " · " + cProf + (cModel.isEmpty() ? "" : " (" + cModel + ")") + " [" + cStatus + "]";
+                HTMLElement itemBtn = add(savedList, "button", label);
+                itemBtn.setAttribute("type", "button");
+                itemBtn.className = "open-codex-conn-chip" + (k.equals(selectedKey[0]) ? " is-selected" : "");
+                itemBtn.setAttribute("data-conn-key", k);
+                itemBtn.setAttribute("data-conn-status", cStatus);
+                itemBtn.setAttribute("aria-pressed", k.equals(selectedKey[0]) ? "true" : "false");
+                itemBtn.addEventListener("click", evt -> selectConnection.accept(conn));
+            }
+        };
+
+        Runnable[] hydrateConnectionsRef = new Runnable[1];
+        hydrateConnectionsRef[0] = () -> {
+            Settings.currentGateway.listOpenCodex(raw -> {
+                savedConnections.clear();
+                JSONObject res = null;
+                try {
+                    JSONValue parsed = raw != null && !raw.trim().isEmpty() ? JSONParser.parseStrict(raw) : null;
+                    if (parsed != null) res = parsed.isObject();
+                } catch (Exception ignored) {
+                    res = null;
+                }
+                if (res != null && res.get("connections") != null) {
+                    for (JSONValue item : values(res, "connections")) {
+                        if (item != null && item.isObject() != null) {
+                            savedConnections.add(item.isObject());
+                        }
+                    }
+                }
+                // Match exact saved connection without arbitrary auto-selection when multiple exist
+                String curKey = fieldValue(wsInput).trim() + "|" + fieldValue(seatInput).trim() + "|" + fieldValue(profileInput).trim();
+                JSONObject exactMatch = null;
+                for (JSONObject conn : savedConnections) {
+                    String k = str(conn, "workspace_id").trim() + "|" + str(conn, "seat_id").trim() + "|" + str(conn, "profile").trim();
+                    if (!selectedKey[0].isEmpty() && k.equals(selectedKey[0])) {
+                        exactMatch = conn;
+                        break;
+                    }
+                    if (!curKey.equals("||") && k.equals(curKey)) {
+                        exactMatch = conn;
+                    }
+                }
+                if (exactMatch != null) {
+                    selectConnection.accept(exactMatch);
+                } else if (savedConnections.size() == 1 && !userEdited[0] && fieldValue(seatInput).trim().isEmpty()) {
+                    selectConnection.accept(savedConnections.get(0));
+                } else {
+                    if (savedConnections.size() > 1) {
+                        selectedKey[0] = "";
+                        testedReady[0] = false;
+                        syncButtons.run();
+                    }
+                    renderSavedListRef[0].run();
+                }
+            });
+        };
+        refreshSavedBtn.addEventListener("click", evt -> hydrateConnectionsRef[0].run());
 
         java.util.function.Consumer<String> runAction = action -> {
             if (busy[0]) return;
@@ -1055,6 +1260,10 @@ final class SettingsNodeConfigPanel {
                     clearEphemeralDevice.run();
                     String safeCode = errCode.matches("codex_[a-z_]+") ? errCode : "codex_request_failed";
                     switch (safeCode) {
+                        case "codex_account_unavailable":
+                            statusBox.textContent = Labels.t("settings.openCodexHintAccountUnavailable",
+                                    "계정 정보를 조회할 수 없습니다 ({0}). 잠시 후 '2. 인증·모델 테스트'를 다시 실행하거나 계정 로그인 상태를 확인하세요.", safeCode);
+                            break;
                         case "codex_model_unsupported":
                             statusBox.textContent = Labels.t("settings.openCodexHintModel", "이 계정에서 사용할 수 있는 모델을 프로필과 컴패니언에 동일하게 지정하세요. ({0})", safeCode);
                             break;
@@ -1080,6 +1289,10 @@ final class SettingsNodeConfigPanel {
                             statusBox.textContent = Labels.t("settings.openCodexHintRuntime", "Codex 실행기의 설치와 활성 상태를 확인하세요. ({0})", safeCode);
                             break;
                         default:
+                            if ("timeout".equals(st) || "test_required".equals(st) || "expired".equals(st) || "login_failed".equals(st) || "error".equals(st)) {
+                                applyStatusDisplay.accept(st, false);
+                                return;
+                            }
                             statusBox.textContent = Labels.t("settings.openCodexError",
                                     "요청을 완료하지 못했습니다 ({0}). 프로필 저장·컴패니언 할당·권한 상태를 확인해 주세요.", safeCode);
                     }
@@ -1088,6 +1301,8 @@ final class SettingsNodeConfigPanel {
                     return;
                 }
 
+                selectedKey[0] = ws + "|" + seat + "|" + prof;
+                userEdited[0] = false;
                 if ("login".equals(action)) {
                     testedReady[0] = false;
                     String verifyUrl = str(res, "verification_url").trim();
@@ -1168,6 +1383,7 @@ final class SettingsNodeConfigPanel {
         allBtns[2] = approveBtn;
         allBtns[3] = revokeBtn;
         syncButtons.run();
+        hydrateConnectionsRef[0].run();
     }
 
 }

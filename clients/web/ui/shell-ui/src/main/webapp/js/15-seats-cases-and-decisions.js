@@ -235,6 +235,13 @@
       if (typeof onDone === "function") onDone(JSON.stringify({error: err?.message || String(err)}));
     }
   }
+  function listOpenCodex(onDone) {
+    return apiRequest("GET", "/api/settings/open-codex", null, onDone, {
+      requireSecureManager: true,
+      preserveDirty: true,
+      refresh: false
+    });
+  }
   function manageOpenCodex(bodyJson, onDone) {
     return apiRequest("POST", "/api/settings/open-codex", String(bodyJson || "{}"), onDone, {
       requireSecureManager: true,
