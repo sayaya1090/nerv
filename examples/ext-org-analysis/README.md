@@ -20,8 +20,21 @@ SDK v1 read 봉투에 workspace.read 및 org.analysis.read 두 권한과 payload
 
 - impact는 before와 after 관측 배열, min_samples, 선택적 sessions와 recent를 받는다. 완료 여부, 대기·비용·토큰·재작업 관측값, 인계·개입 건수와 예산 및 모델·하네스 순번을 사용한다. 결과는 전후 지표와 변화량, 교란 요인, 판정·권고 및 세션 조언이다. 양쪽 모두 비면 화면에서 빈 상태를 표시한다. 결측은 null이고 표본 부족은 low_sample_size로 구분한다.
 - diagnosis는 domains, seats, pairs, confirmed, missing_rate, min_samples를 받는다. 빈 pairs는 검증된 공동 변경이 없음을 의미한다. pairs 누락이나 비율 결측은 실패다. 세 가지 대안과 추천, 요인, 반증, 대상 순번 및 insufficient_samples를 반환한다. 대기 기록이 없으면 요인에 unavailable을 표시한다.
-- 순번은 요청 안에서만 유효하다. 호스트는 공간과 권한을 확인하고 승인된 공개 결합도 분석기의 결과를 주입한다. 분석 플러그인은 결합도 패키지 ID, 원장, 저장소, 좌석 설정에 접근하지 않는다. 호스트에서만 원래 식별자와 기간을 복원하고 선택적 Judge 호출, 설정 검증, 제안 승인·실행과 감사를 수행한다.
-- secure 공간에서 승인된 구현체가 없거나 접근이 회수되면 403, 실행·결과 검증 실패 시 503이다. 영향평가에는 결합도 실행 권한이 필요하지 않다. 완료한 개편이 없으면 no_provision을 반환한다. 이때 화면은 승인된 결합도 입력으로 진단을 요청한다. 256 KiB 및 2초 실행 제한을 유지한다.
+- 순번은 요청 안에서만 유효하다. 호스트가 공간과 권한을 확인하고 진단에 승인된 결합도 분석기의 결과를 주입한다. 분석 플러그인은 결합도 패키지 ID, 원장, 저장소, 좌석 설정에 접근하지 않는다. 호스트가 원래 식별자와 기간을 복원하고 설정 검증, 제안 이력·승인·실행과 감사를 관리한다. 읽기는 Judge를 호출하거나 좌석을 변경하지 않는다. Judge 설정이나 장애도 공급자의 권고를 바꾸지 않는다.
+
+### 화면에서 읽기
+
+같은 secure 공간의 카탈로그에서 활성 패키지와 리비전을 확인하고 SDK read를 사용한다. 호스트의 [공통 읽기 경로](../../docs/onboarding/org-coupling.md)는 `GET /api/packages/{id}/read?zone=secure&workspace_id=one&v={revision}`이다. 공간 헤더도 일치해야 한다. 여기서 쿼리의 `v`는 카탈로그 리비전이고 응답 본문의 `v`는 계약 버전이다.
+
+| 요청 | 분석이 승인된 공간에서 서버가 선택하는 결과 |
+|---|---|
+| `kind=impact` | 결합도 없이도 영향평가를 제공한다. 완료한 개편이나 전후 관측 자료가 없으면 `{"v":1,"kind":"impact","impact":{}}`를 반환한다. |
+| `kind=diagnosis` | 같은 공간의 결합도 공급자도 승인돼야 한다. 없으면 403이다. |
+| 종류 생략 | 서버가 영향평가를 먼저 시도한다. 보고서의 Before가 없고 결합도가 승인된 경우에만 진단으로 전환한다. 분석만 승인되고 자료가 없으면 빈 impact를 반환한다. 완료한 개편의 관측 건수가 0인 경우에도 Before가 존재하면 진단으로 전환하지 않는다. |
+
+공통 읽기는 `no_provision`을 반환하지 않는다. 화면이 진단을 재요청할 필요도 없다. 승인 누락·회수는 403, 리비전 충돌은 409(카탈로그 갱신), 공급자 실행·결과 검증 실패는 503이다. 기존 전용 경로 `GET /api/telemetry/org-coupling`, `GET /api/telemetry/org-impact`, `POST /api/org-optimization/diagnose`는 설치 여부와 무관하게 미등록 상태로 인증된 관리자의 직접 요청에도 404다. 256 KiB 및 2초 실행 제한을 유지한다.
+
+[이관 전 함수별 책임과 비교 절차](BASELINE.md)에 호스트의 권한 검사 위치와 고정 입력을 정리했다.
 
 ## 설치와 회귀 검사
 
@@ -67,7 +80,7 @@ sh examples/ext-org-analysis/qa.sh "$HOST_COPY" "$EXPECTED_SHA256" "$EXPECTED_RE
 
 PR과 릴리즈의 org-analysis-host는 일반·race 호스트마다 TestCouplingLifecycle의 10단계와 TestAnalysisOnlyFirstInstall을 함께 실행한다. 후자는 결합도를 등록한 적 없는 새 호스트에 분석 1.0.0만 설치한다. 각 로그에서 두 테스트의 RUN과 PASS가 한 번씩 나타나는지, 단독 설치의 배포본 해시와 접근·화면·회수·코어 검사 결과가 일치하는지 확인한다. 호스트별 종료 코드와 후보 SHA, SHA256SUMS 해시를 함께 기록한다. 누락·건너뜀·시간 초과는 실패로 처리한다.
 
-필수 입력 검사는 배포본에서 직접 추출한 WASM으로 수행한다. 정상 입력에서 0과 false를 보존하고, 영향평가와 진단의 필수 필드 9개를 하나씩 생략하거나 null로 보낸다. 각 버전에서 게스트가 18건 모두 종료 코드 1로 거부하고 결과를 출력하지 않아야 한다. 실행기 오류나 트랩은 거부 성공으로 인정하지 않는다. CI는 버전별 `PASS required fields` 결과를 확인한다. QA는 위에서 해시를 확인한 사본으로 다음 명령을 실행하면 재빌드 없이 같은 검사를 수행할 수 있다.
+필수 입력 검사는 배포본에서 직접 추출한 WASM으로 수행한다. 정상 입력에서 0과 false를 보존하고, 영향평가와 진단의 필수 필드 9개를 하나씩 생략하거나 null로 보낸다. 기존 18건에 더해 pairs 및 양방향 비율의 누락·null, 비율 0까지 8건을 검사한다. 각 버전에서 게스트가 모두 종료 코드 1로 거부하고 결과를 출력하지 않아야 한다. 실행기 오류나 트랩은 거부 성공으로 인정하지 않는다. CI는 버전별 `PASS required fields`와 `PASS diagnosis pairs`를 확인한다. QA는 위에서 해시를 확인한 사본으로 다음 명령을 실행하면 재빌드 없이 같은 검사를 수행할 수 있다.
 
 ```sh
 set -eu
@@ -87,8 +100,8 @@ TestCouplingLifecycle은 최초 미설치, 결합도만 설치, 양쪽 활성, �
 | TestEvaluateOrgImpact 두 건 | 원장·기간과 세션 범위는 호스트, 지표·델타·결측·교란·권고는 TestImpact와 TestConfounders |
 | TestReaderAdviceRequiresEvidence | 플러그인으로 전체 이관 |
 | TestDiagnoseOrgOptimization_CouplingDrivenSplitVsMultiSession | 호스트의 영역 매핑과 제안 설정은 유지, 부하·표본·세션 재사용 비교는 TestDiagnosis |
-| TestOrgProposals 및 TestOrgOptimizationEndToEnd | 고정 분석 응답으로 Judge, 승인, 복구, 실제 반영 범위 검사 유지 |
-| TestHandleTelemetryOrgImpact | 인증·입력 오류와 미설치 거부를 확인하고 정상 응답 검사는 실제 배포본 수명주기로 이동 |
+| TestOrgProposals 및 TestOrgOptimizationEndToEnd | Judge가 권고를 대체하지 않음과 제안 승인·복구·반영 범위 검사 유지 |
+| TestHandleTelemetryOrgImpact | 전용 경로의 미등록 확인. 정상 응답은 실제 배포본의 공통 읽기로 검사 |
 | TestCouplingLifecycle | 고정 스냅샷·권고·대안·결정 요인 대조 유지, 분석 독립 교체와 상태별 검사 추가 |
 
 호스트 단위 검사의 testdata/analysis는 별도 계산기 없이 이전 입력을 재생하기 위한 응답이다. TestMissing과 TestOrgDiagnosisMissingProvider는 필수 입력 및 구현체 누락을 확인한다. TestAnalysisRequiredResponseFields는 전후 total_cases와 completed_cases, 진단의 insufficient_samples가 누락되거나 null이면 호스트가 응답을 거부하는지 확인한다.

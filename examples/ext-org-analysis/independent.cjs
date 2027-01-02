@@ -69,4 +69,28 @@ for (const [input, select, fields] of [
 }
 assert.equal(rejected, 18);
 console.log("PASS required fields", version, "zero=2", "rejected=" + rejected);
+
+// An empty list is valid. A missing list or an incomplete nonempty pair is not.
+const paired = structuredClone(diagnosis);
+Object.assign(paired.diagnosis, {
+  confirmed: 5,
+  domains: [{domain: "a", cases: 5}, {domain: "b", cases: 1}],
+  pairs: [{from: "a", to: "b", ab: 0.2, ba: 1}],
+});
+run(paired);
+const prior = rejected;
+for (const key of ["pairs", "ab", "ba"]) {
+  const input = structuredClone(paired);
+  const target = key === "pairs" ? input.diagnosis : input.diagnosis.pairs[0];
+  delete target[key];
+  reject(input, key + " omitted");
+  target[key] = null;
+  reject(input, key + " null");
+  if (key !== "pairs") {
+    target[key] = 0;
+    reject(input, key + " zero");
+  }
+}
+assert.equal(rejected - prior, 8);
+console.log("PASS diagnosis pairs", version, "rejected=" + (rejected - prior));
 console.log("PASS independent WASI",version);
