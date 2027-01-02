@@ -710,6 +710,10 @@ func (s *Service) resolveDecisionRecordOnly(ctx context.Context, c *caseflow.Cas
 			Actor: ledger.Actor{Kind: "coordinator", ID: "nerv"}, Data: mvData,
 		})
 	}
+	if decItem.IsDefectRecheck(option) && (c.State == caseflow.Coordinating || c.State == caseflow.Investigating) {
+		// Persist the intent in the resolution batch. Queue placement does not consume it.
+		evs = append(evs, dispatchEvent(c, CaseDispatch{Source: "dependencies", Request: decisionID, Phase: "dependency_wait", Seat: c.AssignedSeat}))
+	}
 	if _, err := s.store.AppendCase(ctx, caseID, evs...); err != nil {
 		return err
 	}

@@ -556,6 +556,11 @@ func (c *Case) RequestDecision(d DecisionItem) error {
 	return nil
 }
 
+// IsDefectRecheck identifies the blocking card created after defect triage.
+func (d DecisionItem) IsDefectRecheck(option string) bool {
+	return d.Kind == KindAgentClarify && d.BlockingCase && strings.HasPrefix(d.DecisionID, "dec_recheck_") && option == "retry_after_fix"
+}
+
 // ResolveDecision resolves a pending decision and restores the exact prior substate via ResumeTarget
 // when no other blocking decisions remain open.
 func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes int, extendCostUSD float64) error {
@@ -632,6 +637,10 @@ func (c *Case) ResolveDecision(decisionID, actionOrOption string, extendMinutes 
 	if c.State == BlockedOnDecision && !c.hasOpenBlockingDecision() {
 		if c.ResumeTarget != "" {
 			c.State = c.ResumeTarget
+			// The cell stopped on the external defect. Resume through the queue.
+			if c.State == CellRunning && d.IsDefectRecheck(actionOrOption) {
+				c.State = Coordinating
+			}
 			c.ResumeTarget = ""
 		} else {
 			c.State = Investigating

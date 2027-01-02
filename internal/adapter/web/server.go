@@ -873,6 +873,21 @@ func (s *Server) handleResolveDecision(w http.ResponseWriter, r *http.Request) {
 		if resp["repair_accepted"] != true {
 			resp["action_error"] = "담당자 변경 후 실행 요청을 접수하지 못했습니다. 진행 중인 실행과 보류 상태를 확인하고 기존 케이스에서 재개하세요."
 		}
+	} else if shouldDispatch && card.IsDefectRecheck(req.Option) {
+		c, events, err := s.svc.LoadCaseWithEvents(r.Context(), req.CaseID)
+		if err != nil || c == nil || !s.svc.HasInvestigationEngine() || s.bgCtx == nil || s.bgCtx.Err() != nil {
+			resp["action_error"] = "재검증 실행 환경 또는 케이스를 확인할 수 없습니다"
+		} else if seq, reason := s.svc.DefectRecheckDispatch(r.Context(), c, events, req.DecisionID); reason != "" {
+			resp["action_error"] = reason
+		} else if s.svc.DependencyRemaining(r.Context(), c) > 0 {
+			resp["dependency_wait"] = true
+		} else {
+			id, queued, _, ok := s.enqueueOrDispatchSolve(c, app.AutonomousSolveRequest{CaseID: c.ID, SeatID: c.AssignedSeat, SessionID: c.AssignedSession, Dispatch: app.CaseDispatch{Source: "dependencies", DependencySeq: seq}})
+			resp["auto_investigating"], resp["queued"], resp["request_id"] = ok, queued, id
+			if !ok {
+				resp["action_error"] = "재검증 실행 또는 대기열 등록을 확인하지 못했습니다. 기존 실행과 대기열을 확인하세요."
+			}
+		}
 	} else if shouldDispatch {
 		if cLoaded, lErr := s.svc.LoadCase(r.Context(), req.CaseID); lErr == nil && cLoaded != nil {
 			if targetSeat != "" {

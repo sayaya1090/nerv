@@ -35,7 +35,7 @@ func dispatchOnOption(want string) func(*Server, *caseflow.DecisionItem, string)
 }
 
 func dispatchClarification(s *Server, card *caseflow.DecisionItem, option string) bool {
-	return option == "resume_autonomous" || (strings.HasPrefix(option, "answer_") &&
+	return card.IsDefectRecheck(option) || option == "resume_autonomous" || (strings.HasPrefix(option, "answer_") &&
 		card.NativeQuestion != nil && (card.NativeQuestion.NextTurn || !s.svc.HasLiveQuestion(card.DecisionID)))
 }
 

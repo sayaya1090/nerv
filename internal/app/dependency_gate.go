@@ -325,3 +325,18 @@ func (s *Service) VisitDependencyResumes(ctx context.Context, visit func(*casefl
 		}
 	}
 }
+
+// DefectRecheckDispatch binds an inbox response to the durable wait consumed by ClaimDispatch.
+func (s *Service) DefectRecheckDispatch(ctx context.Context, c *caseflow.Case, events []ledger.Event, id string) (int64, string) {
+	seq := dependencyWait(events)
+	d := defectWait(events, seq)
+	if seq == 0 || d.Request != id || !s.resumableDependency(ctx, c, events) || c.AssignedSeat == "" || d.Seat != c.AssignedSeat {
+		return 0, "재검증 대기 기록, 다른 차단 결정과 담당자를 확인하세요"
+	}
+	for _, run := range s.ListActiveRuns(c.Zone) {
+		if run.CaseID == c.ID {
+			return 0, "기존 실행 종료 대기 중입니다"
+		}
+	}
+	return seq, s.CaseRetryBlocker(ctx, c, events)
+}

@@ -249,3 +249,37 @@ func TestDefectInterruptedApproval(t *testing.T) {
 		t.Fatal("missing or duplicated scope", err)
 	}
 }
+
+func TestDefectRecheckDurableClaim(t *testing.T) {
+	s, g, c := newTestPeerGroup(t, nil)
+	ctx := t.Context()
+	id := sendFinding(t, g, bannerFinding("new", true))["decision_id"].(string)
+	if err := s.ResolveDecision(ctx, c.ID, id, rejectDefect); err != nil {
+		t.Fatal(err)
+	}
+	recheck := "dec_recheck_" + id
+	if err := s.ResolveDecision(ctx, c.ID, recheck, "retry_after_fix"); err != nil {
+		t.Fatal(err)
+	}
+	current, events, err := s.LoadCaseWithEvents(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.AssignedSeat != c.AssignedSeat || current.AssignedSession != c.AssignedSession || current.State == caseflow.CellRunning {
+		t.Fatalf("invalid resume %s %s %s", current.State, current.AssignedSeat, current.AssignedSession)
+	}
+	seq, reason := s.DefectRecheckDispatch(ctx, current, events, recheck)
+	if reason != "" || seq == 0 {
+		t.Fatalf("%s, state=%s seat=%s wait=%d", reason, current.State, current.AssignedSeat, dependencyWait(events))
+	}
+	d := CaseDispatch{Source: "dependencies", Request: "run-1", Seat: current.AssignedSeat, DependencySeq: seq}
+	if err := s.ClaimDispatch(ctx, current, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimDispatch(ctx, current, d); err == nil {
+		t.Fatal("duplicate claim")
+	}
+	if err := s.ResolveDecision(ctx, c.ID, recheck, "retry_after_fix"); err == nil {
+		t.Fatal("duplicate resolution")
+	}
+}
