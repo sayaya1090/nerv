@@ -101,5 +101,9 @@ func (s *Service) formatCaseTurnPermissionHeader(ctx context.Context, c *caseflo
 	if c != nil {
 		caseID = c.ID
 	}
-	return FormatTurnPermissionSnapshot(s.CaseTurnPermissionSnapshot(ctx, caseID, c, mode, canWrite))
+	header := FormatTurnPermissionSnapshot(s.CaseTurnPermissionSnapshot(ctx, caseID, c, mode, canWrite))
+	if mode == "execute" || mode == "consult" {
+		header += "\n[검증 공간] 기준 비교는 변경 파일만 $NERV_VERIFY_DIR/base 아래에서 준비하고 쓰기용 Go 모듈 캐시는 GOMODCACHE=\"$NERV_VERIFY_GOMODCACHE\"로 지정하세요. 작업트리(dist 포함)에 기준본·캐시를 만들지 마세요. 검증 공간이 없거나 쓸 수 없으면 해당 검사의 중단 사유를 보고하세요."
+	}
+	return header
 }
